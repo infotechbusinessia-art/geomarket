@@ -56,13 +56,14 @@ class LGPDFilter:
         
         # Verifica se tem opção MEI ativa (código 'S')
         opcao_mei = simples_data.get('opcao_mei', '').upper()
+        data_exclusao = simples_data.get('data_exclusao_mei', '').strip()
         
         # MEI é considerado ativo se:
         # - Opção MEI = 'S' (Sim)
-        # - Não tem data de exclusão OU data de exclusão está vazia
+        # - Não tem data de exclusão válida (vazia, zeros ou espaços)
         is_mei_active = (
             opcao_mei == 'S' and
-            not simples_data.get('data_exclusao_mei', '').strip()
+            (not data_exclusao or data_exclusao == '00000000')
         )
         
         if is_mei_active:

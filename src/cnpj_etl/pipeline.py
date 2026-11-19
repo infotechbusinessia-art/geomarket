@@ -115,7 +115,7 @@ class CNPJPipeline:
             )
         """)
         
-        # Tabela de estabelecimentos
+        # Tabela de estabelecimentos (30 colunas conforme layout Receita Federal)
         self.db.execute("""
             CREATE TABLE IF NOT EXISTS estabelecimentos (
                 cnpj_completo VARCHAR PRIMARY KEY,
@@ -127,6 +127,8 @@ class CNPJPipeline:
                 situacao_cadastral VARCHAR,
                 data_situacao_cadastral VARCHAR,
                 motivo_situacao_cadastral VARCHAR,
+                nome_cidade_exterior VARCHAR,
+                pais VARCHAR,
                 data_inicio_atividade VARCHAR,
                 cnae_fiscal_principal VARCHAR,
                 cnae_fiscal_secundaria VARCHAR,
@@ -142,7 +144,11 @@ class CNPJPipeline:
                 telefone_1 VARCHAR,
                 ddd_2 VARCHAR,
                 telefone_2 VARCHAR,
-                email VARCHAR
+                ddd_fax VARCHAR,
+                fax VARCHAR,
+                email VARCHAR,
+                situacao_especial VARCHAR,
+                data_situacao_especial VARCHAR
             )
         """)
         
@@ -335,11 +341,28 @@ class CNPJPipeline:
                 
                 if len(records) >= self.chunk_size:
                     df = pd.DataFrame(records)
+                    # Garante ordem correta das colunas
+                    cols = ['cnpj_completo', 'cnpj_basico', 'cnpj_ordem', 'cnpj_dv', 'matriz_filial',
+                            'nome_fantasia', 'situacao_cadastral', 'data_situacao_cadastral',
+                            'motivo_situacao_cadastral', 'nome_cidade_exterior', 'pais',
+                            'data_inicio_atividade', 'cnae_fiscal_principal', 'cnae_fiscal_secundaria',
+                            'tipo_logradouro', 'logradouro', 'numero', 'complemento', 'bairro',
+                            'cep', 'uf', 'municipio', 'ddd_1', 'telefone_1', 'ddd_2', 'telefone_2',
+                            'ddd_fax', 'fax', 'email', 'situacao_especial', 'data_situacao_especial']
+                    df = df[cols]
                     self.db.execute("INSERT INTO estabelecimentos SELECT * FROM df")
                     records = []
             
             if records:
                 df = pd.DataFrame(records)
+                cols = ['cnpj_completo', 'cnpj_basico', 'cnpj_ordem', 'cnpj_dv', 'matriz_filial',
+                        'nome_fantasia', 'situacao_cadastral', 'data_situacao_cadastral',
+                        'motivo_situacao_cadastral', 'nome_cidade_exterior', 'pais',
+                        'data_inicio_atividade', 'cnae_fiscal_principal', 'cnae_fiscal_secundaria',
+                        'tipo_logradouro', 'logradouro', 'numero', 'complemento', 'bairro',
+                        'cep', 'uf', 'municipio', 'ddd_1', 'telefone_1', 'ddd_2', 'telefone_2',
+                        'ddd_fax', 'fax', 'email', 'situacao_especial', 'data_situacao_especial']
+                df = df[cols]
                 self.db.execute("INSERT INTO estabelecimentos SELECT * FROM df")
         
         count = self.db.execute("SELECT COUNT(*) FROM estabelecimentos").fetchone()[0]
