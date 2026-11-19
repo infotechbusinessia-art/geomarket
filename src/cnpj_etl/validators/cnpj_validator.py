@@ -2,19 +2,22 @@
 Validador de CNPJ alfanumérico (formato novo desde 31/07/2026)
 
 O novo formato CNPJ é alfanumérico com 14 caracteres:
-- 12 caracteres base (dígitos 0-9 e letras A-Z, exceto I, O, S e Z)
+- 12 caracteres base (dígitos 0-9 e letras A-Z)
 - 2 dígitos verificadores (0-9)
 
-Alfabeto válido para os 12 primeiros caracteres: 0-9, A-H, J-N, P-R, T-Y (32 caracteres)
+Alfabeto válido para os 12 primeiros caracteres: 0-9 e A-Z (36 caracteres)
+Valor para cálculo: ASCII - 48 (0=0, 1=1, ..., 9=9, A=17, B=18, ..., Z=42)
 """
 
 import re
 from typing import Optional
 
-# Alfabeto válido para CNPJ alfanumérico (32 caracteres)
-# Exclui I, O, S, Z para evitar confusão com 1, 0, 5, 2
-CNPJ_ALPHABET = "0123456789ABCDEFGHJKLMNPQRTUVWXY"
-ALPHABET_MAP = {char: idx for idx, char in enumerate(CNPJ_ALPHABET)}
+# Alfabeto válido para CNPJ alfanumérico (36 caracteres: 0-9 e A-Z)
+# Conforme Instrução Normativa RFB 2.229/2024
+CNPJ_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+# Mapeia caracteres para valores (ASCII - 48)
+ALPHABET_MAP = {char: ord(char) - 48 for char in CNPJ_ALPHABET}
 
 
 def clean_cnpj(cnpj: str) -> str:
@@ -59,12 +62,16 @@ def calculate_check_digit(cnpj_base: str, position: int) -> int:
     """
     Calcula um dígito verificador do CNPJ alfanumérico.
     
-    Algoritmo:
-    1. Converte cada caractere para seu valor no alfabeto (0-31)
-    2. Multiplica por pesos decrescentes
+    Algoritmo conforme documentação oficial da Receita Federal:
+    1. Converte cada caractere para seu valor (ASCII - 48)
+       0-9: mantém valores 0-9
+       A-Z: valores 17-42 (A=17, B=18, ..., Z=42)
+    2. Multiplica por pesos de 2 a 9, da direita para esquerda
     3. Soma os produtos
-    4. Calcula módulo 11
-    5. Dígito = 11 - resto (se resultado >= 10, dígito = 0)
+    4. Calcula resto da divisão por 11
+    5. Se resto = 0 ou 1, DV = 0; senão DV = 11 - resto
+    
+    Exemplo oficial: 12ABC34501DE -> DV = 35
     
     Args:
         cnpj_base: Primeiros 12 caracteres do CNPJ (ou 13 para o segundo dígito)
@@ -73,13 +80,15 @@ def calculate_check_digit(cnpj_base: str, position: int) -> int:
     Returns:
         Dígito verificador calculado
     """
-    # Pesos para multiplicação
+    # Pesos de 2 a 9, da direita para esquerda, recomeçando após 8 posições
+    # Primeiro DV (12 posições): [5,4,3,2,9,8,7,6,5,4,3,2]
+    # Segundo DV (13 posições): [6,5,4,3,2,9,8,7,6,5,4,3,2]
     if position == 1:
-        weights = [6, 7, 8, 9, 2, 3, 4, 5, 6, 7, 8, 9]
+        weights = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
     else:  # position == 2
-        weights = [5, 6, 7, 8, 9, 2, 3, 4, 5, 6, 7, 8, 9]
+        weights = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
     
-    # Converte caracteres para valores numéricos e multiplica por pesos
+    # Converte caracteres para valores e multiplica por pesos
     sum_products = 0
     for char, weight in zip(cnpj_base, weights):
         value = ALPHABET_MAP[char]
@@ -87,11 +96,12 @@ def calculate_check_digit(cnpj_base: str, position: int) -> int:
     
     # Calcula o dígito verificador
     remainder = sum_products % 11
-    check_digit = 11 - remainder
     
-    # Se resultado >= 10, dígito é 0
-    if check_digit >= 10:
+    # Se resto = 0 ou 1, DV = 0; senão DV = 11 - resto
+    if remainder == 0 or remainder == 1:
         check_digit = 0
+    else:
+        check_digit = 11 - remainder
     
     return check_digit
 

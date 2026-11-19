@@ -50,11 +50,11 @@ class TestValidateCNPJFormat:
         assert not validate_cnpj_format("123456789012345")
     
     def test_invalid_characters_in_base(self):
-        # I, O, S, Z não são permitidos
-        assert not validate_cnpj_format("I2345678901234")
-        assert not validate_cnpj_format("O2345678901234")
-        assert not validate_cnpj_format("S2345678901234")
-        assert not validate_cnpj_format("Z2345678901234")
+        # Caracteres fora de 0-9 e A-Z não são permitidos
+        assert not validate_cnpj_format("@2345678901234")
+        assert not validate_cnpj_format("#2345678901234")
+        assert not validate_cnpj_format("a2345678901234")  # minúscula
+        assert not validate_cnpj_format("12345678901234[")  # caractere especial
     
     def test_invalid_check_digits(self):
         # Dígitos verificadores devem ser numéricos
@@ -182,7 +182,9 @@ class TestGenerateCNPJCheckDigits:
         assert generate_cnpj_check_digits("123") is None
     
     def test_generate_invalid_characters(self):
-        assert generate_cnpj_check_digits("IZ3456789012") is None
+        # Caracteres especiais devem retornar None
+        assert generate_cnpj_check_digits("@#3456789012") is None
+        assert generate_cnpj_check_digits("!!3456789012") is None
 
 
 class TestCNPJExamples:
