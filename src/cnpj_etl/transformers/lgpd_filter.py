@@ -10,6 +10,7 @@ Implementa regras de proteção de dados pessoais:
 
 import re
 import logging
+from datetime import datetime
 from typing import Optional, Dict, Any
 
 logger = logging.getLogger(__name__)
@@ -30,46 +31,69 @@ class LGPDFilter:
     # Padrão para detectar CPF em nomes (11 dígitos)
     CPF_PATTERN = re.compile(r'\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b')
     
-    def __init__(self):
-        """Inicializa o filtro LGPD"""
+    def __init__(self, data_referencia: Optional[str] = None):
+        """
+        Inicializa o filtro LGPD.
+        
+        Args:
+            data_referencia: Data de referência para verificar MEI (formato YYYYMMDD).
+                           Se None, usa a data atual.
+        """
         self.mei_count = 0
         self.ei_filtered_count = 0
         self.pf_socio_count = 0
+        
+        # Data de referência para verificar se MEI está ativo
+        if data_referencia:
+            self.data_referencia = data_referencia
+        else:
+            # Usa data atual no formato YYYYMMDD
+            self.data_referencia = datetime.now().strftime('%Y%m%d')
     
     def is_mei(
         self,
         simples_data: Optional[Dict[str, str]],
     ) -> bool:
         """
-        Verifica se é MEI (Microempreendedor Individual).
+        Verifica se é MEI (Microempreendedor Individual) ATIVO na data de referência.
         
         MEI é identificado pela opção MEI ativa no Simples Nacional.
+        
+        Regra: É MEI quem tem:
+        - opcao_mei='S' E
+        - data_exclusao_mei é '00000000' (sem exclusão) OU posterior à data de referência
+        
+        Exemplo: Se data_exclusao_mei='20261231' e hoje é '20261119', ainda é MEI ativo.
         
         Args:
             simples_data: Dados do Simples Nacional
             
         Returns:
-            True se é MEI ativo
+            True se é MEI ativo na data de referência
         """
         if not simples_data:
             return False
         
         # Verifica se tem opção MEI ativa (código 'S')
         opcao_mei = simples_data.get('opcao_mei', '').upper()
+        if opcao_mei != 'S':
+            return False
+        
         data_exclusao = simples_data.get('data_exclusao_mei', '').strip()
         
-        # MEI é considerado ativo se:
-        # - Opção MEI = 'S' (Sim)
-        # - Não tem data de exclusão válida (vazia, zeros ou espaços)
-        is_mei_active = (
-            opcao_mei == 'S' and
-            (not data_exclusao or data_exclusao == '00000000')
-        )
-        
-        if is_mei_active:
+        # Se não tem data de exclusão ou é '00000000', é MEI ativo
+        if not data_exclusao or data_exclusao == '00000000':
             self.mei_count += 1
+            return True
         
-        return is_mei_active
+        # Se tem data de exclusão, verifica se é futura (posterior à data de referência)
+        # Data de exclusão futura = MEI ainda está ativo
+        if data_exclusao > self.data_referencia:
+            self.mei_count += 1
+            return True
+        
+        # Data de exclusão já passou = não é mais MEI
+        return False
     
     def is_empresario_individual(
         self,

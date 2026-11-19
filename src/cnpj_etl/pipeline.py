@@ -69,7 +69,20 @@ class CNPJPipeline:
         # Componentes
         self.downloader = ReceitaDownloader(base_url, raw_dir)
         self.parser = ReceitaParser(chunk_size=chunk_size)
-        self.lgpd_filter = LGPDFilter()
+        
+        # Data de referência para filtro MEI: extrai do target_month (YYYY-MM)
+        # Usa o último dia do mês como referência
+        if target_month:
+            ano_mes = target_month.split('-')[:2]
+            if len(ano_mes) == 2:
+                # Usa o último dia do mês (aproximado como dia 28 para simplificar)
+                data_ref = f"{ano_mes[0]}{ano_mes[1]}28"
+            else:
+                data_ref = None
+        else:
+            data_ref = None
+        
+        self.lgpd_filter = LGPDFilter(data_referencia=data_ref)
         
         # DuckDB connection
         self.db = None

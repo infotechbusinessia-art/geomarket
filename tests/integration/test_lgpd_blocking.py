@@ -37,6 +37,51 @@ class TestLGPDBlocking:
         
         # No pipeline, isso causa: raise ValueError("LGPD validation failed: MEI in vendable base")
     
+    def test_validate_no_mei_blocks_future_exclusion(self):
+        """
+        TESTE DE REGRESSÃO: Caso real encontrado (cnpj_basico 03621162)
+        
+        MEI com data de exclusão futura DEVE ser considerado ativo e bloqueado.
+        
+        Exemplo: opcao_mei='S', data_exclusao_mei='20261231' em 2026-11-19
+        A exclusão é futura, então o MEI ainda está ativo HOJE.
+        """
+        # Data de referência: 19/11/2026
+        filter = LGPDFilter(data_referencia='20261119')
+        
+        # Caso real que vazou: cnpj_basico 03621162
+        cnpj_basico = "03621162"
+        simples_data = {
+            'opcao_mei': 'S',
+            'data_opcao_mei': '20240101',
+            'data_exclusao_mei': '20261231'  # Exclusão FUTURA = ainda é MEI ativo
+        }
+        
+        # DEVE identificar como MEI ativo e bloquear
+        result = filter.validate_no_mei(cnpj_basico, simples_data)
+        
+        assert result is False, (
+            f"MEI com exclusão futura (20261231 > 20261119) deve ser bloqueado. "
+            f"Este é o caso que vazou para a base com 412 registros."
+        )
+    
+    def test_validate_no_mei_allows_past_exclusion(self):
+        """
+        MEI com data de exclusão PASSADA não deve ser bloqueado (não é mais MEI).
+        """
+        filter = LGPDFilter(data_referencia='20261119')
+        
+        simples_data = {
+            'opcao_mei': 'S',
+            'data_opcao_mei': '20200101',
+            'data_exclusao_mei': '20260101'  # Exclusão PASSADA = não é mais MEI
+        }
+        
+        # NÃO deve identificar como MEI ativo (exclusão já passou)
+        result = filter.is_mei(simples_data)
+        
+        assert result is False, "MEI com exclusão passada não deve ser considerado ativo"
+    
     def test_validate_no_mei_passes_for_non_mei(self):
         """
         Testa que validate_no_mei retorna True para não-MEI,
