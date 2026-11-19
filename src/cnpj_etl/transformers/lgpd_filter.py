@@ -1,0 +1,294 @@
+"""
+Filtros LGPD para dados de CNPJ
+
+Implementa regras de proteção de dados pessoais:
+1. MEI totalmente excluído da base vendável
+2. Empresário individual sem dados pessoais (telefone, email, nome titular, número)
+3. Remove CPF de nomes de sócios
+4. Remove dados de sócios pessoa física
+"""
+
+import re
+import logging
+from typing import Optional, Dict, Any
+
+logger = logging.getLogger(__name__)
+
+
+class LGPDFilter:
+    """Filtro de proteção de dados pessoais conforme LGPD"""
+    
+    # Naturezas jurídicas de empresário individual
+    EMPRESARIO_INDIVIDUAL_NATUREZAS = [
+        '213-5',  # Empresário Individual
+        '230-5',  # Empresário Individual (antigo)
+    ]
+    
+    # Código de situação cadastral ativa
+    SITUACAO_ATIVA = '02'
+    
+    # Padrão para detectar CPF em nomes (11 dígitos)
+    CPF_PATTERN = re.compile(r'\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b')
+    
+    def __init__(self):
+        """Inicializa o filtro LGPD"""
+        self.mei_count = 0
+        self.ei_filtered_count = 0
+        self.pf_socio_count = 0
+    
+    def is_mei(
+        self,
+        simples_data: Optional[Dict[str, str]],
+    ) -> bool:
+        """
+        Verifica se é MEI (Microempreendedor Individual).
+        
+        MEI é identificado pela opção MEI ativa no Simples Nacional.
+        
+        Args:
+            simples_data: Dados do Simples Nacional
+            
+        Returns:
+            True se é MEI ativo
+        """
+        if not simples_data:
+            return False
+        
+        # Verifica se tem opção MEI ativa (código 'S')
+        opcao_mei = simples_data.get('opcao_mei', '').upper()
+        
+        # MEI é considerado ativo se:
+        # - Opção MEI = 'S' (Sim)
+        # - Não tem data de exclusão OU data de exclusão está vazia
+        is_mei_active = (
+            opcao_mei == 'S' and
+            not simples_data.get('data_exclusao_mei', '').strip()
+        )
+        
+        if is_mei_active:
+            self.mei_count += 1
+        
+        return is_mei_active
+    
+    def is_empresario_individual(
+        self,
+        natureza_juridica: str,
+    ) -> bool:
+        """
+        Verifica se é Empresário Individual (não MEI).
+        
+        Args:
+            natureza_juridica: Código da natureza jurídica
+            
+        Returns:
+            True se é Empresário Individual
+        """
+        return natureza_juridica in self.EMPRESARIO_INDIVIDUAL_NATUREZAS
+    
+    def should_exclude(
+        self,
+        empresa_data: Dict[str, str],
+        simples_data: Optional[Dict[str, str]] = None,
+    ) -> bool:
+        """
+        Determina se uma empresa deve ser totalmente excluída.
+        
+        Exclusão total:
+        - MEI (independente de estar ativo ou não na base)
+        
+        Args:
+            empresa_data: Dados da empresa
+            simples_data: Dados do Simples Nacional
+            
+        Returns:
+            True se deve ser excluído
+        """
+        # MEI nunca entra na base vendável
+        return self.is_mei(simples_data)
+    
+    def sanitize_nome(self, nome: str) -> str:
+        """
+        Remove CPF de nomes.
+        
+        Args:
+            nome: Nome a ser sanitizado
+            
+        Returns:
+            Nome sem CPF
+        """
+        if not nome:
+            return nome
+        
+        # Remove padrões de CPF
+        sanitized = self.CPF_PATTERN.sub('***', nome)
+        
+        return sanitized.strip()
+    
+    def filter_estabelecimento(
+        self,
+        estabelecimento: Dict[str, Any],
+        empresa_data: Dict[str, str],
+        simples_data: Optional[Dict[str, str]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Filtra e sanitiza dados de estabelecimento.
+        
+        Args:
+            estabelecimento: Dados do estabelecimento
+            empresa_data: Dados da empresa matriz
+            simples_data: Dados do Simples Nacional
+            
+        Returns:
+            Dados filtrados ou None se deve ser excluído
+        """
+        # MEI: totalmente excluído
+        if self.is_mei(simples_data):
+            return None
+        
+        natureza = empresa_data.get('natureza_juridica', '')
+        
+        # Empresário Individual: remove dados pessoais
+        if self.is_empresario_individual(natureza):
+            self.ei_filtered_count += 1
+            
+            # Remove contatos
+            estabelecimento['ddd_1'] = ''
+            estabelecimento['telefone_1'] = ''
+            estabelecimento['ddd_2'] = ''
+            estabelecimento['telefone_2'] = ''
+            estabelecimento['ddd_fax'] = ''
+            estabelecimento['fax'] = ''
+            estabelecimento['email'] = ''
+            
+            # Remove número do endereço
+            estabelecimento['numero'] = ''
+            
+            # Remove nome fantasia se contiver dados pessoais
+            nome_fantasia = estabelecimento.get('nome_fantasia', '')
+            if nome_fantasia:
+                estabelecimento['nome_fantasia'] = self.sanitize_nome(nome_fantasia)
+        
+        return estabelecimento
+    
+    def should_include_socio(
+        self,
+        socio: Dict[str, str],
+    ) -> bool:
+        """
+        Determina se um sócio deve ser incluído.
+        
+        Regra: apenas sócios pessoa jurídica são incluídos.
+        Identificador '2' = Pessoa Jurídica
+        Identificador '1' = Pessoa Física (excluído)
+        
+        Args:
+            socio: Dados do sócio
+            
+        Returns:
+            True se deve ser incluído
+        """
+        identificador = socio.get('identificador_socio', '')
+        
+        # Apenas pessoa jurídica
+        is_pj = identificador == '2'
+        
+        if not is_pj:
+            self.pf_socio_count += 1
+        
+        return is_pj
+    
+    def sanitize_socio(
+        self,
+        socio: Dict[str, str],
+    ) -> Dict[str, str]:
+        """
+        Sanitiza dados de sócio pessoa jurídica.
+        
+        Args:
+            socio: Dados do sócio
+            
+        Returns:
+            Dados sanitizados
+        """
+        # Remove CPF do nome se houver
+        if 'nome_socio' in socio:
+            socio['nome_socio'] = self.sanitize_nome(socio['nome_socio'])
+        
+        if 'nome_representante' in socio:
+            socio['nome_representante'] = self.sanitize_nome(socio['nome_representante'])
+        
+        return socio
+    
+    def get_statistics(self) -> Dict[str, int]:
+        """
+        Retorna estatísticas de filtragem.
+        
+        Returns:
+            Dict com contadores
+        """
+        return {
+            'mei_excluidos': self.mei_count,
+            'ei_sanitizados': self.ei_filtered_count,
+            'socios_pf_excluidos': self.pf_socio_count,
+        }
+    
+    def validate_no_personal_data(
+        self,
+        estabelecimento: Dict[str, Any],
+        natureza_juridica: str,
+    ) -> bool:
+        """
+        Valida que não há dados pessoais em empresário individual.
+        
+        Esta é uma checagem de segurança para bloquear publicação se
+        algum dado pessoal escapou.
+        
+        Args:
+            estabelecimento: Dados do estabelecimento
+            natureza_juridica: Natureza jurídica da empresa
+            
+        Returns:
+            True se validação passou
+        """
+        if not self.is_empresario_individual(natureza_juridica):
+            return True
+        
+        # Verifica se campos sensíveis estão vazios
+        sensitive_fields = [
+            'telefone_1', 'telefone_2', 'email', 'numero'
+        ]
+        
+        for field in sensitive_fields:
+            if estabelecimento.get(field, '').strip():
+                logger.error(
+                    f"LGPD VIOLATION: Campo {field} não vazio para empresário individual "
+                    f"CNPJ {estabelecimento.get('cnpj_basico')}"
+                )
+                return False
+        
+        return True
+    
+    def validate_no_mei(
+        self,
+        cnpj_basico: str,
+        simples_data: Optional[Dict[str, str]],
+    ) -> bool:
+        """
+        Valida que nenhum MEI está presente.
+        
+        Esta é uma checagem de segurança para bloquear publicação.
+        
+        Args:
+            cnpj_basico: CNPJ básico
+            simples_data: Dados do Simples
+            
+        Returns:
+            True se validação passou (não é MEI)
+        """
+        if self.is_mei(simples_data):
+            logger.error(
+                f"LGPD VIOLATION: MEI encontrado na base vendável: {cnpj_basico}"
+            )
+            return False
+        
+        return True
