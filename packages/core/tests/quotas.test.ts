@@ -20,14 +20,17 @@ describe("cotas Geo Market", () => {
     expect(geomarketCap("kv_writes")).toBe(Math.floor(1000 * 0.2));
   });
 
-  it("fail-closed quando analytics indisponível", () => {
+  it("sem analytics: IA segue no cap 15% (soft 70% inativo)", () => {
     const d = decideAiGate({
       geomarketUsedToday: 0,
       accountUsedToday: null,
       usageFetchOk: false,
     });
-    expect(d.allowed).toBe(false);
-    if (!d.allowed) expect(d.reason).toBe("usage_unavailable");
+    expect(d.allowed).toBe(true);
+    if (d.allowed) {
+      expect(d.reason).toBe("ok_without_account_analytics");
+      expect(d.accountSoftLimitActive).toBe(false);
+    }
   });
 
   it("desliga com conta >= 70% mesmo abaixo dos 15%", () => {

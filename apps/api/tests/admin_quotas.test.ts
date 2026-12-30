@@ -70,7 +70,8 @@ describe("admin + cotas", () => {
     expect(body.base.food_service_cnae56.vendaveis).toBe(411);
     expect(body.cobertura.leads_vitrine).toBe(2661);
     expect(body.saude.travas.prefixo).toBe("geomarket-");
-    expect(body.saude.travas.ai_fail_closed).toBe(true);
+    expect(body.saude.travas.ai_fail_closed).toBe(false);
+    expect(body.saude.travas.ai_account_soft_requires_analytics).toBe(true);
     expect(body.saude.travas.servicos_pct).toBe(20);
     expect(body.leads).toBeUndefined();
     expect(body.mei_lista).toBeUndefined();
@@ -86,16 +87,36 @@ describe("admin + cotas", () => {
     expect(res.status).toBe(403);
   });
 
-  it("IA fail-closed quando uso da conta indisponível", async () => {
+  it("IA funciona sem analytics da conta (cap 15% próprio)", async () => {
     const app = createApp({ ...env, MOCK_ACCOUNT_AI_NEURONS: "unavailable" });
     const res = await app.request("http://localhost/v1/ia/mensagens", {
       method: "POST",
       headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
       body: JSON.stringify({ mensagem: "teste" }),
     });
-    expect(res.status).toBe(429);
+    expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.reason).toBe("usage_unavailable");
+    expect(body.resposta).toBeTruthy();
+    expect(body.cotas.geomarketCap).toBe(1500);
+  });
+
+  it("Pix mock simular-aprovacao sem self-fetch", async () => {
+    const app = createApp(env);
+    const pix = await app.request("http://localhost/v1/pagamentos/pix", {
+      method: "POST",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ pacoteId: "inicial", idem: "pix-internal-1" }),
+    });
+    expect(pix.status).toBe(200);
+    const charge = await pix.json();
+    const sim = await app.request(`http://localhost/v1/pagamentos/${charge.pagamentoId}/simular-aprovacao`, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+    });
+    expect(sim.status).toBe(200);
+    const body = await sim.json();
+    expect(body.ok).toBe(true);
+    expect(body.credited).toBe(true);
   });
 
   it("IA desliga com conta em 70%+", async () => {

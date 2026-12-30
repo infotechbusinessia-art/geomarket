@@ -148,7 +148,13 @@ export async function buildAdminDashboard(opts: {
     account_soft_limit: cotas.account_ai_soft_limit,
     account_usage_ok: opts.accountAi.ok,
     account_usage_source: opts.accountAi.source,
-    corte_fail_closed: !opts.accountAi.ok,
+    // Soft 70% só com analytics; sem token a IA segue no cap 15% próprio
+    account_soft_limit_active: opts.accountAi.ok,
+    corte_fail_closed: false,
+    nota_sem_analytics:
+      opts.accountAi.ok
+        ? null
+        : "Sem CF_API_TOKEN/Account Analytics: soft 70% da conta inativo; cap Geo Market 15% via cota_uso_dia",
   };
 
   return {
@@ -164,7 +170,8 @@ export async function buildAdminDashboard(opts: {
       travas: {
         ai_geomarket_pct: Math.round(cotas.recursos.ai_neurons.frac * 100),
         ai_account_soft_pct: Math.round(cotas.account_ai_soft_limit * 100),
-        ai_fail_closed: true,
+        ai_account_soft_requires_analytics: true,
+        ai_fail_closed: false,
         servicos_pct: 20,
         prefixo: "geomarket-",
       },

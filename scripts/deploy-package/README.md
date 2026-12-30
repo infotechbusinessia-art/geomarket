@@ -4,6 +4,8 @@ Conta alvo: **Infotech.business.ia@gmail.com's Account** (o script resolve o acc
 
 ## Pré-requisitos (máquina Linux)
 
+O `deploy.sh` restaura `chmod +x` em `node_modules/.bin` se o tar perder o bit de execução.
+
 - Node.js 20+
 - `curl`
 - Token com: Workers Scripts, D1, R2 Storage, KV Storage, Workers AI = **Edit**; Account Settings = **Read**
@@ -64,3 +66,9 @@ Schema + carga da amostra real SP **filtrada**:
 npx wrangler dev --config wrangler.runtime.toml --port 8788 --local
 ./deploy.sh smoke http://127.0.0.1:8788
 ```
+
+## Secrets
+
+`apply` grava `VERSION_SECRET`, `MOCK_WEBHOOK_SECRET`, `ADMIN_BOOTSTRAP_CODE`.
+**Não** grava `CF_API_TOKEN` no Worker (token de deploy ≠ analytics). Soft 70% da conta
+fica inativo até existir token com Account Analytics Read; o cap 15% Geo Market usa só D1.

@@ -89,7 +89,7 @@ Variáveis (`[vars]` / dashboard):
 
 | Recurso | Cap Geo Market | Comportamento |
 | --- | --- | --- |
-| Workers AI neurons | 15% da cota diária Free + soft 70% conta | 429; fail-closed sem analytics |
+| Workers AI neurons | 15% próprios (D1); soft 70% só com analytics | 429 no cap 15%; soft 70% inativo sem token |
 | Workers requests | 20% Free diário | 429 |
 | KV reads / writes | 20% | 429 / somente leitura |
 | D1 reads / writes | 20% | 429 / somente leitura |

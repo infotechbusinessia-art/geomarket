@@ -8,6 +8,22 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
+
+# Tar/FS pode perder +x em node_modules/.bin — restaura no início
+ensure_exec_bins() {
+  chmod +x "$ROOT/deploy.sh" 2>/dev/null || true
+  if [[ -d node_modules/.bin ]]; then
+    chmod u+x node_modules/.bin/* 2>/dev/null || true
+  fi
+  # bins aninhados (wrangler etc.)
+  if command -v find >/dev/null 2>&1; then
+    find node_modules -type d -name .bin 2>/dev/null | while read -r d; do
+      chmod u+x "$d"/* 2>/dev/null || true
+    done
+  fi
+}
+ensure_exec_bins
+
 PREFIX="geomarket-"
 WORKER_NAME="geomarket-api"
 D1_NAME="geomarket-db"
@@ -286,6 +302,8 @@ account_id = "$ACCOUNT_ID"
 directory = "./assets"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+# Evita 1042: API (/v1,/api) passa no Worker antes do Assets/SPA
+run_worker_first = true
 
 [[d1_databases]]
 binding = "DB"
@@ -335,6 +353,7 @@ cmd_apply() {
     echo "ERRO: recurso proibido" >&2; exit 1
   fi
 
+  ensure_exec_bins
   if [[ ! -f dist/worker.mjs ]]; then
     echo "Build worker…"
     npm ci --omit=dev=false
@@ -343,16 +362,33 @@ cmd_apply() {
   if [[ ! -d node_modules/wrangler ]]; then
     npm ci
   fi
+  ensure_exec_bins
 
   ensure_d1
   ensure_kv
   maybe_r2
   write_wrangler_runtime
 
-  echo "Aplicando schema D1…"
+  echo "Aplicando schema D1 (idempotente)…"
   npx wrangler d1 execute "$D1_NAME" --remote --yes --file=sql/0001_schema.sql --config wrangler.runtime.toml
-  echo "Aplicando carga SP filtrada…"
-  npx wrangler d1 execute "$D1_NAME" --remote --yes --file=sql/0003_seed_sp.sql --config wrangler.runtime.toml
+  echo "Verificando carga SP…"
+  SEED_N="$(npx wrangler d1 execute "$D1_NAME" --remote --yes --config wrangler.runtime.toml \
+    --command "SELECT COUNT(*) AS n FROM lead_vitrine;" --json 2>/dev/null | node -e '
+      let d=[]; try{d=JSON.parse(require("fs").readFileSync(0,"utf8"));}catch{}
+      const rows=Array.isArray(d)?d:[];
+      let n=0;
+      for (const block of rows) {
+        const r=(block.results&&block.results[0])||{};
+        if (r.n!=null) n=Number(r.n);
+      }
+      process.stdout.write(String(n||0));
+    ' || echo 0)"
+  if [[ "${SEED_N:-0}" -ge 2000 ]]; then
+    echo "Seed já presente ($SEED_N leads) — pulando 0003_seed_sp.sql"
+  else
+    echo "Aplicando carga SP filtrada (atual=$SEED_N)…"
+    npx wrangler d1 execute "$D1_NAME" --remote --yes --file=sql/0003_seed_sp.sql --config wrangler.runtime.toml
+  fi
 
   # Bootstrap admin: código de teste de uso único (sem e-mail)
   BOOT_CODE="$(node -e 'const n=crypto.getRandomValues(new Uint32Array(1))[0]%1e6; process.stdout.write(String(n).padStart(6,"0"))')"
@@ -363,7 +399,8 @@ cmd_apply() {
   node -e 'process.stdout.write("dev-mock-webhook-"+crypto.randomUUID())' | \
     npx wrangler secret put MOCK_WEBHOOK_SECRET --config wrangler.runtime.toml
   printf '%s' "$BOOT_CODE" | npx wrangler secret put ADMIN_BOOTSTRAP_CODE --config wrangler.runtime.toml
-  printf '%s' "$CLOUDFLARE_API_TOKEN" | npx wrangler secret put CF_API_TOKEN --config wrangler.runtime.toml
+  # NÃO grava CF_API_TOKEN no Worker (token de deploy ≠ analytics; soft 70% fica inativo sem Account Analytics Read)
+  echo "Nota: soft limit 70% da conta AI inativo sem token de analytics; cap Geo Market 15% via cota_uso_dia."
 
   echo "Deploy Worker (somente workers.dev)…"
   npx wrangler deploy --config wrangler.runtime.toml
@@ -417,13 +454,21 @@ cmd_smoke() {
   local pix
   pix="$(curl -sS -X POST "$base/v1/pagamentos/pix" \
     -H 'content-type: application/json' -H 'sec-fetch-site: same-origin' \
-    -d '{"pacoteId":"inicial","idem":"smoke-1"}' || true)"
+    -H "origin: $base" \
+    -d "{\"pacoteId\":\"inicial\",\"idem\":\"smoke-$(date +%s)\"}" || true)"
   if echo "$pix" | grep -q 'pagamentoId'; then
     echo "OK pix mock create"
     local pid
     pid="$(node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write(d.pagamentoId||d.id||"")' <<<"$pix")"
-    curl -sS -X POST "$base/v1/pagamentos/${pid}/simular-aprovacao" -H 'sec-fetch-site: same-origin' >/tmp/gm_pix_ok || true
-    echo "OK pix simular-aprovacao"
+    local sim
+    sim="$(curl -sS -X POST "$base/v1/pagamentos/${pid}/simular-aprovacao" \
+      -H 'sec-fetch-site: same-origin' -H "origin: $base" || true)"
+    if echo "$sim" | grep -q '"ok":true\|"credited":true'; then
+      echo "OK pix simular-aprovacao"
+    else
+      echo "FAIL pix simular-aprovacao: $sim" >&2
+      fail=1
+    fi
   else
     echo "FAIL pix mock: $pix" >&2
     fail=1
@@ -480,6 +525,8 @@ workers_dev = true
 directory = "./assets"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+# Evita 1042: API (/v1,/api) passa no Worker antes do Assets/SPA
+run_worker_first = true
 
 [[d1_databases]]
 binding = "DB"

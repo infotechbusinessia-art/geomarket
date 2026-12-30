@@ -231,6 +231,7 @@ workers_dev = true
 directory = "./assets"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+run_worker_first = true
 
 [[d1_databases]]
 binding = "DB"
@@ -283,6 +284,17 @@ PUBLIC_RATE_LIMIT_PER_MIN = "60"
     if not args.skip_npm:
         run(["npm", "install"], cwd=out)
         run(["npm", "run", "build"], cwd=out)
+        # Garante +x nos bins antes do tar (alguns FS ignoram; o tar filter reforça)
+        for bin_dir in out.glob("**/node_modules/.bin"):
+            for f in bin_dir.iterdir():
+                try:
+                    f.chmod(0o755)
+                except OSError:
+                    pass
+        try:
+            (out / "deploy.sh").chmod(0o755)
+        except OSError:
+            pass
 
     tar_path = Path(args.artifact_tar)
     tar_path.parent.mkdir(parents=True, exist_ok=True)
@@ -292,7 +304,8 @@ PUBLIC_RATE_LIMIT_PER_MIN = "60"
     def _filt(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         if "/.wrangler/" in info.name or info.name.endswith("wrangler.runtime.toml"):
             return None
-        if info.name.endswith("deploy.sh"):
+        name = info.name.replace("\\", "/")
+        if name.endswith("deploy.sh") or "/node_modules/.bin/" in name:
             info.mode = 0o755
         elif info.isfile():
             info.mode = 0o644

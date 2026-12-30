@@ -2,10 +2,9 @@
  * Cotas Free compartilhadas (conta InvestX) — Geo Market nunca pode gerar cobrança.
  *
  * Workers AI:
- *  - teto próprio: GEOMARKET_AI_FRAC (default 15%) da cota diária de neurons da conta
- *  - corte conta: se o uso TOTAL da conta no dia >= ACCOUNT_AI_SOFT_LIMIT (70%),
- *    desliga até o dia seguinte mesmo sem gastar os 15%
- *  - fail-closed: se não der para consultar o uso da conta, trata como esgotado
+ *  - teto próprio (sempre): GEOMARKET_AI_FRAC (15%) via contadores D1 (cota_uso_dia)
+ *  - soft 70% da conta: só com analytics; sem CF_API_TOKEN fica inativo e a IA
+ *    segue até o cap de 15% pelos contadores próprios
  *
  * Demais serviços Free: no máximo SERVICE_FRAC (20%) da cota diária grátis,
  * com contadores próprios do Geo Market.
@@ -47,18 +46,23 @@ export const FREE_DAILY = {
 export type QuotaResource = keyof typeof FREE_DAILY;
 
 export type AiGateDecision =
-  | { allowed: true; reason: "ok"; geomarketUsed: number; geomarketCap: number; accountUsed: number; accountCap: number }
   | {
-      allowed: false;
-      reason:
-        | "geomarket_cap"
-        | "account_soft_limit"
-        | "usage_unavailable"
-        | "cutoff";
+      allowed: true;
+      reason: "ok" | "ok_without_account_analytics";
       geomarketUsed: number;
       geomarketCap: number;
       accountUsed: number | null;
       accountCap: number;
+      accountSoftLimitActive: boolean;
+    }
+  | {
+      allowed: false;
+      reason: "geomarket_cap" | "account_soft_limit" | "cutoff";
+      geomarketUsed: number;
+      geomarketCap: number;
+      accountUsed: number | null;
+      accountCap: number;
+      accountSoftLimitActive: boolean;
       message: string;
     };
 
@@ -76,59 +80,64 @@ export function decideAiGate(input: {
   accountCap?: number;
   geomarketFrac?: number;
   softLimit?: number;
-  /** falha ao consultar analytics → fail-closed */
+  /** analytics da conta disponível? soft 70% só se true */
   usageFetchOk: boolean;
 }): AiGateDecision {
   const accountCap = input.accountCap ?? FREE_DAILY.ai_neurons;
   const geoCap = Math.floor(accountCap * (input.geomarketFrac ?? GEOMARKET_AI_FRAC));
   const soft = input.softLimit ?? ACCOUNT_AI_SOFT_LIMIT;
   const geoUsed = Math.max(0, input.geomarketUsedToday);
+  const accountAnalytics =
+    Boolean(input.usageFetchOk) && input.accountUsedToday !== null;
 
-  if (!input.usageFetchOk || input.accountUsedToday === null) {
-    return {
-      allowed: false,
-      reason: "usage_unavailable",
-      geomarketUsed: geoUsed,
-      geomarketCap: geoCap,
-      accountUsed: null,
-      accountCap,
-      message:
-        "Uso de Workers AI da conta indisponível — fail-closed: IA desligada até consulta ok ou dia seguinte.",
-    };
-  }
-
-  const accountUsed = input.accountUsedToday;
-  if (accountUsed >= accountCap * soft) {
-    return {
-      allowed: false,
-      reason: "account_soft_limit",
-      geomarketUsed: geoUsed,
-      geomarketCap: geoCap,
-      accountUsed,
-      accountCap,
-      message: `Conta acima de ${Math.round(soft * 100)}% da cota diária de neurons — Geo Market desliga a IA até o dia seguinte.`,
-    };
-  }
-
+  // Cap próprio (15%) — sempre, via contadores D1/KV
   if (geoUsed >= geoCap) {
     return {
       allowed: false,
       reason: "geomarket_cap",
       geomarketUsed: geoUsed,
       geomarketCap: geoCap,
+      accountUsed: accountAnalytics ? input.accountUsedToday : null,
+      accountCap,
+      accountSoftLimitActive: accountAnalytics,
+      message: `Teto Geo Market (${Math.round((input.geomarketFrac ?? GEOMARKET_AI_FRAC) * 100)}% da cota) atingido — corte automático até o dia seguinte.`,
+    };
+  }
+
+  // Soft 70% da conta: só com analytics; sem token fica inativo (IA segue no cap 15%)
+  if (accountAnalytics) {
+    const accountUsed = input.accountUsedToday as number;
+    if (accountUsed >= accountCap * soft) {
+      return {
+        allowed: false,
+        reason: "account_soft_limit",
+        geomarketUsed: geoUsed,
+        geomarketCap: geoCap,
+        accountUsed,
+        accountCap,
+        accountSoftLimitActive: true,
+        message: `Conta acima de ${Math.round(soft * 100)}% da cota diária de neurons — Geo Market desliga a IA até o dia seguinte.`,
+      };
+    }
+    return {
+      allowed: true,
+      reason: "ok",
+      geomarketUsed: geoUsed,
+      geomarketCap: geoCap,
       accountUsed,
       accountCap,
-      message: `Teto Geo Market (${Math.round((input.geomarketFrac ?? GEOMARKET_AI_FRAC) * 100)}% da cota) atingido — corte automático até o dia seguinte.`,
+      accountSoftLimitActive: true,
     };
   }
 
   return {
     allowed: true,
-    reason: "ok",
+    reason: "ok_without_account_analytics",
     geomarketUsed: geoUsed,
     geomarketCap: geoCap,
-    accountUsed,
+    accountUsed: null,
     accountCap,
+    accountSoftLimitActive: false,
   };
 }
 

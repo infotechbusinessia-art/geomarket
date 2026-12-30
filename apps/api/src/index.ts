@@ -12,6 +12,7 @@ import {
   MockNfseProvider,
   MockPaymentProvider,
 } from "./payments/mock.js";
+import { approveMockPayment } from "./payments/approveMock.js";
 import type { PaymentProvider } from "./payments/types.js";
 import {
   creditLote,
@@ -274,7 +275,7 @@ export function createApp(env: Env = {}) {
     return c.json({ credited: false, status: event.status });
   });
 
-  /** Atalho de sandbox: aprova o Pix mock sem PSP real */
+  /** Atalho de sandbox: aprova o Pix mock in-process (sem self-fetch / 1042). */
   app.post("/v1/pagamentos/:id/simular-aprovacao", async (c) => {
     if (refuseCrossSite(c)) return c.json({ error: "Cross-site bloqueado" }, 403);
     const id = c.req.param("id");
@@ -284,31 +285,7 @@ export function createApp(env: Env = {}) {
       .bind(id)
       .first<{ id: string; externo_id: string; pacote: PacoteId; conta_id: string }>();
     if (!pag) return c.json({ error: "Não encontrado" }, 404);
-
-    const provider = getProvider(c.env ?? env) as MockPaymentProvider;
-    const body = JSON.stringify({ externo_id: pag.externo_id, status: "approved" });
-    const sig =
-      "sign" in provider && typeof provider.sign === "function"
-        ? await provider.sign(body)
-        : "";
-    const headers = new Headers({ "x-mock-signature": sig });
-    const event = await provider.verifyWebhook(headers, body);
-
-    await db
-      .prepare("UPDATE pagamento SET status = ?, atualizado_em = ? WHERE externo_id = ?")
-      .bind(event.status, Math.floor(Date.now() / 1000), event.externoId)
-      .run();
-    const meta = packageMeta(pag.pacote);
-    const result = await creditLote(db, {
-      contaId: pag.conta_id,
-      origem: "compra",
-      creditos: meta.credits,
-      diasValidade: 365,
-      pagamentoId: pag.id,
-      idem: `pix:${event.externoId}`,
-      produto: `pacote_${pag.pacote}`,
-    });
-    return c.json({ ok: true, credited: !result.duplicated, saldo: await getSaldo(db, pag.conta_id) });
+    return c.json(await approveMockPayment(db, pag));
   });
 
   app.post("/v1/compras", async (c) => {
@@ -418,13 +395,17 @@ export function createApp(env: Env = {}) {
     const db = c.get("db");
     const e = c.env ?? env;
 
-    // Travas Workers AI: 15% Geo Market + 70% conta (fail-closed se analytics indisponível)
+    // Travas Workers AI: cap 15% pelos contadores próprios; soft 70% só com analytics
     let mockNeurons: number | null | undefined;
     if (e.MOCK_ACCOUNT_AI_NEURONS === "unavailable") mockNeurons = null;
     else if (e.MOCK_ACCOUNT_AI_NEURONS != null && e.MOCK_ACCOUNT_AI_NEURONS !== "") {
       mockNeurons = Number(e.MOCK_ACCOUNT_AI_NEURONS);
     } else if ((e.ENVIRONMENT ?? "development") !== "production") {
       mockNeurons = 100;
+    }
+    // Sem CF_API_TOKEN: não mockar neurons da conta → soft 70% inativo
+    if (!e.CF_API_TOKEN && e.MOCK_ACCOUNT_AI_NEURONS == null && (e.ENVIRONMENT ?? "") === "production") {
+      mockNeurons = undefined; // usage client retorna unavailable → ok_without_account_analytics
     }
     const frac = e.GEOMARKET_AI_FRAC ? Number(e.GEOMARKET_AI_FRAC) : undefined;
     const aiGate = await gateWorkersAi({
@@ -444,6 +425,7 @@ export function createApp(env: Env = {}) {
           geomarketCap: aiGate.geomarketCap,
           accountUsed: aiGate.accountUsed,
           accountCap: aiGate.accountCap,
+          accountSoftLimitActive: aiGate.accountSoftLimitActive,
         },
         429,
       );
