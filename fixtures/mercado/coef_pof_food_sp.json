@@ -1,0 +1,25 @@
+{
+  "fonte": "POF 2017-2018 (fixture sintética calibrada para demo local)",
+  "nota": "Não é medição SIDRA completa. Substituir por coeficientes versionados quando o download IBGE estiver disponível no ambiente.",
+  "pof": "2017",
+  "categorias": [
+    {
+      "id": "carnes",
+      "nome": "Carnes",
+      "coef_kg_per_capita": 24.5,
+      "coef_reais_per_capita_renda": 0.00042
+    },
+    {
+      "id": "bebidas",
+      "nome": "Bebidas não alcoólicas",
+      "coef_kg_per_capita": 38.0,
+      "coef_reais_per_capita_renda": 0.00028
+    },
+    {
+      "id": "fora_lar",
+      "nome": "Alimentação fora do lar",
+      "coef_kg_per_capita": 12.0,
+      "coef_reais_per_capita_renda": 0.00055
+    }
+  ]
+}

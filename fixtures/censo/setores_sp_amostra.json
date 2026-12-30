@@ -1,0 +1,51 @@
+{
+  "fonte": "Censo 2022 — fixture pequena para demo (não é a malha completa do IBGE)",
+  "uf": "SP",
+  "setores": [
+    {
+      "setor": "355030801000001",
+      "bairro": "VILA MADALENA",
+      "municipio": "São Paulo",
+      "populacao": 4200,
+      "renda_media": 5800,
+      "lat": -23.546,
+      "lon": -46.691
+    },
+    {
+      "setor": "355030801000002",
+      "bairro": "PINHEIROS",
+      "municipio": "São Paulo",
+      "populacao": 5100,
+      "renda_media": 7200,
+      "lat": -23.561,
+      "lon": -46.682
+    },
+    {
+      "setor": "355030801000003",
+      "bairro": "ITAIM BIBI",
+      "municipio": "São Paulo",
+      "populacao": 3800,
+      "renda_media": 9100,
+      "lat": -23.582,
+      "lon": -46.675
+    },
+    {
+      "setor": "355030801000004",
+      "bairro": "MOEMA",
+      "municipio": "São Paulo",
+      "populacao": 4500,
+      "renda_media": 8800,
+      "lat": -23.601,
+      "lon": -46.665
+    },
+    {
+      "setor": "355030801000005",
+      "bairro": "LAPA",
+      "municipio": "São Paulo",
+      "populacao": 6200,
+      "renda_media": 4100,
+      "lat": -23.521,
+      "lon": -46.704
+    }
+  ]
+}

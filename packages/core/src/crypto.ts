@@ -34,7 +34,7 @@ export async function deriveLeadKey(
     },
     baseKey,
     { name: "AES-GCM", length: 256 },
-    false,
+    true,
     ["encrypt", "decrypt"],
   );
 }

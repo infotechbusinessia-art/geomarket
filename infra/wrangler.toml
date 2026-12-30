@@ -1,0 +1,35 @@
+# Placeholders — NÃO faz deploy daqui. Ver docs/DEPLOY.md
+name = "infotech-geo-market-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-30"
+compatibility_flags = ["nodejs_compat"]
+
+# Substitua pelos IDs reais após criar os recursos na Cloudflare
+[[d1_databases]]
+binding = "DB"
+database_name = "infotech-geo-market"
+database_id = "00000000-0000-0000-0000-000000000000"
+preview_database_id = "local-infotech-geo-market"
+
+[[r2_buckets]]
+binding = "PUBLIC_BUCKET"
+bucket_name = "infotech-geo-market-public"
+preview_bucket_name = "infotech-geo-market-public-dev"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "00000000000000000000000000000000"
+preview_id = "local-kv"
+
+[ai]
+binding = "AI"
+
+[vars]
+ENVIRONMENT = "development"
+PAYMENT_PROVIDER = "mock"
+FEATURE_IA_PRO = "false"
+DATA_VERSION = "2026-11"
+PUBLIC_DATA_BASE_URL = "/data"
+
+# Secrets (wrangler secret put):
+# VERSION_SECRET, MOCK_WEBHOOK_SECRET, BETTER_AUTH_SECRET
