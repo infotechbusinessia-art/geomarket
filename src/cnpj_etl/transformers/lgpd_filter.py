@@ -75,11 +75,19 @@ class LGPDFilter:
             return False
         
         # Verifica se tem opção MEI ativa (código 'S')
-        opcao_mei = simples_data.get('opcao_mei', '').upper()
+        # Pandas pode devolver float NaN — normaliza para str
+        opcao_raw = simples_data.get('opcao_mei', '')
+        if opcao_raw is None or (isinstance(opcao_raw, float) and opcao_raw != opcao_raw):
+            return False
+        opcao_mei = str(opcao_raw).upper().strip()
         if opcao_mei != 'S':
             return False
         
-        data_exclusao = simples_data.get('data_exclusao_mei', '').strip()
+        exclusao_raw = simples_data.get('data_exclusao_mei', '')
+        if exclusao_raw is None or (isinstance(exclusao_raw, float) and exclusao_raw != exclusao_raw):
+            data_exclusao = ''
+        else:
+            data_exclusao = str(exclusao_raw).strip()
         
         # Se não tem data de exclusão ou é '00000000', é MEI ativo
         if not data_exclusao or data_exclusao == '00000000':
@@ -107,10 +115,17 @@ class LGPDFilter:
         """
         if not simples_data:
             return False
-        opcao = simples_data.get('opcao_simples', '').upper()
+        opcao_raw = simples_data.get('opcao_simples', '')
+        if opcao_raw is None or (isinstance(opcao_raw, float) and opcao_raw != opcao_raw):
+            return False
+        opcao = str(opcao_raw).upper().strip()
         if opcao != 'S':
             return False
-        data_exclusao = simples_data.get('data_exclusao_simples', '').strip()
+        exclusao_raw = simples_data.get('data_exclusao_simples', '')
+        if exclusao_raw is None or (isinstance(exclusao_raw, float) and exclusao_raw != exclusao_raw):
+            data_exclusao = ''
+        else:
+            data_exclusao = str(exclusao_raw).strip()
         if not data_exclusao or data_exclusao == '00000000':
             return True
         return data_exclusao > self.data_referencia

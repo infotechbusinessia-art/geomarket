@@ -89,12 +89,21 @@ def collect_vendaveis_and_mercado(
     lgpd = pipeline.lgpd_filter
     vendaveis: list[dict] = []
 
+    def _s(value) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, float) and value != value:  # NaN
+            return ""
+        return str(value)
+
     for row in rows:
         simples_data = {
-            "opcao_mei": row.get("opcao_mei") or "",
-            "data_exclusao_mei": row.get("data_exclusao_mei") or "",
+            "opcao_mei": _s(row.get("opcao_mei")),
+            "data_exclusao_mei": _s(row.get("data_exclusao_mei")),
+            "opcao_simples": _s(row.get("opcao_simples")),
+            "data_exclusao_simples": _s(row.get("data_exclusao_simples")),
         }
-        empresa_data = {"natureza_juridica": str(row.get("natureza_juridica") or "")}
+        empresa_data = {"natureza_juridica": _s(row.get("natureza_juridica"))}
 
         if lgpd.is_mei(simples_data):
             raise ValueError(
@@ -102,19 +111,21 @@ def collect_vendaveis_and_mercado(
             )
 
         pessoa_natural = lgpd.is_empresario_individual(empresa_data["natureza_juridica"])
-        filtered = lgpd.filter_estabelecimento(dict(row), empresa_data, simples_data)
+        # Normaliza campos string do row antes do filtro
+        row_norm = {k: (_s(v) if not isinstance(v, (dict, list)) else v) for k, v in dict(row).items()}
+        filtered = lgpd.filter_estabelecimento(row_norm, empresa_data, simples_data)
         if not filtered:
             continue
-        if not lgpd.validate_no_mei(row["cnpj_basico"], simples_data):
+        if not lgpd.validate_no_mei(_s(row["cnpj_basico"]), simples_data):
             raise ValueError("MEI zero gate failed during publish")
         if not lgpd.validate_no_personal_data(filtered, empresa_data["natureza_juridica"]):
             raise ValueError("Pessoa natural gate failed during publish")
 
         filtered["pessoa_natural"] = pessoa_natural
-        filtered["simples"] = (row.get("opcao_simples") or "").upper() == "S"
+        filtered["simples"] = simples_data["opcao_simples"].upper() == "S"
         filtered["natureza_juridica"] = empresa_data["natureza_juridica"]
-        filtered["porte_empresa"] = row.get("porte_empresa") or ""
-        filtered["razao_social"] = row.get("razao_social") or ""
+        filtered["porte_empresa"] = _s(row.get("porte_empresa"))
+        filtered["razao_social"] = _s(row.get("razao_social"))
         filtered["mei"] = False
         vendaveis.append(filtered)
 

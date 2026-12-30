@@ -1,0 +1,44 @@
+{
+  "match_200k": {
+    "client_rows": 200000,
+    "index_size": 20000,
+    "hits": 60005,
+    "seconds_measured": 0.0147,
+    "ambiente": "Python Set (mesmo O(1) que JS Set no navegador); não é DuckDB-WASM"
+  },
+  "mapa_recolor_500_setores": {
+    "setores": 500,
+    "seconds_measured": 0.000144,
+    "ms_measured": 0.144,
+    "nota": "Loop JS equivalente; critério plano <300ms"
+  },
+  "relatorio_pdf": {
+    "seconds_measured": 0.0021,
+    "bytes": 2242,
+    "engine": "reportlab"
+  },
+  "paginas_publicas_seo": {
+    "geradas_nesta_rodada": 352,
+    "total_html_em_seo": 353,
+    "municipios_cnae56": 152,
+    "bairros_top": 200
+  },
+  "download_csv_1000_http": {
+    "seconds_measured": 0.0286,
+    "bytes": 98799,
+    "via": "http://127.0.0.1:4173/leads_1000.csv"
+  },
+  "gerar_e_baixar_1000": {
+    "csv_gerar_s": 0.0057,
+    "xlsx_gerar_s": 0.1768,
+    "csv_download_http": {
+      "seconds_measured": 0.0286,
+      "bytes": 98799,
+      "via": "http://127.0.0.1:4173/leads_1000.csv"
+    },
+    "limite_plano_s": 5
+  },
+  "compra_200_leads_seconds_measured": 0.0017,
+  "csv_gerar_s": 0.0057,
+  "xlsx_gerar_s": 0.1768
+}

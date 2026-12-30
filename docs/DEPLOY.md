@@ -29,6 +29,8 @@ echo "<hex 32 bytes>" | npx wrangler secret put VERSION_SECRET
 echo "<secret webhook>" | npx wrangler secret put MOCK_WEBHOOK_SECRET
 # Quando houver PSP real:
 # npx wrangler secret put MP_ACCESS_TOKEN
+# Reputação / Instagram Graph (opcional):
+# npx wrangler secret put INSTAGRAM_GRAPH_TOKEN
 ```
 
 Variáveis (`[vars]`):
@@ -37,6 +39,7 @@ Variáveis (`[vars]`):
 - `FEATURE_IA_PRO=false`
 - `DATA_VERSION=YYYY-MM`
 - `PUBLIC_DATA_BASE_URL=https://<r2-public-domain>`
+- Scrapers reputação (**off** por padrão): só ligue se aceitar o risco ToS — `SCRAPE_GOOGLE_MAPS`, `SCRAPE_RECLAME_AQUI`, `SCRAPE_INSTAGRAM`
 
 ## 3. Segredos do GitHub (ETL mensal)
 
