@@ -5,11 +5,13 @@ import { LeadsPage } from "./pages/Leads";
 import { CarteiraPage } from "./pages/Carteira";
 import { MercadoPage } from "./pages/Mercado";
 import { SeoFoodServicePage } from "./pages/SeoFoodService";
+import { AdminPage } from "./pages/Admin";
 
 export function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="admin" element={<AdminPage />} />
         <Route element={<Layout />}>
           <Route index element={<LandingPage />} />
           <Route path="leads" element={<LeadsPage />} />

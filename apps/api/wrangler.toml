@@ -1,25 +1,34 @@
 # Placeholders — NÃO faz deploy daqui. Ver docs/DEPLOY.md
-name = "infotech-geo-market-api"
+# Conta Cloudflare compartilhada (InvestX): TODOS os recursos usam prefixo geomarket-
+name = "geomarket-api"
 main = "src/index.ts"
 compatibility_date = "2026-12-30"
 compatibility_flags = ["nodejs_compat"]
 
-# Substitua pelos IDs reais após criar os recursos na Cloudflare
+# Somente workers.dev — sem DNS/Zone/Pages/Access/Billing neste projeto
+workers_dev = true
+
+# Substitua pelos IDs reais após criar os recursos (sempre com prefixo geomarket-)
 [[d1_databases]]
 binding = "DB"
-database_name = "infotech-geo-market"
+database_name = "geomarket-db"
 database_id = "00000000-0000-0000-0000-000000000000"
-preview_database_id = "local-infotech-geo-market"
+preview_database_id = "local-geomarket-db"
 
 [[r2_buckets]]
 binding = "PUBLIC_BUCKET"
-bucket_name = "infotech-geo-market-public"
-preview_bucket_name = "infotech-geo-market-public-dev"
+bucket_name = "geomarket-public"
+preview_bucket_name = "geomarket-public-dev"
 
 [[kv_namespaces]]
 binding = "KV"
 id = "00000000000000000000000000000000"
-preview_id = "local-kv"
+preview_id = "local-geomarket-kv"
+
+# Filas (quando criar): geomarket-enrichment, geomarket-reputacao
+# [[queues.producers]]
+# binding = "ENRICH_QUEUE"
+# queue = "geomarket-enrichment"
 
 [ai]
 binding = "AI"
@@ -28,8 +37,18 @@ binding = "AI"
 ENVIRONMENT = "development"
 PAYMENT_PROVIDER = "mock"
 FEATURE_IA_PRO = "false"
-DATA_VERSION = "2026-11"
+DATA_VERSION = "2026-11-real"
 PUBLIC_DATA_BASE_URL = "/data"
+# Lista de e-mails admin (separados por vírgula). Em prod: wrangler secret / var.
+ADMIN_EMAILS = "dono@infotechbi.local"
+# Fração da cota diária de neurons reservada ao Geo Market (default 0.15)
+GEOMARKET_AI_FRAC = "0.15"
 
-# Secrets (wrangler secret put):
-# VERSION_SECRET, MOCK_WEBHOOK_SECRET, BETTER_AUTH_SECRET
+# Secrets (wrangler secret put) — NUNCA gravar token em arquivo:
+# VERSION_SECRET, MOCK_WEBHOOK_SECRET, CF_API_TOKEN (analytics, escopo mínimo)
+# CF_ACCOUNT_ID pode ser var não-secreta
+# BETTER_AUTH_SECRET (se portal unificado)
+
+# Triggers: nenhum cron com intervalo < 15 minutos
+# [[triggers]]
+# crons = ["0 */6 * * *"]

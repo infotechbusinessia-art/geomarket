@@ -25,6 +25,9 @@ export function Layout() {
             >
               SEO SP
             </NavLink>
+            <NavLink to="/admin" className={({ isActive }) => (isActive ? "active" : undefined)}>
+              Admin
+            </NavLink>
           </nav>
         </header>
         <Outlet />

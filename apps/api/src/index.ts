@@ -21,6 +21,13 @@ import {
   getSaldo,
   packageMeta,
 } from "./wallet.js";
+import { createAdminApp } from "./admin/routes.js";
+import { createAccountUsageClient } from "./quotas/accountUsage.js";
+import {
+  bumpCounter,
+  checkServiceOr429,
+  gateWorkersAi,
+} from "./quotas/counters.js";
 
 export type Env = {
   DB?: D1Database;
@@ -34,7 +41,18 @@ export type Env = {
   PUBLIC_DATA_BASE_URL?: string;
   VERSION_SECRET?: string;
   MOCK_WEBHOOK_SECRET?: string;
+  ADMIN_EMAILS?: string;
+  CF_ACCOUNT_ID?: string;
+  CF_API_TOKEN?: string;
+  MOCK_ACCOUNT_AI_NEURONS?: string;
+  GEOMARKET_AI_FRAC?: string;
 };
+
+/** Fixture injetável em testes / Node preview (sem PII). */
+let metricsFixture: Record<string, unknown> | null = null;
+export function setMetricsFixture(m: Record<string, unknown> | null) {
+  metricsFixture = m;
+}
 
 type Variables = {
   db: AppDb;
@@ -43,9 +61,33 @@ type Variables = {
 };
 
 const memorySingleton = new MemoryDb();
+const usageClient = createAccountUsageClient();
 
 function getDb(env: Env): AppDb {
   return env.DB ?? memorySingleton;
+}
+
+async function loadCargaMetrics(env: Env) {
+  if (metricsFixture) return metricsFixture;
+  const version = env.DATA_VERSION ?? "2026-11-real";
+  if (env.PUBLIC_BUCKET) {
+    const obj =
+      (await env.PUBLIC_BUCKET.get(`v/${version}/metrics.json`)) ||
+      (await env.PUBLIC_BUCKET.get("metrics-current.json"));
+    if (obj) return JSON.parse(await obj.text());
+  }
+  const base = (env.PUBLIC_DATA_BASE_URL ?? "").replace(/\/$/, "");
+  if (base.startsWith("http")) {
+    for (const rel of [`/v/${version}/metrics.json`, "/metrics-current.json"]) {
+      try {
+        const res = await fetch(`${base}${rel}`);
+        if (res.ok) return await res.json();
+      } catch {
+        /* next */
+      }
+    }
+  }
+  return null;
 }
 
 function getProvider(env: Env): PaymentProvider {
@@ -71,6 +113,12 @@ export function createApp(env: Env = {}) {
 
   app.use("*", async (c, next) => {
     const db = getDb(c.env ?? env);
+    // cota Workers: conta a requisição (20% Free) — leitura ainda passa; write endpoints checam à parte
+    try {
+      await bumpCounter(db, "workers_requests", 1);
+    } catch {
+      /* ignore contador em falha de DB */
+    }
     const contaId = await ensureDemoAccount(db);
     c.set("db", db);
     c.set("contaId", contaId);
@@ -78,13 +126,23 @@ export function createApp(env: Env = {}) {
     await next();
   });
 
+  // Área admin (auth própria + /api/admin/*)
+  const admin = createAdminApp({
+    getDb: (e) => getDb({ ...env, ...e }),
+    loadCarga: (e) => loadCargaMetrics({ ...env, ...e }),
+    usageClient,
+    defaultEnv: env,
+  });
+  app.route("/", admin);
+
   app.get("/health", (c) =>
     c.json({
       ok: true,
-      service: "infotech-geo-market-api",
+      service: "geomarket-api",
       version: (c.env ?? env).DATA_VERSION ?? "2026-11",
       payment: (c.env ?? env).PAYMENT_PROVIDER ?? "mock",
       iaPro: (c.env ?? env).FEATURE_IA_PRO === "true",
+      prefix: "geomarket-",
     }),
   );
 
@@ -111,12 +169,17 @@ export function createApp(env: Env = {}) {
 
   app.post("/v1/pagamentos/pix", async (c) => {
     if (refuseCrossSite(c)) return c.json({ error: "Cross-site bloqueado" }, 403);
+    const db = c.get("db");
+    const wr = await checkServiceOr429(db, "workers_requests");
+    if (!wr.ok) return c.json(wr.body, wr.status);
+    const dw = await checkServiceOr429(db, "d1_writes");
+    if (!dw.ok) return c.json(dw.body, dw.status);
     const body = await c.req.json<{ pacoteId: PacoteId; idem?: string }>();
     const pacote = packageMeta(body.pacoteId);
     if (!pacote) return c.json({ error: "Pacote inválido" }, 400);
 
-    const db = c.get("db");
     const contaId = c.get("contaId");
+    await bumpCounter(db, "d1_writes", 1);
     const idem = body.idem ?? crypto.randomUUID();
     const provider = getProvider(c.env ?? env);
     const charge = await provider.createPixCharge({
@@ -248,6 +311,11 @@ export function createApp(env: Env = {}) {
 
   app.post("/v1/compras", async (c) => {
     if (refuseCrossSite(c)) return c.json({ error: "Cross-site bloqueado" }, 403);
+    const db = c.get("db");
+    const wr = await checkServiceOr429(db, "workers_requests");
+    if (!wr.ok) return c.json(wr.body, wr.status);
+    const dw = await checkServiceOr429(db, "d1_writes");
+    if (!dw.ok) return c.json(dw.body, dw.status);
     const body = await c.req.json<{
       itens: Array<{ lead_id: number; nivel: Nivel; pessoa_natural?: boolean }>;
       idem: string;
@@ -256,10 +324,10 @@ export function createApp(env: Env = {}) {
       return c.json({ error: "Lote deve ter 1 a 200 leads" }, 400);
     }
 
-    const db = c.get("db");
     const contaId = c.get("contaId");
     const usuarioId = c.get("usuarioId");
     const versao = (c.env ?? env).DATA_VERSION ?? "2026-11";
+    await bumpCounter(db, "d1_writes", 1);
 
     let total = 0;
     for (const item of body.itens) {
@@ -346,6 +414,39 @@ export function createApp(env: Env = {}) {
     if (refuseCrossSite(c)) return c.json({ error: "Cross-site bloqueado" }, 403);
     const body = await c.req.json<{ mensagem: string }>();
     const db = c.get("db");
+    const e = c.env ?? env;
+
+    // Travas Workers AI: 15% Geo Market + 70% conta (fail-closed se analytics indisponível)
+    let mockNeurons: number | null | undefined;
+    if (e.MOCK_ACCOUNT_AI_NEURONS === "unavailable") mockNeurons = null;
+    else if (e.MOCK_ACCOUNT_AI_NEURONS != null && e.MOCK_ACCOUNT_AI_NEURONS !== "") {
+      mockNeurons = Number(e.MOCK_ACCOUNT_AI_NEURONS);
+    } else if ((e.ENVIRONMENT ?? "development") !== "production") {
+      mockNeurons = 100;
+    }
+    const frac = e.GEOMARKET_AI_FRAC ? Number(e.GEOMARKET_AI_FRAC) : undefined;
+    const aiGate = await gateWorkersAi({
+      db,
+      usage: usageClient,
+      accountId: e.CF_ACCOUNT_ID,
+      apiToken: e.CF_API_TOKEN,
+      mockAccountNeurons: mockNeurons,
+      geomarketFrac: frac,
+    });
+    if (!aiGate.allowed) {
+      return c.json(
+        {
+          error: aiGate.message,
+          reason: aiGate.reason,
+          geomarketUsed: aiGate.geomarketUsed,
+          geomarketCap: aiGate.geomarketCap,
+          accountUsed: aiGate.accountUsed,
+          accountCap: aiGate.accountCap,
+        },
+        429,
+      );
+    }
+
     const usuarioId = c.get("usuarioId");
     const dia = new Date().toISOString().slice(0, 10);
     const uso = await db
@@ -375,7 +476,10 @@ export function createApp(env: Env = {}) {
         .run();
     }
 
-    const iaPro = (c.env ?? env).FEATURE_IA_PRO === "true";
+    // Contabiliza neurons Geo Market (estimativa 1 pergunta ≈ 50 neurons no Free)
+    await bumpCounter(db, "ai_neurons", 50);
+
+    const iaPro = e.FEATURE_IA_PRO === "true";
     const reply = [
       "Sou o consultor grátis do Info Tech BI Geo Market.",
       `Você perguntou: “${body.mensagem.slice(0, 200)}”.`,
@@ -390,6 +494,11 @@ export function createApp(env: Env = {}) {
       limite: 5,
       modelo: "workers-ai-free",
       fontes: ["cubo local", "vitrine SP 2026-11"],
+      cotas: {
+        geomarketUsed: aiGate.geomarketUsed + 50,
+        geomarketCap: aiGate.geomarketCap,
+        accountUsed: aiGate.accountUsed,
+      },
     });
   });
 

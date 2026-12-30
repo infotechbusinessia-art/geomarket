@@ -1,0 +1,338 @@
+{
+  "schema": 1,
+  "gerado_em": "2026-12-30T22:20:51.197158+00:00",
+  "carga": {
+    "versao": "2026-11-real",
+    "fonte": "Receita Federal — amostra SP",
+    "publicado_em": "2026-12-30T22:20:51.197158+00:00",
+    "uf_filtro": "SP",
+    "receita_competencia": "2026-11"
+  },
+  "base": {
+    "ativos_processados": 2765,
+    "mei_excluidos": 104,
+    "empresario_individual": 573,
+    "pj": 2088,
+    "vendaveis": 2661,
+    "por_uf": {
+      "SP": 2765
+    },
+    "por_cnae2": {
+      "47": 629,
+      "56": 450,
+      "81": 161,
+      "46": 137,
+      "94": 134,
+      "82": 117,
+      "45": 105,
+      "49": 73,
+      "86": 71,
+      "85": 66,
+      "68": 49,
+      "69": 46,
+      "62": 44,
+      "66": 41,
+      "43": 38,
+      "70": 38,
+      "41": 37,
+      "64": 33,
+      "71": 32,
+      "25": 31,
+      "74": 25,
+      "73": 24,
+      "14": 23,
+      "96": 21,
+      "95": 20,
+      "10": 20,
+      "52": 18,
+      "77": 17,
+      "59": 15,
+      "28": 15,
+      "18": 14,
+      "63": 13,
+      "01": 12,
+      "93": 11,
+      "33": 11,
+      "32": 10,
+      "22": 10,
+      "31": 10,
+      "58": 10,
+      "90": 8
+    },
+    "por_municipio_top": {
+      "7107": 948,
+      "6291": 65,
+      "7071": 60,
+      "6477": 51,
+      "7057": 50,
+      "7097": 47,
+      "6969": 46,
+      "7075": 43,
+      "7099": 37,
+      "7145": 37,
+      "6789": 34,
+      "6713": 27,
+      "6619": 25,
+      "6213": 24,
+      "6425": 23,
+      "6219": 22,
+      "6511": 22,
+      "6131": 22,
+      "6921": 21,
+      "6639": 20
+    },
+    "food_service_cnae56": {
+      "vendaveis": 411,
+      "mei": 39,
+      "ativos": 450
+    }
+  },
+  "cobertura": {
+    "leads_vitrine": 2661,
+    "pessoa_natural": 573,
+    "pj": 2088,
+    "niveis": {
+      "essencial": {
+        "count": 2661,
+        "pct": 100.0
+      },
+      "completo": {
+        "count": 0,
+        "pct": 0.0
+      },
+      "vertical": {
+        "count": 0,
+        "pct": 0.0
+      }
+    },
+    "campos": {
+      "coordenada": {
+        "count": 2661,
+        "pct": 100.0,
+        "status": "parcial_sintetica",
+        "precisao": "lat3/lon3 ~100m PJ; centroide EI"
+      },
+      "bairro": {
+        "count": 2661,
+        "pct": 100.0,
+        "status": "ok"
+      },
+      "telefone_valido": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "telefone_fixo": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "telefone_celular": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "email_mx": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "email_corporativo": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "contador_marcado": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "site_ativo": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "tecnologia": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "score": {
+        "count": 2661,
+        "pct": 100.0,
+        "status": "ok_basico"
+      },
+      "pgfn": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "ceis_cnep": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "vertical": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "reputacao_consumidor_gov": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "reputacao_instagram": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "reputacao_maps": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "reputacao_reclame_aqui": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      },
+      "reputacao_site": {
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
+      }
+    }
+  },
+  "evolucao": {
+    "coberturas_diarias": [
+      {
+        "dia": "2026-12-30",
+        "coordenada_pct": 100.0,
+        "score_pct": 100.0,
+        "essencial_pct": 100.0
+      }
+    ],
+    "fila": [
+      {
+        "pendentes": 0,
+        "processados": 0,
+        "erro": 0,
+        "idade_media_dias": null,
+        "nota": "Fila de enrichers Completo/Vertical ainda sem jobs persistidos nesta carga",
+        "dia": "2026-12-30"
+      }
+    ],
+    "cargas": [
+      {
+        "em": "2026-12-30T22:20:51.197158+00:00",
+        "versao": "2026-11-real",
+        "tempo_s": 4.286,
+        "linhas_vendaveis": 2661,
+        "mei_agregados": 104,
+        "portas": {
+          "mei_zero": "verde",
+          "pessoa_natural": "verde",
+          "tamanho_max_mb": 0.183
+        },
+        "arquivos": 141,
+        "max_file_bytes": 191672
+      }
+    ]
+  },
+  "saude": {
+    "workflow_mensal": {
+      "status": "local_ok",
+      "ultima_execucao": "2026-12-30T22:20:51.197158+00:00",
+      "runner": "local/scripts"
+    },
+    "fontes": {
+      "consumidor_gov": {
+        "ligado": true,
+        "ultimo_sucesso": null,
+        "bloqueios_429": 0,
+        "limite_diario_usado": 0,
+        "limite_diario": null
+      },
+      "instagram_graph": {
+        "ligado": false,
+        "motivo": "sem INSTAGRAM_GRAPH_TOKEN",
+        "ultimo_sucesso": null,
+        "bloqueios_429": 0,
+        "limite_diario_usado": 0,
+        "limite_diario": 0
+      },
+      "site_proprio": {
+        "ligado": true,
+        "ultimo_sucesso": null,
+        "bloqueios_429": 0,
+        "limite_diario_usado": 0,
+        "limite_diario": 100
+      },
+      "google_maps_scrape": {
+        "ligado": false,
+        "motivo": "SCRAPE_GOOGLE_MAPS!=true",
+        "ultimo_sucesso": null,
+        "bloqueios_429": 0,
+        "limite_diario_usado": 0,
+        "limite_diario": 50
+      },
+      "reclame_aqui_scrape": {
+        "ligado": false,
+        "motivo": "SCRAPE_RECLAME_AQUI!=true",
+        "ultimo_sucesso": null,
+        "bloqueios_429": 0,
+        "limite_diario_usado": 0,
+        "limite_diario": 50
+      },
+      "instagram_scrape": {
+        "ligado": false,
+        "motivo": "SCRAPE_INSTAGRAM!=true",
+        "ultimo_sucesso": null,
+        "bloqueios_429": 0,
+        "limite_diario_usado": 0,
+        "limite_diario": 30
+      }
+    },
+    "workers_ai": {
+      "neurons_usados_hoje": 0,
+      "teto_conta": 10000,
+      "fracao_geomarket": 0.15,
+      "teto_geomarket": 1500,
+      "account_soft_limit": 0.7,
+      "fail_closed_sem_analytics": true,
+      "corte_ativo": false
+    },
+    "cotas_free_nota": "Contadores próprios Geo Market (máx 20% Free); uso CF da conta via analytics só após deploy",
+    "cotas_free": {
+      "requisicoes": 0,
+      "kv": 0,
+      "d1_leituras": 0,
+      "d1_escritas": 0,
+      "r2_ops": 0
+    },
+    "travas": {
+      "ai_geomarket_pct": 15,
+      "ai_account_soft_pct": 70,
+      "ai_fail_closed": true,
+      "servicos_pct": 20,
+      "prefixo": "geomarket-"
+    }
+  },
+  "negocio": {
+    "usuarios": 1,
+    "creditos_vendidos_pix_simulado": 0,
+    "leads_entregues": 0,
+    "buscas": [],
+    "buscas_sem_resultado": [],
+    "ia_perguntas_hoje": 0,
+    "ia_limite_dia": 5,
+    "nota": "Negócio preenchido em runtime pelo Worker/D1; snapshot inicial zerado"
+  },
+  "seo_paginas": 353,
+  "portas": {
+    "mei_zero": "verde",
+    "pessoa_natural": "verde",
+    "tamanho_max_mb": 0.183
+  }
+}

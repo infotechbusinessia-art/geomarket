@@ -1,6 +1,6 @@
 /**
  * Banco em memória para testes locais e publish-app (sem D1).
- * Espelha o subconjunto usado pelas rotas da carteira/compras.
+ * Espelha o subconjunto usado pelas rotas da carteira/compras/admin/cotas.
  */
 
 export type Row = Record<string, unknown>;
@@ -16,6 +16,13 @@ export class MemoryDb {
     optout: [],
     ia_uso: [],
     assinatura: [],
+    metrica_evento: [],
+    metrica_carga: [],
+    admin_login_codigo: [],
+    admin_sessao: [],
+    cota_uso_dia: [],
+    busca_evento: [],
+    fonte_saude: [],
   };
 
   async exec(_sql: string): Promise<void> {
@@ -104,8 +111,35 @@ export class MemoryDb {
       return this.tables.pagamento.filter((p) => p.id === params[0]);
     }
 
+    if (normalized.includes("from pagamento") && normalized.includes("status")) {
+      const status = params[0];
+      const rows = this.tables.pagamento.filter((p) => p.status === status);
+      if (normalized.includes("count(*)") || normalized.includes("sum(valor_centavos)")) {
+        return [
+          {
+            n: rows.length,
+            centavos: rows.reduce((a, r) => a + Number(r.valor_centavos ?? 0), 0),
+          },
+        ];
+      }
+      return rows;
+    }
+
     if (normalized.includes("from compra") && normalized.includes("where id")) {
       return this.tables.compra.filter((c) => c.id === params[0]);
+    }
+
+    if (normalized.includes("from compra") && normalized.includes("sum(qtd_leads)")) {
+      return [
+        {
+          leads: this.tables.compra.reduce((a, c) => a + Number(c.qtd_leads ?? 0), 0),
+          creditos: this.tables.compra.reduce((a, c) => a + Number(c.creditos ?? 0), 0),
+        },
+      ];
+    }
+
+    if (normalized.includes("from conta") && normalized.includes("count(*)")) {
+      return [{ n: this.tables.conta.length }];
     }
 
     if (normalized.includes("from conta") && normalized.includes("where id")) {
@@ -114,6 +148,14 @@ export class MemoryDb {
 
     if (normalized.includes("from conta") && normalized.includes("where cnpj")) {
       return this.tables.conta.filter((c) => c.cnpj === params[0]);
+    }
+
+    if (normalized.includes("from ia_uso") && normalized.includes("sum(perguntas)")) {
+      const dia = params[0];
+      const n = this.tables.ia_uso
+        .filter((r) => r.dia === dia)
+        .reduce((a, r) => a + Number(r.perguntas ?? 0), 0);
+      return [{ n }];
     }
 
     if (normalized.includes("from ia_uso")) {
@@ -127,6 +169,56 @@ export class MemoryDb {
       return this.tables.assinatura.filter(
         (a) => a.conta_id === contaId && a.status === "ativa",
       );
+    }
+
+    if (normalized.includes("from cota_uso_dia")) {
+      return this.tables.cota_uso_dia.filter(
+        (r) => r.dia === params[0] && r.recurso === params[1],
+      );
+    }
+
+    if (normalized.includes("from admin_login_codigo")) {
+      return this.tables.admin_login_codigo.filter((r) => r.email === params[0]);
+    }
+
+    if (normalized.includes("from admin_sessao")) {
+      return this.tables.admin_sessao.filter((r) => r.token_hash === params[0]);
+    }
+
+    if (normalized.includes("from busca_evento") && normalized.includes("resultados = 0")) {
+      const map = new Map<string, number>();
+      for (const b of this.tables.busca_evento) {
+        if (Number(b.resultados) === 0) {
+          map.set(String(b.query_norm), (map.get(String(b.query_norm)) ?? 0) + 1);
+        }
+      }
+      return [...map.entries()]
+        .map(([query_norm, n]) => ({ query_norm, n }))
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 20);
+    }
+
+    if (normalized.includes("from busca_evento") && normalized.includes("group by query_norm")) {
+      const map = new Map<string, { n: number; sem: number }>();
+      for (const b of this.tables.busca_evento) {
+        const k = String(b.query_norm);
+        const cur = map.get(k) ?? { n: 0, sem: 0 };
+        cur.n += 1;
+        if (Number(b.resultados) === 0) cur.sem += 1;
+        map.set(k, cur);
+      }
+      return [...map.entries()]
+        .map(([query_norm, v]) => ({ query_norm, n: v.n, sem: v.sem }))
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 20);
+    }
+
+    if (normalized.includes("from fonte_saude")) {
+      return this.tables.fonte_saude;
+    }
+
+    if (normalized.includes("from metrica_carga") && normalized.includes("where versao")) {
+      return this.tables.metrica_carga.filter((m) => m.versao === params[0]);
     }
 
     return [];
@@ -238,7 +330,7 @@ export class MemoryDb {
         this.tables.ia_uso.push({
           usuario_id: params[0],
           dia: params[1],
-          perguntas: 1,
+          perguntas: params[2] ?? 1,
         });
       return;
     }
@@ -276,6 +368,86 @@ export class MemoryDb {
         escopo: params[1],
         pedido_em: params[2],
         canal: params[3],
+      });
+      return;
+    }
+    if (normalized.startsWith("insert into cota_uso_dia")) {
+      this.tables.cota_uso_dia = this.tables.cota_uso_dia.filter(
+        (r) => !(r.dia === params[0] && r.recurso === params[1]),
+      );
+      this.tables.cota_uso_dia.push({
+        dia: params[0],
+        recurso: params[1],
+        usado: params[2],
+      });
+      return;
+    }
+    if (normalized.startsWith("update cota_uso_dia")) {
+      const row = this.tables.cota_uso_dia.find(
+        (r) => r.dia === params[1] && r.recurso === params[2],
+      );
+      if (row) row.usado = params[0];
+      return;
+    }
+    if (normalized.startsWith("insert into admin_login_codigo")) {
+      this.tables.admin_login_codigo = this.tables.admin_login_codigo.filter(
+        (r) => r.email !== params[0],
+      );
+      this.tables.admin_login_codigo.push({
+        email: params[0],
+        codigo_hash: params[1],
+        expira_em: params[2],
+        tentativas: params[3] ?? 0,
+      });
+      return;
+    }
+    if (normalized.startsWith("update admin_login_codigo set tentativas")) {
+      const row = this.tables.admin_login_codigo.find((r) => r.email === params[1]);
+      if (row) row.tentativas = params[0];
+      return;
+    }
+    if (normalized.startsWith("insert into admin_sessao")) {
+      this.tables.admin_sessao.push({
+        token_hash: params[0],
+        email: params[1],
+        expira_em: params[2],
+        criada_em: params[3],
+      });
+      return;
+    }
+    if (normalized.startsWith("insert into busca_evento")) {
+      this.tables.busca_evento.push({
+        id: params[0],
+        dia: params[1],
+        query_norm: params[2],
+        uf: params[3],
+        cnae2: params[4],
+        resultados: params[5],
+        criado_em: params[6],
+      });
+      return;
+    }
+    if (normalized.startsWith("insert into fonte_saude")) {
+      this.tables.fonte_saude = this.tables.fonte_saude.filter((f) => f.fonte !== params[0]);
+      this.tables.fonte_saude.push({
+        fonte: params[0],
+        ligado: params[1],
+        ultimo_sucesso: params[2],
+        bloqueios_429: params[3],
+        limite_diario: params[4],
+        usado_hoje: params[5],
+        motivo_off: params[6],
+        atualizado_em: params[7],
+      });
+      return;
+    }
+    if (normalized.startsWith("insert into metrica_carga")) {
+      this.tables.metrica_carga = this.tables.metrica_carga.filter((m) => m.versao !== params[0]);
+      this.tables.metrica_carga.push({
+        versao: params[0],
+        competencia: params[1],
+        gerado_em: params[2],
+        payload_json: params[3],
       });
     }
   }

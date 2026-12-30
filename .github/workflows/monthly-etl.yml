@@ -110,9 +110,11 @@ jobs:
           ARGS=(--month "$MONTH" --raw-dir ./data/raw --processed-dir ./data/public --cache-dir ./data/cache --uf "$UF" --max-memory-mb 12288)
           if [ -n "${CNAE}" ]; then ARGS+=(--cnae-divisao "$CNAE"); fi
           python scripts/publish_public_from_duckdb.py "${ARGS[@]}"
+          PYTHONPATH=. python scripts/gerar_metricas_admin.py --version "$MONTH" --uf "$UF"
           rm -rf "data/raw/$MONTH" data/cache/*.duckdb* || true
           df -h .
           cat "data/public/v/$MONTH/publish_summary.json"
+          cat "data/public/v/$MONTH/metrics.json" | head -c 2000
 
       - name: Upload R2
         if: steps.secrets.outputs.ready == 'true'
