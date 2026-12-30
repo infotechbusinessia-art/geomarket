@@ -203,6 +203,10 @@ export function AdminPage() {
           <button type="submit">Entrar</button>
         </form>
         {codigoDev ? <p className="admin-hint">Dev: código {codigoDev}</p> : null}
+        <p className="admin-hint">
+          Em deploy de teste sem e-mail: use o código bootstrap impresso uma vez por{" "}
+          <code>deploy.sh apply</code> (secret ADMIN_BOOTSTRAP_CODE).
+        </p>
         {error ? <p className="admin-error">{error}</p> : null}
       </main>
     );

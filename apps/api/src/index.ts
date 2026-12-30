@@ -42,10 +42,12 @@ export type Env = {
   VERSION_SECRET?: string;
   MOCK_WEBHOOK_SECRET?: string;
   ADMIN_EMAILS?: string;
+  ADMIN_BOOTSTRAP_CODE?: string;
   CF_ACCOUNT_ID?: string;
   CF_API_TOKEN?: string;
   MOCK_ACCOUNT_AI_NEURONS?: string;
   GEOMARKET_AI_FRAC?: string;
+  PUBLIC_RATE_LIMIT_PER_MIN?: string;
 };
 
 /** Fixture injetável em testes / Node preview (sem PII). */

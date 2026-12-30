@@ -15,11 +15,12 @@ const dataPublic = path.resolve(__dirname, "../../data/public");
 const PORT = Number(process.env.PORT || 4317);
 const HOST = process.env.HOST || "0.0.0.0";
 const ADMIN_EMAILS = new Set(
-  String(process.env.ADMIN_EMAILS || "dono@infotechbi.local")
+  String(process.env.ADMIN_EMAILS || "infotech.business.ia@gmail.com,dono@infotechbi.local")
     .split(/[,;\s]+/)
     .map((e) => e.trim().toLowerCase())
     .filter((e) => e.includes("@")),
 );
+const ADMIN_BOOTSTRAP_CODE = process.env.ADMIN_BOOTSTRAP_CODE || "";
 
 const FREE_DAILY = {
   ai_neurons: 10_000,
@@ -228,13 +229,20 @@ async function handleAdmin(req, res, url) {
     const { json: body } = await readBody(req);
     const email = String(body.email || "").trim().toLowerCase();
     if (!ADMIN_EMAILS.has(email)) return json(res, 403, { error: "E-mail não autorizado" });
+    if (ADMIN_BOOTSTRAP_CODE) {
+      return json(res, 200, {
+        ok: true,
+        modo: "bootstrap",
+        message: "Modo bootstrap: use o código do deploy (ADMIN_BOOTSTRAP_CODE)",
+      });
+    }
     const codigo = String(Math.floor(Math.random() * 1e6)).padStart(6, "0");
     db.adminCodes.set(email, {
       hash: sha256(codigo),
       expira_em: Math.floor(Date.now() / 1000) + 600,
       tentativas: 0,
     });
-    return json(res, 200, { ok: true, codigoDev: codigo });
+    return json(res, 200, { ok: true, codigoDev: codigo, modo: "email" });
   }
 
   if (url.pathname === "/api/admin/auth/verify" && req.method === "POST") {
@@ -243,8 +251,16 @@ async function handleAdmin(req, res, url) {
     const email = String(body.email || "").trim().toLowerCase();
     const codigo = String(body.codigo || "").trim();
     if (!ADMIN_EMAILS.has(email)) return json(res, 403, { error: "E-mail não autorizado" });
+    if (ADMIN_BOOTSTRAP_CODE && codigo === ADMIN_BOOTSTRAP_CODE) {
+      const token = randomBytes(32).toString("hex");
+      db.adminSessions.set(sha256(token), {
+        email,
+        expira_em: Math.floor(Date.now() / 1000) + 12 * 3600,
+      });
+      return json(res, 200, { ok: true, email }, { "set-cookie": sessionCookie(token) });
+    }
     const row = db.adminCodes.get(email);
-    if (!row) return json(res, 400, { error: "Código não solicitado" });
+    if (!row) return json(res, 400, { error: "Código não solicitado (ou use o bootstrap do deploy)" });
     if (row.expira_em < Math.floor(Date.now() / 1000)) return json(res, 401, { error: "Código expirado" });
     if (row.tentativas >= 5) return json(res, 429, { error: "Muitas tentativas" });
     if (sha256(codigo) !== row.hash) {

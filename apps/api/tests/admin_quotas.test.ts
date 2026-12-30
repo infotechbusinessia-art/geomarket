@@ -26,7 +26,7 @@ describe("admin + cotas", () => {
   });
 
   const env = {
-    ADMIN_EMAILS: "dono@infotechbi.local",
+    ADMIN_EMAILS: "dono@infotechbi.local,infotech.business.ia@gmail.com",
     ENVIRONMENT: "development",
     MOCK_ACCOUNT_AI_NEURONS: "100",
     DATA_VERSION: "2026-11-real",
@@ -108,6 +108,24 @@ describe("admin + cotas", () => {
     expect(res.status).toBe(429);
     const body = await res.json();
     expect(body.reason).toBe("account_soft_limit");
+  });
+
+  it("aceita ADMIN_BOOTSTRAP_CODE sem e-mail", async () => {
+    const app = createApp({
+      ...env,
+      ADMIN_EMAILS: "infotech.business.ia@gmail.com",
+      ADMIN_BOOTSTRAP_CODE: "654321",
+      ENVIRONMENT: "production",
+    });
+    const verify = await app.request("http://localhost/api/admin/auth/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ email: "infotech.business.ia@gmail.com", codigo: "654321" }),
+    });
+    expect(verify.status).toBe(200);
+    const cookie = (verify.headers.get("set-cookie") || "").split(";")[0]!;
+    const me = await app.request("http://localhost/api/admin/me", { headers: { cookie } });
+    expect(me.status).toBe(200);
   });
 
   it("parse neurons do payload analytics", () => {

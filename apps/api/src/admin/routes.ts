@@ -24,6 +24,8 @@ export type AdminEnv = {
   PUBLIC_DATA_BASE_URL?: string;
   DATA_VERSION?: string;
   ADMIN_EMAILS?: string;
+  /** Código de teste gerado no deploy (secret). Nunca logar. */
+  ADMIN_BOOTSTRAP_CODE?: string;
   CF_ACCOUNT_ID?: string;
   /** Nunca logar. Só em runtime via secret/env do comando. */
   CF_API_TOKEN?: string;
@@ -59,11 +61,22 @@ export function createAdminApp(opts: {
       return c.json({ error: "Cross-site bloqueado" }, 403);
     }
     const body = await c.req.json<{ email: string }>();
-    const allow = parseAdminEmails(envOf(c).ADMIN_EMAILS);
-    const result = await requestAdminCode(c.get("db"), body.email ?? "", allow);
+    const e = envOf(c);
+    const allow = parseAdminEmails(e.ADMIN_EMAILS);
+    const hasBootstrap = Boolean(e.ADMIN_BOOTSTRAP_CODE);
+    const result = await requestAdminCode(c.get("db"), body.email ?? "", allow, {
+      bootstrapCode: e.ADMIN_BOOTSTRAP_CODE,
+      returnCodigoDev: (e.ENVIRONMENT ?? "development") !== "production",
+    });
     if (!result.ok) return c.json({ error: result.error }, result.status as 403);
-    const payload: Record<string, unknown> = { ok: true, message: "Se autorizado, código gerado" };
-    if ((envOf(c).ENVIRONMENT ?? "development") !== "production") {
+    const payload: Record<string, unknown> = {
+      ok: true,
+      message: hasBootstrap
+        ? "Modo bootstrap: use o código impresso no deploy (secret ADMIN_BOOTSTRAP_CODE)"
+        : "Se autorizado, código gerado",
+      modo: hasBootstrap ? "bootstrap" : result.modo ?? "email",
+    };
+    if ((e.ENVIRONMENT ?? "development") !== "production" && result.codigoDev) {
       payload.codigoDev = result.codigoDev;
     }
     return c.json(payload);
@@ -75,8 +88,11 @@ export function createAdminApp(opts: {
       return c.json({ error: "Cross-site bloqueado" }, 403);
     }
     const body = await c.req.json<{ email: string; codigo: string }>();
-    const allow = parseAdminEmails(envOf(c).ADMIN_EMAILS);
-    const result = await verifyAdminCode(c.get("db"), body.email ?? "", body.codigo ?? "", allow);
+    const e = envOf(c);
+    const allow = parseAdminEmails(e.ADMIN_EMAILS);
+    const result = await verifyAdminCode(c.get("db"), body.email ?? "", body.codigo ?? "", allow, {
+      bootstrapCode: e.ADMIN_BOOTSTRAP_CODE,
+    });
     if (!result.ok) return c.json({ error: result.error }, result.status as 401);
     const secure = (envOf(c).ENVIRONMENT ?? "") === "production";
     c.header("Set-Cookie", sessionCookieHeader(result.token, secure));

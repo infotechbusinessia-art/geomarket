@@ -10,7 +10,8 @@
     "dev:api": "pnpm --filter @infotech/api dev",
     "dev:web": "pnpm --filter @infotech/web dev",
     "metrics": "PYTHONPATH=. python3 scripts/gerar_metricas_admin.py --version 2026-11-real",
-    "predeploy": "node scripts/predeploy_geomarket.mjs"
+    "predeploy": "node scripts/predeploy_geomarket.mjs",
+    "pack:deploy": "PYTHONPATH=. python3 scripts/build_deploy_package.py"
   },
   "engines": {
     "node": ">=20"

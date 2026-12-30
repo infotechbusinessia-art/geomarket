@@ -124,3 +124,7 @@ Admin: `/admin` — allowlist `ADMIN_EMAILS`, login por código; todas as rotas 
 - [ ] Painel admin mostra base da carga real
 - [ ] Travas AI 15%/70% e serviços 20% visíveis no admin
 - [ ] Opt-out público no ar
+
+## Pacote de deploy TESTE
+
+Ver `docs/PACOTE_DEPLOY.md` e o artefato `/opt/cursor/artifacts/geomarket-deploy.tar.gz`.

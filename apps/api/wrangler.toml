@@ -40,7 +40,7 @@ FEATURE_IA_PRO = "false"
 DATA_VERSION = "2026-11-real"
 PUBLIC_DATA_BASE_URL = "/data"
 # Lista de e-mails admin (separados por vírgula). Em prod: wrangler secret / var.
-ADMIN_EMAILS = "dono@infotechbi.local"
+ADMIN_EMAILS = "infotech.business.ia@gmail.com"
 # Fração da cota diária de neurons reservada ao Geo Market (default 0.15)
 GEOMARKET_AI_FRAC = "0.15"
 

@@ -39,10 +39,23 @@ export async function requestAdminCode(
   db: AppDb,
   email: string,
   allowlist: Set<string>,
-): Promise<{ ok: true; codigoDev?: string } | { ok: false; error: string; status: number }> {
+  opts?: { bootstrapCode?: string; returnCodigoDev?: boolean },
+): Promise<
+  | { ok: true; codigoDev?: string; modo?: "email" | "bootstrap" }
+  | { ok: false; error: string; status: number }
+> {
   const normalized = email.trim().toLowerCase();
   if (!isAdminEmail(normalized, allowlist)) {
     return { ok: false, error: "E-mail não autorizado", status: 403 };
+  }
+  // Sem provedor de e-mail Free: modo bootstrap (código único gerado no deploy)
+  if (opts?.bootstrapCode) {
+    return {
+      ok: true,
+      modo: "bootstrap",
+      codigoDev: opts.returnCodigoDev ? undefined : undefined,
+      // não devolve o bootstrap no JSON — só documenta o modo
+    };
   }
   const codigo = generateAdminCode();
   const codigo_hash = await hashSecret(codigo);
@@ -53,8 +66,10 @@ export async function requestAdminCode(
     )
     .bind(normalized, codigo_hash, expira_em, 0)
     .run();
-  // Em desenvolvimento o código volta no JSON (sem e-mail real). Em prod: só envio por e-mail.
-  return { ok: true, codigoDev: codigo };
+  // Em desenvolvimento o código volta no JSON (sem e-mail real).
+  const out: { ok: true; codigoDev?: string; modo: "email" } = { ok: true, modo: "email" };
+  if (opts?.returnCodigoDev !== false) out.codigoDev = codigo;
+  return out;
 }
 
 export async function verifyAdminCode(
@@ -62,24 +77,42 @@ export async function verifyAdminCode(
   email: string,
   codigo: string,
   allowlist: Set<string>,
+  opts?: { bootstrapCode?: string },
 ): Promise<{ ok: true; token: string } | { ok: false; error: string; status: number }> {
   const normalized = email.trim().toLowerCase();
   if (!isAdminEmail(normalized, allowlist)) {
     return { ok: false, error: "E-mail não autorizado", status: 403 };
   }
+  const now = Math.floor(Date.now() / 1000);
+  const trimmed = codigo.trim();
+
+  // Aceita secret ADMIN_BOOTSTRAP_CODE (modo teste seguro sem e-mail)
+  if (opts?.bootstrapCode && trimmed === opts.bootstrapCode) {
+    const token = [...crypto.getRandomValues(new Uint8Array(32))]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const token_hash = await hashSecret(token);
+    await db
+      .prepare(
+        "INSERT INTO admin_sessao (token_hash, email, expira_em, criada_em) VALUES (?, ?, ?, ?)",
+      )
+      .bind(token_hash, normalized, now + SESSION_TTL_SEC, now)
+      .run();
+    return { ok: true, token };
+  }
+
   const row = await db
     .prepare("SELECT codigo_hash, expira_em, tentativas FROM admin_login_codigo WHERE email = ?")
     .bind(normalized)
     .first<{ codigo_hash: string; expira_em: number; tentativas: number }>();
-  if (!row) return { ok: false, error: "Código não solicitado", status: 400 };
-  const now = Math.floor(Date.now() / 1000);
+  if (!row) return { ok: false, error: "Código não solicitado (ou use o bootstrap do deploy)", status: 400 };
   if (Number(row.expira_em) < now) {
     return { ok: false, error: "Código expirado", status: 401 };
   }
   if (Number(row.tentativas) >= 5) {
     return { ok: false, error: "Muitas tentativas", status: 429 };
   }
-  const hash = await hashSecret(codigo.trim());
+  const hash = await hashSecret(trimmed);
   if (hash !== row.codigo_hash) {
     await db
       .prepare("UPDATE admin_login_codigo SET tentativas = ? WHERE email = ?")
