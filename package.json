@@ -4,7 +4,11 @@
   "type": "module",
   "scripts": {
     "test": "pnpm -r run test",
-    "typecheck": "pnpm -r run typecheck"
+    "typecheck": "pnpm -r run typecheck",
+    "build:web": "pnpm --filter @infotech/web build",
+    "start:web": "pnpm --filter @infotech/web start",
+    "dev:api": "pnpm --filter @infotech/api dev",
+    "dev:web": "pnpm --filter @infotech/web dev"
   },
   "engines": {
     "node": ">=20"
