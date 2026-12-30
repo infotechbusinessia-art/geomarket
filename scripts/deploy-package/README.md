@@ -39,8 +39,8 @@ CLOUDFLARE_API_TOKEN=… ./deploy.sh apply
 
 | Trava | Valor |
 | --- | --- |
-| Workers AI Geo Market | **15%** da cota diária de neurons (cap 1500/10000) + corte até o dia seguinte |
-| Soft limit conta AI | **70%** → desliga IA (fail-closed se analytics falhar) |
+| Workers AI Geo Market | **15%** via `cota_uso_dia` (cap 1500/10000) — sem precisar de CF_API_TOKEN |
+| Soft limit conta AI | **70%** só com Account Analytics Read; **sem token fica inativo** |
 | Workers / KV / D1 / R2 | **20%** da cota Free diária → 429 / somente leitura |
 | Rate limit público | **60 req/min/IP** (KV) |
 | Cron | nenhum &lt; 15 min (nenhum cron neste pacote de teste) |
