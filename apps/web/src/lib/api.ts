@@ -140,6 +140,8 @@ export interface MercadoFile {
     rendaMedia: number;
     estabelecimentos: number;
     mei: number;
+    lat?: number;
+    lon?: number;
     coefKgPerCapita: number;
     coefReaisPerCapita: number;
   }>;

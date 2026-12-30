@@ -3,62 +3,174 @@
   "cidade": "São Paulo",
   "vertical": "food-service",
   "version": "2026-11",
+  "fonte": "fixtures/receita + fixtures/censo (totais = soma das linhas)",
   "estabelecimentos_total": 15,
   "mei_total": 2,
   "bairros": [
     {
       "nome": "VILA MADALENA",
-      "populacao": 42000,
-      "rendaMedia": 8500,
-      "estabelecimentos": 12,
-      "mei": 1,
+      "populacao": 4200,
+      "rendaMedia": 5800,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.546,
+      "lon": -46.691,
       "coefKgPerCapita": 42.5,
-      "coefReaisPerCapita": 0.18
+      "coefReaisPerCapita": 0.00055
     },
     {
       "nome": "PINHEIROS",
-      "populacao": 68000,
-      "rendaMedia": 9200,
-      "estabelecimentos": 18,
-      "mei": 2,
-      "coefKgPerCapita": 42.5,
-      "coefReaisPerCapita": 0.18
-    },
-    {
-      "nome": "JARDINS",
-      "populacao": 35000,
-      "rendaMedia": 14500,
-      "estabelecimentos": 9,
+      "populacao": 5100,
+      "rendaMedia": 7200,
+      "estabelecimentos": 1,
       "mei": 0,
+      "lat": -23.561,
+      "lon": -46.682,
       "coefKgPerCapita": 42.5,
-      "coefReaisPerCapita": 0.18
+      "coefReaisPerCapita": 0.00055
     },
     {
-      "nome": "LIBERDADE",
-      "populacao": 52000,
-      "rendaMedia": 6100,
-      "estabelecimentos": 14,
-      "mei": 3,
+      "nome": "BUTANTA",
+      "populacao": 4800,
+      "rendaMedia": 5200,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.57,
+      "lon": -46.72,
       "coefKgPerCapita": 42.5,
-      "coefReaisPerCapita": 0.18
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "LAPA",
+      "populacao": 6200,
+      "rendaMedia": 4100,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.521,
+      "lon": -46.704,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
     },
     {
       "nome": "MOEMA",
-      "populacao": 74000,
-      "rendaMedia": 11000,
-      "estabelecimentos": 15,
-      "mei": 4,
+      "populacao": 4500,
+      "rendaMedia": 8800,
+      "estabelecimentos": 1,
+      "mei": 1,
+      "lat": -23.601,
+      "lon": -46.665,
       "coefKgPerCapita": 42.5,
-      "coefReaisPerCapita": 0.18
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "SANTANA",
+      "populacao": 5500,
+      "rendaMedia": 3900,
+      "estabelecimentos": 1,
+      "mei": 1,
+      "lat": -23.5,
+      "lon": -46.63,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "BARRA FUNDA",
+      "populacao": 3900,
+      "rendaMedia": 4500,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.525,
+      "lon": -46.665,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "CENTRO",
+      "populacao": 7200,
+      "rendaMedia": 3600,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.55,
+      "lon": -46.63,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "JARDINS",
+      "populacao": 3800,
+      "rendaMedia": 9100,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.57,
+      "lon": -46.66,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "LIBERDADE",
+      "populacao": 6100,
+      "rendaMedia": 4200,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.56,
+      "lon": -46.635,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
     },
     {
       "nome": "ITAIM BIBI",
-      "populacao": 48000,
-      "rendaMedia": 13800,
-      "estabelecimentos": 11,
-      "mei": 1,
+      "populacao": 3800,
+      "rendaMedia": 9100,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.582,
+      "lon": -46.675,
       "coefKgPerCapita": 42.5,
-      "coefReaisPerCapita": 0.18
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "VILA OLIMPIA",
+      "populacao": 4100,
+      "rendaMedia": 8700,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.595,
+      "lon": -46.688,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "BROOKLIN",
+      "populacao": 4300,
+      "rendaMedia": 7800,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.61,
+      "lon": -46.695,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "MORUMBI",
+      "populacao": 5000,
+      "rendaMedia": 8200,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.62,
+      "lon": -46.70,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
+    },
+    {
+      "nome": "TUCURUVI",
+      "populacao": 5600,
+      "rendaMedia": 4000,
+      "estabelecimentos": 1,
+      "mei": 0,
+      "lat": -23.48,
+      "lon": -46.60,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.00055
     }
   ]
 }
