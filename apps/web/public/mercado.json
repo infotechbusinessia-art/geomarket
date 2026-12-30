@@ -1,0 +1,64 @@
+{
+  "uf": "SP",
+  "cidade": "São Paulo",
+  "vertical": "food-service",
+  "version": "2026-11",
+  "estabelecimentos_total": 15,
+  "mei_total": 2,
+  "bairros": [
+    {
+      "nome": "VILA MADALENA",
+      "populacao": 42000,
+      "rendaMedia": 8500,
+      "estabelecimentos": 12,
+      "mei": 1,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.18
+    },
+    {
+      "nome": "PINHEIROS",
+      "populacao": 68000,
+      "rendaMedia": 9200,
+      "estabelecimentos": 18,
+      "mei": 2,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.18
+    },
+    {
+      "nome": "JARDINS",
+      "populacao": 35000,
+      "rendaMedia": 14500,
+      "estabelecimentos": 9,
+      "mei": 0,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.18
+    },
+    {
+      "nome": "LIBERDADE",
+      "populacao": 52000,
+      "rendaMedia": 6100,
+      "estabelecimentos": 14,
+      "mei": 3,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.18
+    },
+    {
+      "nome": "MOEMA",
+      "populacao": 74000,
+      "rendaMedia": 11000,
+      "estabelecimentos": 15,
+      "mei": 4,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.18
+    },
+    {
+      "nome": "ITAIM BIBI",
+      "populacao": 48000,
+      "rendaMedia": 13800,
+      "estabelecimentos": 11,
+      "mei": 1,
+      "coefKgPerCapita": 42.5,
+      "coefReaisPerCapita": 0.18
+    }
+  ]
+}
