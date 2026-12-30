@@ -19,11 +19,11 @@ logger = logging.getLogger(__name__)
 class LGPDFilter:
     """Filtro de proteção de dados pessoais conforme LGPD"""
     
-    # Naturezas jurídicas de empresário individual
-    EMPRESARIO_INDIVIDUAL_NATUREZAS = [
-        '213-5',  # Empresário Individual
-        '230-5',  # Empresário Individual (antigo)
-    ]
+    # Naturezas jurídicas de empresário individual (com e sem hífen)
+    EMPRESARIO_INDIVIDUAL_NATUREZAS = {
+        '213-5', '2135',  # Empresário Individual
+        '230-5', '2305',  # Empresário Individual (antigo)
+    }
     
     # Código de situação cadastral ativa
     SITUACAO_ATIVA = '02'
@@ -95,6 +95,26 @@ class LGPDFilter:
         # Data de exclusão já passou = não é mais MEI
         return False
     
+    def is_simples_ativo(
+        self,
+        simples_data: Optional[Dict[str, str]],
+    ) -> bool:
+        """
+        Verifica se a opção pelo Simples Nacional está ativa na data de referência.
+        
+        Mesma lógica temporal do MEI: exclusão vazia/00000000 ou data futura
+        em relação a data_referencia mantém a opção ativa.
+        """
+        if not simples_data:
+            return False
+        opcao = simples_data.get('opcao_simples', '').upper()
+        if opcao != 'S':
+            return False
+        data_exclusao = simples_data.get('data_exclusao_simples', '').strip()
+        if not data_exclusao or data_exclusao == '00000000':
+            return True
+        return data_exclusao > self.data_referencia
+
     def is_empresario_individual(
         self,
         natureza_juridica: str,

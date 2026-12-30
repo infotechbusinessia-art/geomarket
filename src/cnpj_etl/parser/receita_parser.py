@@ -242,8 +242,21 @@ class ReceitaParser:
         
         count = 0
         with zipfile.ZipFile(zip_path, 'r') as zf:
-            # Assume que há apenas um CSV por ZIP
-            csv_files = [f for f in zf.namelist() if f.endswith('.csv') or f.upper().endswith('.CSV')]
+            # RFB usa nomes sem extensão .csv (EMPRECSV, ESTABELE, SIMPLES.CSV.D######)
+            members = [
+                f for f in zf.namelist()
+                if not f.endswith('/') and not f.startswith('__MACOSX')
+            ]
+            csv_files = [
+                f for f in members
+                if f.lower().endswith('.csv') or '.csv.' in f.lower()
+                or f.upper().endswith('EMPRECSV')
+                or f.upper().endswith('ESTABELE')
+                or f.upper().endswith('SOCIOCSV')
+                or 'SIMPLES' in f.upper()
+            ]
+            if not csv_files:
+                csv_files = members
             
             if not csv_files:
                 logger.warning(f"Nenhum arquivo CSV encontrado em {zip_path.name}")

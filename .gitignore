@@ -37,12 +37,23 @@ ENV/
 data/raw/*
 data/processed/*
 data/cache/*
+data/public/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/cache/.gitkeep
-*.zip
+!data/public/.gitkeep
 *.parquet
 *.csv
+# ZIPs grandes fora; fixtures pequenas versionadas
+*.zip
+!fixtures/**/*.zip
+
+# Node
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.tsbuildinfo
 
 # Logs
 *.log
