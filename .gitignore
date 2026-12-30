@@ -64,3 +64,9 @@ Thumbs.db
 
 # Docker
 *.tar
+
+# Node / pnpm
+node_modules/
+.pnpm-store/
+dist/
+*.tsbuildinfo
