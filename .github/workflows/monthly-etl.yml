@@ -1,130 +1,107 @@
-name: ETL mensal Receita → R2
+name: Carga mensal do Brasil
 
-# Motor mensal no GitHub Actions (ubuntu-latest, repo público).
-# Oracle Free Tier fora do plano (dez/2026: sem PF no Brasil).
-# Contêiner multi-arch permanece como motor reserva (PC do dono / outra VM).
+# Todo dia, do 10 ao 28, pergunta à Receita se saiu mês novo. Sem mês novo, termina em segundos.
+# Com mês novo: processa o Brasil, confere as regras de dados e publica a release `dados-AAAA-MM`
+# no repositório PRIVADO de dados. Nada vendável vira artefato deste repositório, que é público.
 on:
   schedule:
-    - cron: "0 12 12 * *"
+    - cron: "17 9 10-28 * *"
   workflow_dispatch:
     inputs:
-      month:
-        description: "Competência YYYY-MM (vazio = mês UTC atual)"
-        required: false
+      mes:
+        description: "Mês AAAA-MM (vazio = o mais novo ainda não publicado)"
         default: ""
-      uf:
-        description: "UF alvo"
-        required: false
-        default: "SP"
-      cnae_divisao:
-        description: "Divisão CNAE (vazio = todas)"
-        required: false
-        default: "56"
 
 concurrency:
   group: monthly-etl
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: write
+
+env:
+  GEOMARKET_REPO_DADOS: ${{ vars.GEOMARKET_REPO_DADOS }}
+  GITHUB_DATA_TOKEN: ${{ secrets.DADOS_TOKEN }}
+  GEOMARKET_DATA_KEY: ${{ secrets.GEOMARKET_DATA_KEY }}
+  GEOMARKET_DADOS: ${{ github.workspace }}/dados
+  PYTHONPATH: src
+
 jobs:
-  etl-publish:
+  carga:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
-    permissions:
-      contents: read
-
+    timeout-minutes: 350
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - name: Conferir configuração
+        id: pronto
+        run: |
+          faltam=()
+          for k in GEOMARKET_REPO_DADOS GITHUB_DATA_TOKEN GEOMARKET_DATA_KEY; do
+            [ -n "${!k}" ] || faltam+=("$k")
+          done
+          if [ ${#faltam[@]} -gt 0 ]; then
+            echo "::warning::Carga desligada. Falta configurar: ${faltam[*]} (docs/PRODUCAO.md)."
+          else
+            echo "sim=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.pronto.outputs.sim
         with:
           python-version: "3.12"
           cache: pip
 
-      - name: Instalar dependências
-        run: |
-          python -m pip install --upgrade pip
-          pip install duckdb pandas pyarrow requests tqdm pydantic pydantic-settings cryptography boto3
+      - name: Dependências
+        if: steps.pronto.outputs.sim
+        run: pip install -q -e .
 
-      - name: Verificar segredos R2
-        id: secrets
+      - name: Descobrir o mês
+        if: steps.pronto.outputs.sim
+        id: mes
         env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          PEDIDO: ${{ inputs.mes }}
         run: |
-          missing=()
-          for k in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
-            if [ -z "${!k}" ]; then missing+=("$k"); fi
-          done
-          if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::Segredos R2 ausentes: ${missing[*]}. Configure R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY e R2_BUCKET nos secrets do repositório. Encerrando sem publicar."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "ready=true" >> "$GITHUB_OUTPUT"
+          mes="${PEDIDO:-$(python -m geomarket mes)}"
+          [ -n "$mes" ] || echo "Nenhum mês novo."
+          echo "mes=$mes" >> "$GITHUB_OUTPUT"
 
-      - name: Resolver competência
-        id: month
+      - name: Abrir espaço em disco e instalar o tippecanoe
+        if: steps.mes.outputs.mes
         run: |
-          MONTH="${{ inputs.month }}"
-          if [ -z "$MONTH" ]; then MONTH="$(date -u +%Y-%m)"; fi
-          echo "month=$MONTH" >> "$GITHUB_OUTPUT"
-          echo "Competência: $MONTH"
-
-      - name: Baixar ZIPs (streaming, um por vez)
-        if: steps.secrets.outputs.ready == 'true'
-        env:
-          MONTH: ${{ steps.month.outputs.month }}
-        run: |
-          set -euo pipefail
-          mkdir -p "data/raw/$MONTH"
-          python - <<'PY'
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, ".")
-          from src.cnpj_etl.downloader import ReceitaDownloader
-          month = os.environ["MONTH"]
-          dl = ReceitaDownloader(
-              "https://arquivos.receitafederal.gov.br/public.php/dav/files/YggdBLfdninEJX9",
-              Path("data/raw"),
-          )
-          ok, fail = dl.download_month(
-              month, file_filter=["Estabelecimentos", "Empresas", "Simples"]
-          )
-          print(f"download ok={ok} fail={fail}")
-          if fail:
-              raise SystemExit(f"Falha no download ({fail} arquivos)")
-          PY
-
-      - name: Processar, gerar públicos e apagar ZIPs
-        if: steps.secrets.outputs.ready == 'true'
-        env:
-          MONTH: ${{ steps.month.outputs.month }}
-          UF: ${{ inputs.uf || 'SP' }}
-          CNAE: ${{ inputs.cnae_divisao }}
-        run: |
-          set -euo pipefail
-          ARGS=(--month "$MONTH" --raw-dir ./data/raw --processed-dir ./data/public --cache-dir ./data/cache --uf "$UF" --max-memory-mb 12288)
-          if [ -n "${CNAE}" ]; then ARGS+=(--cnae-divisao "$CNAE"); fi
-          python scripts/publish_public_from_duckdb.py "${ARGS[@]}"
-          PYTHONPATH=. python scripts/gerar_metricas_admin.py --version "$MONTH" --uf "$UF"
-          rm -rf "data/raw/$MONTH" data/cache/*.duckdb* || true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -qq && sudo apt-get install -y -qq tippecanoe
           df -h .
-          cat "data/public/v/$MONTH/publish_summary.json"
-          cat "data/public/v/$MONTH/metrics.json" | head -c 2000
 
-      - name: Upload R2
-        if: steps.secrets.outputs.ready == 'true'
+      - name: Trazer o que já está pronto do IBGE e do enriquecimento
+        if: steps.mes.outputs.mes
         env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-        run: python scripts/upload_r2.py --dir ./data/public
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dados/enriquecimento
+          # Sem esta release, o passo `baixar` refaz tudo a partir do IBGE (mais 5,5 GB de download).
+          if gh release download ibge-2022 --repo "$GITHUB_REPOSITORY" --pattern ibge.tar --dir "$RUNNER_TEMP"; then
+            tar -xf "$RUNNER_TEMP/ibge.tar" -C dados && rm "$RUNNER_TEMP/ibge.tar"
+          fi
+          GH_TOKEN="$GITHUB_DATA_TOKEN" gh release download enriquecimento --repo "$GEOMARKET_REPO_DADOS" \
+            --pattern atual.parquet --dir dados/enriquecimento || echo "Sem enriquecimento ainda."
 
-      - name: Aviso sem secrets
-        if: steps.secrets.outputs.ready != 'true'
-        run: echo "Workflow encerrado cedo — configure os secrets R2 e dispare workflow_dispatch."
+      - name: Processar o Brasil
+        if: steps.mes.outputs.mes
+        env:
+          MES: ${{ steps.mes.outputs.mes }}
+        run: python -u -m geomarket tudo --mes "$MES" --memoria 10GB --economizar-disco
+
+      - name: Publicar no repositório privado
+        if: steps.mes.outputs.mes
+        env:
+          MES: ${{ steps.mes.outputs.mes }}
+        run: python -u -m geomarket publicar --mes "$MES"
+
+      - name: Pedir o deploy com os dados novos
+        if: steps.mes.outputs.mes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MES: ${{ steps.mes.outputs.mes }}
+        run: gh workflow run deploy.yml -f mes="$MES" || echo "Workflow de deploy ainda não habilitado."

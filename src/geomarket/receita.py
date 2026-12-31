@@ -44,6 +44,8 @@ PROVEDORES = (
 # Uma linha ou e-mail repetido em muitas empresas quase sempre é do escritório de contabilidade.
 EMPRESAS_POR_CONTATO_CONTADOR = 10
 
+MUNICIPIOS = Path(__file__).resolve().parents[2] / "data" / "ref" / "municipios.json"
+
 SEM_CONTROLE = bytes(32 if i == 0 or 0x80 <= i <= 0x9F else i for i in range(256))
 
 MACROS = r"""
@@ -221,19 +223,21 @@ def processar(
     shutil.rmtree(trabalho, ignore_errors=True)
 
     # Só um estabelecimento por CNPJ, com DV válido, e a empresa correspondente precisa existir.
+    # Quando a UF não bate com o município, vale a do município (em nov/2026, um caso, em que o CEP confirma o município).
     # A Receita repete algumas empresas no arquivo; sem isto, cada repetição viraria um lead em dobro.
     empresas = f"read_parquet('{saida}/empresas/*.parquet')"
     etapa("classificados", saida / "classificados.parquet", lambda: _gravar(con, f"""
         WITH rep AS MATERIALIZED (SELECT basico FROM {empresas} GROUP BY basico HAVING count(*) > 1),
         emp AS (SELECT * FROM {empresas} WHERE basico NOT IN (SELECT basico FROM rep)
           UNION ALL SELECT DISTINCT ON (basico) * FROM {empresas} WHERE basico IN (SELECT basico FROM rep))
-        SELECT a.* EXCLUDE (basico), a.basico, e.razao, e.natureza, e.porte, e.capital, coalesce(s.simples, false) AS simples,
+        SELECT a.* EXCLUDE (basico) REPLACE (coalesce(mu.uf, a.uf) AS uf), a.basico, e.razao, e.natureza, e.porte, e.capital, coalesce(s.simples, false) AS simples,
           CASE WHEN coalesce(s.mei, false) THEN 'mei'
                WHEN e.natureza IN ('2135', '2305') OR e.natureza LIKE '4%' THEN 'pn'
                ELSE 'pj' END AS tipo
         FROM (SELECT DISTINCT ON (cnpj) * FROM read_parquet('{saida}/ativos/*.parquet') WHERE cnpj_ok(cnpj)) a
         JOIN emp e USING (basico)
-        LEFT JOIN read_parquet('{saida}/simples.parquet') s USING (basico)""", saida / "classificados.parquet"))
+        LEFT JOIN read_parquet('{saida}/simples.parquet') s USING (basico)
+        LEFT JOIN read_json('{MUNICIPIOS}') mu ON mu.tom = a.tom""", saida / "classificados.parquet"))
 
     provedores = ",".join(f"'{p}'" for p in PROVEDORES)
     etapa("vendaveis", saida / "vendaveis.parquet", lambda: _gravar(con, f"""
@@ -303,5 +307,6 @@ def portas(con: duckdb.DuckDBPyConnection, vendaveis: str, classificados: str) -
             f"SELECT count(*) FROM {v} WHERE regexp_matches(coalesce(razao, '') || ' ' || coalesce(fantasia, ''), "
             r"'(^|[^0-9])[0-9]{3}\.?[0-9]{3}\.?[0-9]{3}-?[0-9]{2}($|[^0-9])')"
         ),
+        "uf_diferente_do_municipio": q(f"SELECT count(*) FROM {c} e JOIN read_json('{MUNICIPIOS}') m ON m.tom = e.tom WHERE m.uf <> e.uf"),
         "cnpj_repetido": q(f"SELECT count(*) - count(DISTINCT cnpj) FROM {v}"),
     }

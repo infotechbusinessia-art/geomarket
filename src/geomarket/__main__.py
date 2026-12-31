@@ -3,6 +3,8 @@
   python -m geomarket tudo                     baixa, processa e monta os pacotes do Brasil
   python -m geomarket baixar | base | consumo | local | malha | pacotes | mapa | conferir
   python -m geomarket pacotes mapa --ufs SP,RJ
+  python -m geomarket publicar | trazer        release do repositório privado de dados (ver publicar.py)
+  python -m geomarket mes                      mês mais novo da Receita que ainda não foi publicado, ou nada
 """
 
 from __future__ import annotations
@@ -15,10 +17,11 @@ import secrets
 import time
 from pathlib import Path
 
-from . import cempre, fontes, geo, mapa, pacotes, pof, receita, setores
+from . import cempre, fontes, geo, mapa, pacotes, pof, publicar, receita, setores
 from .baixar import baixar_varios
 
 REF = Path(__file__).resolve().parents[2] / "data" / "ref"
+SOLTOS = ["publicar", "trazer", "mes"]
 PASSOS = ["baixar", "base", "consumo", "local", "malha", "pacotes", "mapa", "conferir"]
 
 
@@ -40,8 +43,15 @@ class Carga:
         self.mapa, self.saida = dados / "mapa", dados / "pacotes" / mes
         self.categorias = json.loads((REF / "categorias.json").read_text())
 
+    def _falta_ibge(self) -> bool:
+        """O que sai do IBGE não muda de um mês para o outro; pronto uma vez, os brutos (5,5 GB) não voltam a ser baixados."""
+        prontos = [self.ind / "pof.json", self.ind / "setores.parquet", self.ind / "setores.json"]
+        prontos += [self.geo / "cnefe" / f"{u}.parquet" for u in self.ufs] + [self.mapa / f"areas-{u}.pmtiles" for u in self.ufs]
+        return not all(p.exists() for p in prontos)
+
     def baixar(self) -> None:
-        baixar_varios(fontes.ibge(), arquivos=3)
+        if self._falta_ibge():
+            baixar_varios(fontes.ibge(), arquivos=3)
         if not (self.base / "vendaveis.parquet").exists():
             baixar_varios(fontes.receita(self.mes), arquivos=3)
 
@@ -57,6 +67,7 @@ class Carga:
         self.ind.mkdir(parents=True, exist_ok=True)
         if not (self.ind / "pof.json").exists():
             pof.gerar(self.d / "ibge", self.categorias, self.d / "tmp", self.ind / "pof.json")
+        pof.corrigir(self.ind / "pof.json", self.categorias, self.mes)
         if not (self.ind / "setores.parquet").exists():
             setores.processar(self.d / "ibge", self.d / "tmp", self.ind / "pof.json", self.ind)
         cempre.comparar(self.categorias, self.base / "vendaveis.parquet", self.ind / "cempre.json")
@@ -65,8 +76,9 @@ class Carga:
         geo.processar(self.base, self.d / "ibge", self.geo, REF / "municipios.json", self.memoria, self.ufs)
 
     def malha(self) -> None:
-        mapa.malha(self.d / "ibge", self.ind, self.mapa, self.memoria)
-        for uf in self.ufs:
+        faltam = [u for u in self.ufs if not (self.mapa / f"areas-{u}.pmtiles").exists()]
+        mapa.malha(self.d / "ibge", self.ind, self.mapa, faltam, self.memoria)
+        for uf in faltam:
             mapa.areas_uf(uf, self.mapa)
 
     def pacotes(self) -> None:
@@ -77,10 +89,16 @@ class Carga:
         for uf in self.ufs:
             feitas[uf] = m.uf(uf)
             estado.write_text(json.dumps(feitas))
-            print(uf, {k: v for k, v in feitas[uf].items() if k != "uf"}, flush=True)
+            print(uf, {k: v for k, v in feitas[uf].items() if k not in ("uf", "admin")}, flush=True)
         coef = json.loads((self.ind / "pof.json").read_text())
         prova = json.loads((self.ind / "setores.json").read_text())["validacao"]
-        m.br({u: feitas[u] for u in fontes.UFS if u in feitas}, {"margem_renda": prova["erro_80pct_das_areas"]})
+        feitas = {u: feitas[u] for u in fontes.UFS if u in feitas}
+        m.br(feitas, {"margem_renda": prova["erro_80pct_das_areas"]})
+        resumo = json.loads((self.base / "resumo.json").read_text())
+        arq = self.saida.parent / "historico.json"
+        historico = json.loads(arq.read_text()) if arq.exists() else []
+        m.admin(feitas, historico, {"ativos": resumo["brasil"]["ativos"], "segundos_base": round(sum(resumo["tempos_s"].values()))})
+        arq.write_text(json.dumps(historico))
         pacotes._json(self.saida / "consumo.json", {
             "precos_de": coef["precos_de"], "corrigido_ate": coef["corrigido_ate"], "limites": coef["limites"], "classes": coef["classes"],
             "ipca": coef["ipca"], "kg": coef["kg"], "ufs": {u: {k: v[k] for k in ("coef", "cv", "moradores")} for u, v in coef["ufs"].items()},
@@ -94,19 +112,26 @@ class Carga:
         print(tam)
 
     def conferir(self) -> None:
+        fora = {p.name for p in (self.saida / "l").iterdir()} ^ {p.name for p in (self.saida / "privado").iterdir() if p.is_dir()}
+        if fora:
+            raise SystemExit(f"UF com linhas públicas e sem os contatos, ou o contrário: {fora}")
         achados = pacotes.verificar_publico(self.saida)
         if achados:
             raise SystemExit(f"Arquivo público com cara de dado identificável: {achados}")
         tam = {p.name: sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) for p in sorted(self.saida.iterdir()) if p.is_dir()}
         n = {p.name: sum(1 for f in p.rglob("*") if f.is_file()) for p in sorted(self.saida.iterdir()) if p.is_dir()}
         r = {"bytes": tam, "arquivos": n, "total_mb": round(sum(tam.values()) / 1e6), "total_arquivos": sum(n.values())}
+        maior = max(f.stat().st_size for f in self.saida.rglob("*") if f.is_file())
+        r["maior_arquivo"] = maior
+        if maior > 25 * 2**20 or r["total_arquivos"] > 18_000:
+            print("AVISO: passa do que o Workers grátis serve (20 mil arquivos de 25 MiB); use a release do GitHub.")
         (self.saida.parent / f"tamanhos-{self.mes}.json").write_text(json.dumps(r, indent=1))
         print(json.dumps(r, indent=1))
 
 
 def main() -> None:
     a = argparse.ArgumentParser(prog="geomarket", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("passos", nargs="+", choices=["tudo", *PASSOS])
+    a.add_argument("passos", nargs="+", choices=["tudo", *PASSOS, *SOLTOS])
     a.add_argument("--mes", default=fontes.MES)
     a.add_argument("--ufs", default=",".join(fontes.UFS))
     a.add_argument("--memoria", default="10GB")
@@ -117,11 +142,21 @@ def main() -> None:
     ufs = [u for u in x.ufs.upper().split(",") if u]
     if set(ufs) - set(fontes.UFS):
         a.error(f"UF desconhecida: {set(ufs) - set(fontes.UFS)}")
+    acesso = os.environ.get("GEOMARKET_REPO_DADOS", ""), os.environ.get("GITHUB_DATA_TOKEN", "")
+    if x.passos == ["mes"]:
+        meses = fontes.meses_da_receita()
+        if meses and not publicar.existe(meses[-1], *acesso):
+            print(meses[-1])
+        return
     carga = Carga(fontes.DADOS, x.mes, ufs, x.memoria, x.economizar_disco)
     for passo in PASSOS if "tudo" in x.passos else [p for p in PASSOS if p in x.passos]:
         t = time.time()
         getattr(carga, {"base": "base_", "mapa": "mapa_"}.get(passo, passo))()
         print(f"== {passo}: {time.time() - t:.0f}s", flush=True)
+    if "publicar" in x.passos:
+        publicar.publicar(carga.saida, *acesso)
+    if "trazer" in x.passos:
+        publicar.trazer(carga.saida, *acesso)
 
 
 if __name__ == "__main__":

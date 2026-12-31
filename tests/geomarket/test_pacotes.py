@@ -23,7 +23,7 @@ def pacote(tmp_path_factory, request):
     base, g, ind = t / "base", t / "geo", t / "ind"
     receita.processar(montar_brutos(t), base, "2026-11", memoria="1GB", completa=False)
     (g / "cnefe").mkdir(parents=True)
-    (g / "local").mkdir()
+    (base / "local").mkdir()
     ind.mkdir()
     con = receita.conectar("1GB")
     con.execute(geo.macros())
@@ -33,13 +33,14 @@ def pacote(tmp_path_factory, request):
         ({SP}, 1001000, chave_rua('DAS FLORES'), 60, 'CENTRO', '{s1}', -23.551, -46.631, 2),
         ({SP}, 1002000, chave_rua('OUTRA RUA'), 5, 'SE', '{s2}', -23.56, -46.64, 9)) x(mun, cep, rua, numero, bairro, setor, lat, lon, n))
         TO '{g}/cnefe/SP.parquet' (FORMAT parquet)""")
-    geo.localizar(con, "SP", str(base / "classificados.parquet"), g / "cnefe" / "SP.parquet", REF / "municipios.json", g / "local" / "SP.parquet")
+    geo.localizar(con, "SP", str(base / "classificados.parquet"), g / "cnefe" / "SP.parquet", REF / "municipios.json", base / "local" / "SP.parquet")
     f = ", ".join(f"{10.0 * k}::DOUBLE AS f{k}" for k in range(7))
     con.execute(f"""COPY (SELECT unnest(['{s1}', '{s2}']) AS setor, 'SP' AS uf, {SP} AS mun, true AS urbano, 'x' AS area, 'x' AS nome_area,
         {f}, 600::DOUBLE AS pop, 210::DOUBLE AS dom, 1500::DOUBLE AS renda_pc) TO '{ind}/setores.parquet' (FORMAT parquet)""")
     m = pacotes.Montagem(base, g, ind, REF, t / "saida", "2026-11", CHAVE, memoria="1GB")
     r = m.uf("SP")
     m.br({"SP": r}, {})
+    m.admin({"SP": r}, [], {})
     return t, r, base
 
 
@@ -49,7 +50,7 @@ def abrir_linhas(saida):
     tudo = []
     for arq in (saida / "s/SP").glob("*.json"):
         d = json.loads(arq.read_text())
-        for m, l, n, o, z in zip(*(d[k] for k in "mlnoz")):
+        for m, l, n, o, z in zip(*(d[k] for k in "mlnoz")):  # noqa: E741
             c = zlib.decompress(bruto[o : o + z])
             u8 = lambda i: np.frombuffer(c, "u1")[i : i + n].astype(int)  # noqa: B023, E731
             u16 = lambda i: u8(i) + 256 * u8(i + n)  # noqa: B023, E731
@@ -79,6 +80,17 @@ def test_publico_e_reservado_estao_na_mesma_ordem(pacote):
         assert subs[p["s"]] == v[3]
         assert bool(p["a"] & 16) == (v[10] == "1")
         assert bool(p["b"] & 1) == bool(v[16] or v[17]) and bool(p["b"] & 4) == bool(v[19])
+
+
+def test_municipio_aponta_para_as_mesmas_linhas(pacote):
+    t, r, _ = pacote
+    d = json.loads((t / "saida/m/SP-0.json").read_text())[str(SP)]["l"]
+    linha, onde = d["l"], d["o"]
+    for dv, n, z in zip(d["d"], d["n"], d["z"]):
+        s = json.loads((t / f"saida/s/SP/{dv:02d}.json").read_text())
+        assert (s["l"], s["n"], s["o"], s["z"]) == ([linha], [n], [onde], [z])
+        linha, onde = linha + n, onde + z
+    assert linha == r["linhas"]
 
 
 def test_mei_nunca_sai_e_entra_so_em_contagem(pacote):
@@ -123,6 +135,24 @@ def test_publico_nao_tem_nada_identificavel(pacote):
     (saida / "m/XX-0.json").write_text('{"x":"12.345.678/0001-90"}')
     assert pacotes.verificar_publico(saida) == {"m/XX-0.json": 1}
     (saida / "m/XX-0.json").unlink()
+
+
+def test_painel_conta_o_mesmo_que_o_arquivo_reservado(pacote):
+    t, r, _ = pacote
+    d = json.loads((t / "saida/privado/admin.json").read_text())
+    priv = abrir_privado(t / "saida")
+    soma = dict(zip(d["contadores"], map(sum, zip(*d["ufs"]["SP"]["div"].values()))))
+    assert soma["total"] == r["linhas"] == d["historico"][0]["total"]
+    assert soma["telefone"] == sum(bool(v[16] or v[17]) for v in priv)
+    assert soma["pessoa_natural"] == sum(v[10] == "1" for v in priv)
+
+
+def test_sinais_das_fichas_tem_um_bit_por_linha(pacote):
+    t, r, _ = pacote
+    b = (t / "saida/f/SP.bin").read_bytes()
+    assert len(b) == 2 * ((r["linhas"] + 7) // 8)
+    site = np.unpackbits(np.frombuffer(b[: len(b) // 2], "u1"))[: r["linhas"]]
+    assert site.tolist() == [p["b"] >> 7 for p in abrir_linhas(t / "saida")]
 
 
 def test_nome_de_bairro():

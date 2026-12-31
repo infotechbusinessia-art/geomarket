@@ -171,7 +171,7 @@ def localizar(con: duckdb.DuckDBPyConnection, uf: str, classificados: str, cnefe
         CREATE OR REPLACE TEMP TABLE f AS SELECT * FROM l ANTI JOIN p1 USING (cnpj);
         INSERT INTO p1 SELECT cnpj, b.setor, b.lat, b.lon, 4 FROM f JOIN b USING (mun, bairro);
     """)  # fmt: skip
-    n = receita._gravar(con, f"""
+    n = receita._gravar(con, """
         SELECT l.cnpj, l.mun, CASE WHEN p.nivel <= 3 THEN p.setor END AS setor, CASE WHEN p.nivel <= 4 THEN round(p.lat, 6) END AS lat,
           CASE WHEN p.nivel <= 4 THEN round(p.lon, 6) END AS lon, coalesce(p.nivel, 5)::TINYINT AS nivel
         FROM l LEFT JOIN (SELECT DISTINCT ON (cnpj) * FROM p1 ORDER BY cnpj, nivel) p USING (cnpj)""", destino)
@@ -182,16 +182,18 @@ def localizar(con: duckdb.DuckDBPyConnection, uf: str, classificados: str, cnefe
 def processar(base: Path, ibge: Path, saida: Path, municipios: Path, memoria: str = "10GB", ufs: list[str] | None = None) -> dict:
     con = receita.conectar(memoria)
     con.execute(macros())
-    niveis: dict[str, dict] = {}
+    (base / "local").mkdir(parents=True, exist_ok=True)
+    resumo = base / "local" / "niveis.json"
+    niveis: dict[str, dict] = json.loads(resumo.read_text()) if resumo.exists() else {}
     for uf in ufs or list(fontes.UFS):
         t = time.time()
         e = saida / "cnefe" / f"{uf}.parquet"
         n = cnefe(con, ibge / "cnefe" / f"{fontes.UFS[uf]}_{uf}.zip", e, saida / "tmp")
-        destino = saida / "local" / f"{uf}.parquet"
+        destino = base / "local" / f"{uf}.parquet"
         if not destino.exists():
             localizar(con, uf, str(base / "classificados.parquet"), e, municipios, destino)
         r = dict(con.execute(f"SELECT nivel, count(*) FROM read_parquet('{destino}') GROUP BY 1 ORDER BY 1").fetchall())
         niveis[uf] = {"enderecos_ibge": n, **{f"n{k}": r.get(k, 0) for k in range(1, 6)}}
         print(uf, niveis[uf], f"{time.time() - t:.0f}s", flush=True)
-    (saida / "niveis.json").write_text(json.dumps(niveis, indent=1))
+    resumo.write_text(json.dumps(niveis, indent=1))
     return niveis

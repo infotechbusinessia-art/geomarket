@@ -43,3 +43,4 @@ export {
   somar,
 } from "./contagens.js";
 export type { Contagens, LinhaContagem, OpcaoSetor, Posicao, Total } from "./contagens.js";
+export * from "./pacote.js";

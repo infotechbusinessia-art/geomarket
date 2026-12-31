@@ -1,15 +1,18 @@
 """Transforma a base em arquivos que o site lê direto, sem banco de dados e sem gastar requisições do Worker.
 
 Público (nada aqui identifica empresa ou pessoa; a pessoa natural só aparece por bairro e setor):
+  cidades.json, cnae.json, categorias.json   nomes usados em qualquer tela
   br.json                     totais por UF, versão e margens
   uf/{UF}.json                municípios da UF: população, famílias por classe, compradores, concorrentes e MEI (contagem)
-  m/{UF}-{g}.json             grupos de municípios: bairros e setores
+  m/{UF}-{g}.json             grupos de municípios: bairros, setores e onde estão as linhas de cada divisão
   s/{UF}/{divisão}.json       onde estão, no arquivo de linhas, as empresas de cada município nessa divisão CNAE
   l/{UF}/{n}.bin              linhas anônimas em colunas
+  f/{UF}.bin                  dois bits por linha: tem os dados da ficha Completo e da Vertical
   t/{UF}/{n}.bin              etiqueta de 32 bits por linha, para reconhecer empresas que o cliente já tem
 
 Reservado:
   privado/{UF}/{n}.bin        registros completos na mesma ordem das linhas, em blocos AES-256-GCM
+  privado/admin.json          contagens por UF e setor para o painel do dono (sem dado de empresa)
 """
 
 from __future__ import annotations
@@ -23,13 +26,13 @@ import time
 import zlib
 from pathlib import Path
 
-import duckdb
 import numpy as np
 
 from . import fontes, geo, receita
 from .etiqueta import etiquetas
 
 BLOCO = 256 * 1024
+BLOCO_ETIQUETAS = 2 * 1024 * 1024  # lidas inteiras: menos arquivos
 LINHAS_POR_BLOCO = 256
 MIN_BAIRRO = 5
 GRUPO_MAX = 60_000  # tamanho comprimido aproximado de cada arquivo de municípios
@@ -124,6 +127,15 @@ SCORE = """
     - CASE WHEN sancao THEN 30 ELSE 0 END - CASE WHEN divida THEN 5 ELSE 0 END))::UTINYINT"""
 
 
+# Contagens por UF e divisão CNAE que o painel do dono mostra, nesta ordem.
+CONTADORES = {
+    "total": "true", "pessoa_natural": "pn", "telefone": "coalesce(fone1, fone2) IS NOT NULL", "telefone_contador": "fone_contador",
+    "email": "email IS NOT NULL", "email_proprio": "email_tipo = 'proprio'", "local_rua": "nivel <= 3", "local_bairro": "nivel = 4",
+    "site": "site", "redes": "redes", "cardapio": "cardapio", "nota": "nota_faixa > 0", "sancao": "sancao", "divida": "divida",
+    "nova_no_mes": "datediff('month', dt, MES) = 0",
+}  # fmt: skip
+
+
 class Montagem:
     def __init__(self, base: Path, geo_: Path, indicadores: Path, ref: Path, saida: Path, versao: str, chave: bytes,
                  enriquecimento: Path | None = None, memoria: str = "10GB", pontos: Path | None = None):  # fmt: skip
@@ -161,7 +173,7 @@ class Montagem:
         -- Todos os ativos, inclusive MEI: serve só para contagem.
         CREATE OR REPLACE TEMP TABLE todos AS
           SELECT c.cnpj, c.tipo, c.cnae, l.mun, l.setor, l.nivel, l.lat, l.lon, coalesce(chave_bairro(c.bairro), '') AS br, c.bairro AS bruto, sb.bairro AS bs
-          FROM read_parquet('{self.base}/classificados.parquet') c JOIN read_parquet('{self.geo}/local/{uf}.parquet') l USING (cnpj)
+          FROM read_parquet('{self.base}/classificados.parquet') c JOIN read_parquet('{self.base}/local/{uf}.parquet') l USING (cnpj)
           LEFT JOIN sb ON sb.setor = l.setor WHERE c.uf = '{uf}';
         CREATE OR REPLACE TEMP TABLE conhecidos AS
           SELECT mun, bairro FROM sb WHERE bairro <> '' UNION
@@ -239,13 +251,23 @@ class Montagem:
         idx = sum(_json(self.saida / "s" / uf / f"{dv:02d}.json", d) for dv, d in pub.items())
         r = {"linhas": n, "bytes_linhas": linhas.fechar(), "bytes_indice": idx}
         cnpjs = con.execute("SELECT cnpj FROM ld ORDER BY linha").fetchnumpy()["cnpj"]
-        tg = Arquivo(self.saida / "t" / uf)
+        tg = Arquivo(self.saida / "t" / uf, BLOCO_ETIQUETAS)
         if n:
             tg.gravar(etiquetas(np.ma.filled(cnpjs, "").astype("S14"), self.chave[:16]).astype("<u4").tobytes())
         r["bytes_etiquetas"] = tg.fechar()
+        # Um bit por linha: tem os dados da ficha Completo (site) e da Vertical (nota ou cardápio). O Worker cobra por aqui.
+        completo, vertical = (a["b"] & 128) > 0, (a["e"] & 23) > 0
+        (self.saida / "f").mkdir(exist_ok=True)
+        (self.saida / "f" / f"{uf}.bin").write_bytes(np.packbits(completo).tobytes() + np.packbits(vertical).tobytes())
         r["bytes_privado"] = self._privado(uf, n)
-        r["uf"] = self._municipios(uf, muns, caixa)
+        onde: dict[int, list] = {}
+        for i, j, dv, o, z in zip(*(sum((pub[d][k] for d in pub), []) for k in "ln"), [d for d in pub for _ in pub[d]["m"]],
+                                  *(sum((pub[d][k] for d in pub), []) for k in "oz")):  # fmt: skip
+            onde.setdefault(int(a["mun"][i]), []).append((i, dv, j, z, o))
+        r["uf"] = self._municipios(uf, muns, caixa, onde)
         self._pontos(uf)
+        conta = ", ".join(f"count(*) FILTER ({q})" for q in CONTADORES.values()).replace("MES", f"DATE '{self.versao[:7]}-01'")
+        r["admin"] = {d: list(v) for d, *v in con.execute(f"SELECT divisao, {conta} FROM ld GROUP BY divisao ORDER BY divisao").fetchall()}
         r["segundos"] = round(time.time() - t0)
         return r
 
@@ -286,7 +308,7 @@ class Montagem:
         (pasta / "indice.bin").write_bytes(nonce + aes.encrypt(nonce, corpo, f"{self.versao}/{uf}/indice".encode()))
         return total
 
-    def _municipios(self, uf: str, muns: list[int], caixa: dict) -> dict:
+    def _municipios(self, uf: str, muns: list[int], caixa: dict, onde: dict[int, list]) -> dict:
         con = self.con
         f7 = ", ".join(f"sum(f{k}) AS f{k}" for k in range(7))
         setores = {m: g for m, g in con.execute("SELECT * FROM st ORDER BY mun, si").df().groupby("mun")}
@@ -310,6 +332,9 @@ class Montagem:
         for i, m in enumerate(muns):
             y0, x0, y1, x1 = caixa[m]
             d = {"ib": m, "s": dict(vazio), "b": {"n": [], "v": [], "y": [], "x": []}, "comp": {}, "conc": {}, "cmei": {}}
+            if m in onde:  # as divisões de um município são vizinhas no arquivo: basta o começo e os tamanhos
+                t = sorted(onde[m])
+                d["l"] = {"l": t[0][0], "o": t[0][4], "d": [x[1] for x in t], "n": [x[2] for x in t], "z": [x[3] for x in t]}
             if m in setores:
                 g = setores[m]
                 esc = lambda v, a, b: [65535 if x != x else int(round((x - a) / (b - a) * 65534)) for x in v]  # noqa: E731
@@ -358,9 +383,35 @@ class Montagem:
             FROM ld WHERE NOT pn AND nivel <= 3) TO '{p}' (HEADER, DELIMITER ',')""")  # fmt: skip
 
     def br(self, ufs: dict[str, dict], extra: dict) -> dict:
-        d = {"versao": self.versao, "bloco": BLOCO, "linhas_por_bloco": LINHAS_POR_BLOCO, "ufs": {k: v["uf"] | {"n": v["linhas"]} for k, v in ufs.items()}, **extra}
+        d = {"versao": self.versao, "bloco": BLOCO, "bloco_etiquetas": BLOCO_ETIQUETAS, "linhas_por_bloco": LINHAS_POR_BLOCO, "ufs": {k: v["uf"] | {"n": v["linhas"]} for k, v in ufs.items()}, **extra}
         _json(self.saida / "br.json", d)
+        self._listas(ufs)
         return d
+
+    def admin(self, ufs: dict[str, dict], historico: list[dict], carga: dict) -> None:
+        """Uma linha por mês em `historico`; repetir a carga do mês troca a linha dele."""
+        soma = [sum(x) for x in zip(*(v for u in ufs.values() for v in u["admin"].values()))]
+        mei = sum(u["uf"]["mei"] for u in ufs.values())
+        agora = {"mes": self.versao, "gerado_em": int(time.time()), "mei": mei, "bytes_privado": sum(u["bytes_privado"] for u in ufs.values()),
+                 **carga, **dict(zip(CONTADORES, soma))}  # fmt: skip
+        historico[:] = sorted([h for h in historico if h["mes"] != self.versao] + [agora], key=lambda h: h["mes"])
+        _json(self.saida / "privado" / "admin.json", {
+            "versao": self.versao, "contadores": list(CONTADORES), "historico": historico,
+            "ufs": {k: {"mei": u["uf"]["mei"], "segundos": u["segundos"], "div": u["admin"]} for k, u in ufs.items()},
+        })  # fmt: skip
+
+    def _listas(self, ufs: dict[str, dict]) -> None:
+        """Nomes que o site precisa em qualquer tela: municípios, atividades e categorias de produto."""
+        cid = {"uf": [], "ib": [], "nome": [], "v": []}
+        for uf in ufs:
+            u = json.loads((self.saida / "uf" / f"{uf}.json").read_text())
+            cid["uf"].append([uf, len(u["ib"])])
+            for k in ("ib", "nome", "v"):
+                cid[k] += u[k]
+        _json(self.saida / "cidades.json", cid)
+        cnae = json.loads((self.ref / "cnae.json").read_text())
+        _json(self.saida / "cnae.json", {"divisoes": cnae["divisoes"], "subs": [[s, cnae["subclasses"][s]] for s in self.subs]})
+        _json(self.saida / "categorias.json", [{k: c[k] for k in ("id", "nome", "grupo", "palavras", "compradores", "concorrentes")} for c in self.categorias])
 
 
 def verificar_publico(saida: Path) -> dict[str, int]:

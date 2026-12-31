@@ -29,7 +29,7 @@ def montar_brutos(tmp_path):
     add("00000002", natureza="2135", razao="JOAO DA SILVA 12345678909", email="joao@gmail.com")  # pessoa natural
     add("00000003", natureza="2135", razao="MARIA MEI 98765432100")  # MEI ativo
     add("00000004", natureza="2135", razao="EX MEI")  # MEI já encerrado: é pessoa natural vendável sem contato
-    add("00000005", razao="LOJA 123.456.789-09 LTDA", t1="988887777", fantasia="FALA ""BAIXO""")
+    add("00000005", razao="LOJA 123.456.789-09 LTDA", t1="988887777", fantasia="FALA ""BAIXO""", uf="SC")  # UF não bate com o município
     add("00000006", sit="08")  # baixada
     add("00000007", dv_="99")  # dígito errado
     add("12ABC345", razao="ALFANUMERICA SA", num="S/N")
@@ -40,7 +40,7 @@ def montar_brutos(tmp_path):
 
     empresas.append(empresas[0])  # a Receita repete algumas linhas de empresa
 
-    simples = [f'"00000003";"S";"20180101";"";"S";"20180101";""', '"00000004";"S";"20180101";"";"S";"20180101";"20200101"']
+    simples = ['"00000003";"S";"20180101";"";"S";"20180101";""', '"00000004";"S";"20180101";"";"S";"20180101";"20200101"']
     for nome, dados in (("Estabelecimentos0", linhas), ("Empresas0", empresas), ("Simples", simples)):
         with zipfile.ZipFile(pasta / f"{nome}.zip", "w") as z:
             z.writestr(f"{nome}.CSV", ("\n".join(dados) + "\n").encode("latin-1"))

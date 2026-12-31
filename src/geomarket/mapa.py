@@ -22,10 +22,10 @@ def _rodar(*args: object) -> None:
         raise RuntimeError(f"{args[0]}: {r.stderr[-800:]}")
 
 
-def malha(ibge: Path, indicadores: Path, saida: Path, memoria: str = "8GB") -> None:
+def malha(ibge: Path, indicadores: Path, saida: Path, ufs: list[str], memoria: str = "8GB") -> None:
     """GeoJSON por UF: setor com posição na lista do município, população, renda e famílias por classe; e município."""
     saida.mkdir(parents=True, exist_ok=True)
-    faltam = [u for u in fontes.UFS if not (saida / f"setores-{u}.geojsonl").exists() or not (saida / f"municipios-{u}.geojsonl").exists()]
+    faltam = [u for u in ufs if not (saida / f"setores-{u}.geojsonl").exists() or not (saida / f"municipios-{u}.geojsonl").exists()]
     if not faltam:
         return
     con = duckdb.connect()

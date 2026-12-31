@@ -225,29 +225,34 @@ def mes_referencia(pasta: Path) -> int:
     return int(r[0][0])
 
 
-def ipca(categorias: list[dict], desde: str = "202506", ate: str = "202611") -> tuple[list[float], dict[str, float]]:
-    """Inflação acumulada de cada categoria desde a referência da POF. Média ponderada pelo peso no índice."""
+def ipca(categorias: list[dict], ate: str, desde: str = "2025-06") -> tuple[list[float], str]:
+    """Inflação acumulada de cada categoria desde a referência da POF e o último mês publicado até `ate`.
+
+    Média ponderada pelo peso de cada item no índice.
+    """
     import requests
 
     meta = requests.get("https://servicodados.ibge.gov.br/api/v3/agregados/7060/metadados", timeout=60).json()
     ids = {c["nome"].split(".")[0]: c["id"] for c in meta["classificacoes"][0]["categorias"]}
     codigos = sorted({k for c in categorias for k in c["ipca"].split()})
     r = requests.get(
-        f"https://servicodados.ibge.gov.br/api/v3/agregados/7060/periodos/{desde}-{ate}/variaveis/63|66",
+        f"https://servicodados.ibge.gov.br/api/v3/agregados/7060/periodos/{desde.replace('-', '')}-{ate.replace('-', '')}/variaveis/63|66",
         params={"localidades": "N1[all]", "classificacao": f"315[{','.join(str(ids[c]) for c in codigos)}]"},
         timeout=120,
     ).json()
     por_id = {v: k for k, v in ids.items()}
     fator: dict[str, float] = {}
     pesos: dict[str, float] = {}
+    ultimo = ""
     for var in r:
         for res in var["resultados"]:
             cod = por_id[int(next(iter(res["classificacoes"][0]["categoria"])))]
             serie = {k: _num(v) for k, v in res["series"][0]["serie"].items()}
             if var["id"] == "63":
-                meses = pd.period_range(f"{desde[:4]}-{desde[4:]}", f"{ate[:4]}-{ate[4:]}", freq="M")
-                if len(serie) != len(meses):
-                    raise ValueError(f"IPCA {cod}: {len(serie)} meses, esperados {len(meses)}")
+                fim = max(serie)
+                ultimo = ultimo or fim
+                if fim != ultimo or len(serie) != len(pd.period_range(desde, f"{fim[:4]}-{fim[4:]}", freq="M")):
+                    raise ValueError(f"IPCA {cod}: série incompleta até {fim}")
                 fator[cod] = float(np.prod([1 + v / 100 for v in serie.values()]))
             else:
                 pesos[cod] = float(np.mean(list(serie.values())))
@@ -255,7 +260,16 @@ def ipca(categorias: list[dict], desde: str = "202506", ate: str = "202611") -> 
     for c in categorias:
         ks = c["ipca"].split()
         por_categoria.append(round(sum(fator[k] * pesos[k] for k in ks) / sum(pesos[k] for k in ks), 4))
-    return por_categoria, fator
+    return por_categoria, f"{ultimo[:4]}-{ultimo[4:]}"
+
+
+def corrigir(destino: Path, categorias: list[dict], mes: str) -> str:
+    """Leva os preços até o mês da base. O IPCA do mês pode ainda não ter saído: vale o último publicado."""
+    dados = json.loads(destino.read_text())
+    if dados.get("corrigido_ate") != mes:
+        dados["ipca"], dados["corrigido_ate"] = ipca(categorias, mes)
+        destino.write_text(json.dumps(dados, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return dados["corrigido_ate"]
 
 
 def quilos(d: Path, categorias: list[dict]) -> dict[str, dict]:
@@ -316,15 +330,12 @@ def gerar(ibge: Path, categorias: list[dict], trabalho: Path, destino: Path) -> 
     prova = conferir(micro, d24, alim)
     if prova["maior_diferenca_reais"] > 0.02 or prova["maior_diferenca_familias"] > 0.0001:
         raise ValueError(f"não bate com as tabelas do IBGE: {prova}")
-    inflacao, _ = ipca(categorias)
     saida = {
         "fonte": "IBGE, POF 2024-2025 (microdados) e IPCA",
         "precos_de": "2025-05",
-        "corrigido_ate": "2026-11",
         "classes": CLASSES,
         "limites": LIMITES,
         "categorias": [c["id"] for c in categorias],
-        "ipca": inflacao,
         "ufs": coeficientes(micro, categorias, alim, geral),
         "kg": quilos(d17, categorias),
         "conferencia": prova,

@@ -46,6 +46,11 @@ def test_telefone_repetido_e_de_contador(base):
     assert linhas(saida, "SELECT bool_or(fone_contador) FROM {v} WHERE fone1 = '1133334444'") == [(False,)]
 
 
+def test_uf_e_a_do_municipio(base):
+    saida, _ = base
+    assert linhas(saida, "SELECT DISTINCT uf FROM {c}") == [("SP",)]
+
+
 def test_portas_zeradas(base):
     saida, _ = base
     p = receita.portas(receita.conectar("1GB"), str(saida / "vendaveis.parquet"), str(saida / "classificados.parquet"))

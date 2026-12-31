@@ -59,3 +59,23 @@ def ibge() -> list[tuple[str, Path]]:
     composicao = (f"{_CENSO}/Microdados_e_Areas_de_Ponderacao/Documentacao/%c3%81reas%20de%20pondera%c3%a7%c3%a3o/"
                   "Composi%c3%a7%c3%a3o%20das%20%c3%81reas%20de%20Pondera%c3%a7%c3%a3o.xlsx")
     return [(composicao, d / "censo" / "composicao_ap.xlsx")] + [(u, d / pasta / u.split("/")[-1]) for pasta, us in itens.items() for u in us]
+
+
+def meses_da_receita() -> list[str]:
+    """Meses em que todos os arquivos que usamos já estão no portal, do mais antigo ao mais novo."""
+    import re
+
+    import requests
+
+    def pasta(caminho: str) -> str:
+        r = requests.request("PROPFIND", f"{RECEITA}/{caminho}", headers={"Depth": "1"}, timeout=120)
+        r.raise_for_status()
+        return r.text
+
+    meses = sorted(set(re.findall(r"/(\d{4}-\d{2})/</d:href>", pasta(""))))
+    while meses:
+        achados = set(re.findall(r"/([A-Za-z0-9]+)\.zip</d:href>", pasta(f"{meses[-1]}/")))
+        if achados >= set(ARQUIVOS_RECEITA):
+            return meses
+        meses.pop()
+    return []
