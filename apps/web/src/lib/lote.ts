@@ -11,15 +11,16 @@ export type Selecao = { linhas: number[]; creditos: Record<Nivel, number>; comSi
 
 /**
  * As `quantas` melhores empresas que ainda não são do cliente, com o preço em cada nível. A regra é a mesma do
- * servidor: o nível maior só é cobrado da empresa que tem os dados dele.
+ * servidor: o nível maior só é cobrado da empresa que tem os dados dele. Com `so`, conta apenas as linhas escolhidas.
  */
-export function selecionar(a: Achados, quantas: number, fora: ReadonlyArray<ReadonlySet<number>>): Selecao {
+export function selecionar(a: Achados, quantas: number, fora: ReadonlyArray<ReadonlySet<number>>, so?: ReadonlySet<number>): Selecao {
   const linhas: number[] = [];
   const s: Selecao = { linhas, creditos: { essencial: 0, completo: 0, vertical: 0 }, comSite: 0, comVertical: 0, pulados: 0 };
   for (let k = 0; k < a.total && linhas.length < quantas; k++) {
     const { seg } = a.grupos[a.g[k]!]!;
     const i = a.i[k]!;
     const linha = seg.linha + i;
+    if (so && !so.has(linha)) continue;
     if (fora.some((f) => f.has(linha))) {
       s.pulados++;
       continue;

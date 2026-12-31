@@ -23,6 +23,9 @@ export type Consulta = {
   site: boolean;
   reputacao: boolean;
   semSancao: boolean;
+  cardapio: boolean;
+  /** Deixa de fora quem tem telefone ou e-mail que parece ser do contador. */
+  semContador: boolean;
   /** Incluir empresários individuais (pessoa natural, sem contato). */
   ei: boolean;
 };
@@ -84,6 +87,8 @@ export function lerConsulta(p: URLSearchParams): Consulta {
     site: p.get("site") === "1",
     reputacao: p.get("nota") === "1",
     semSancao: p.get("limpa") === "1",
+    cardapio: p.get("cardapio") === "1",
+    semContador: p.get("proprio") === "1",
     ei: p.get("ei") === "1",
   };
 }
@@ -109,13 +114,31 @@ export function escreverConsulta(c: Consulta): URLSearchParams {
   por("site", c.site && "1");
   por("nota", c.reputacao && "1");
   por("limpa", c.semSancao && "1");
+  por("cardapio", c.cardapio && "1");
+  por("proprio", c.semContador && "1");
   por("ei", c.ei && "1");
   return p;
 }
 
+export const LIGA_E_DESLIGA = ["site", "reputacao", "semSancao", "cardapio", "semContador", "ei"] as const;
+
+/** Todos os filtros desligados. O lugar, o setor e o produto continuam. */
+export const SEM_FILTROS = {
+  sub: [],
+  contato: "",
+  porte: [],
+  idade: "",
+  site: false,
+  reputacao: false,
+  semSancao: false,
+  cardapio: false,
+  semContador: false,
+  ei: false,
+} satisfies Partial<Consulta>;
+
 /** Quantos filtros além de lugar e setor estão ligados. */
 export function filtrosLigados(c: Consulta): number {
-  return [c.sub.length, c.contato, c.porte.length, c.idade, c.site, c.reputacao, c.semSancao, c.ei].filter(Boolean).length;
+  return [c.sub.length, c.contato, c.porte.length, c.idade, ...LIGA_E_DESLIGA.map((k) => c[k])].filter(Boolean).length;
 }
 
 export type Alvo = {
@@ -154,6 +177,19 @@ export function comTipos(alvo: Alvo, chaves: readonly string[], lista: readonly 
   const subs = alvo.subs.map((v, i) => (v && atividades.has(cnae.subs[i]![0]) ? 1 : 0));
   const divisoes = new Set(cnae.subs.flatMap(([codigo], i) => (subs[i] ? [Number(codigo.slice(0, 2))] : [])));
   return { subs, divisoes, todas: false, tipos };
+}
+
+/**
+ * Liga ou desliga tipos de negócio. Um tipo que não existe entre os setores escolhidos (academia entre os compradores
+ * de queijo) deixaria a busca vazia: nesse caso ela passa a valer para todos os setores.
+ */
+export function comEstesTipos(c: Consulta, sub: string[], categorias: Categoria[], lista: readonly SubtipoPublico[], cnae: Cnae): Partial<Consulta> {
+  const setores = compradoresDe(c, categorias);
+  if (!sub.length || !setores.length) return { sub };
+  const { subs } = alvoDe(setores, cnae);
+  const dentro = new Set(cnae.subs.flatMap(([codigo], i) => (subs[i] ? [codigo] : [])));
+  const cabe = sub.every((chave) => lista.find((s) => s.chave === chave)?.cnaes.some((x) => dentro.has(x)));
+  return cabe ? { sub } : { sub, setores: [], todos: true };
 }
 
 /** Quem o cliente quer achar: os setores escolhidos ou, sem escolha, quem compra o que ele vende. */

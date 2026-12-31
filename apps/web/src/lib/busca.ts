@@ -47,6 +47,8 @@ export function testeDeLinha(c: Consulta, alvo: Alvo, hoje: number): (s: Segment
     if (c.site && !(b & B.site)) return false;
     if (c.reputacao && !(e & E.nota)) return false;
     if (c.semSancao && e & (E.sancao | E.divida)) return false;
+    if (c.cardapio && !(e & E.cardapio)) return false;
+    if (c.semContador && b & (B.telefoneContador | B.emailContador)) return false;
     if (c.idade) {
       const meses = hoje - s.ab[i]!;
       if (c.idade === "1m" && meses > 1) return false;
@@ -88,6 +90,8 @@ export type Achados = {
   email: number;
   site: number;
   vertical: number;
+  /** Empresas cujo tipo de negócio não foi identificado. */
+  semTipo: number;
   /** Pessoas naturais que a busca deixou de fora. */
   eiFora: number;
 };
@@ -120,6 +124,7 @@ export function juntar(uf: string, grupos: Grupo[], aceita: (g: Grupo, i: number
     email: 0,
     site: 0,
     vertical: 0,
+    semTipo: 0,
     eiFora: 0,
   };
   grupos.forEach(({ seg }, k) => {
@@ -135,6 +140,7 @@ export function juntar(uf: string, grupos: Grupo[], aceita: (g: Grupo, i: number
       if (b & B.email) r.email++;
       if (b & B.site) r.site++;
       if (temVertical(seg, i)) r.vertical++;
+      if (!seg.t[i]) r.semTipo++;
     }
   });
   return r;
@@ -256,6 +262,31 @@ export async function contarPorMunicipio(
     });
   }
   return { n, bytes };
+}
+
+/** Empresas por tipo de negócio (número do tipo → quantidade) na cidade ou no estado, sem os outros filtros. */
+export async function contarTipos(uf: string, cidade: number | null, divisoes: readonly number[]): Promise<Map<number, number>> {
+  const e = await estado(uf);
+  const mun = cidade === null ? -1 : e.ib.indexOf(cidade);
+  const total = new Map<number, number>();
+  for (const d of await Promise.all(divisoes.map((dv) => divisao(uf, dv)))) {
+    d.m.forEach((m, k) => {
+      if (cidade !== null && m !== mun) return;
+      const t = d.t?.[k] ?? [];
+      for (let i = 0; i < t.length; i += 2) total.set(t[i]!, (total.get(t[i]!) ?? 0) + t[i + 1]!);
+    });
+  }
+  return total;
+}
+
+/** Acha uma empresa pelo número da linha dela na UF. */
+export async function acharLinha(uf: string, cidade: number, linha: number): Promise<{ grupo: Grupo; i: number; m: Municipio } | null> {
+  const e = await estado(uf);
+  const mun = e.ib.indexOf(cidade);
+  if (mun < 0) return null;
+  const m = await municipio(e, mun);
+  const t = trechosDoMunicipio(m).find((x) => linha >= x.linha && linha < x.linha + x.n);
+  return t ? { grupo: { mun, seg: await segmento(uf, t) }, i: linha - t.linha, m } : null;
 }
 
 export type Mercado = {

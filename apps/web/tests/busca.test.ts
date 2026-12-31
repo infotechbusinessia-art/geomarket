@@ -14,7 +14,7 @@ const SAO_PAULO = 3550308;
 
 describe("endereço da busca", () => {
   it.each([
-    "uf=SP&cidade=3550308&vendo=queijos&raio=-23.55%2C-46.63%2C2.5&contato=telefone&porte=1.2&idade=1m&site=1&nota=1&limpa=1&ei=1",
+    "uf=SP&cidade=3550308&vendo=queijos&raio=-23.55%2C-46.63%2C2.5&contato=telefone&porte=1.2&idade=1m&site=1&nota=1&limpa=1&cardapio=1&proprio=1&ei=1",
     "uf=MG&setor=56%2C4721102&desenho=-19.9%2C-43.9_-19.9%2C-43.8_-20%2C-43.8",
     "uf=SP&cidade=3509502&bairros=0.3.12",
     "uf=SP&cidade=3509502&st=5.6",

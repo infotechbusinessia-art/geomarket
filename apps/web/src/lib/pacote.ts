@@ -57,7 +57,7 @@ export const estado = (uf: string) => arquivo<Estado>(`uf/${uf}.json`);
 export const divisao = (uf: string, dv: number) =>
   arquivo<Divisao>(`s/${uf}/${String(dv).padStart(2, "0")}.json`).catch((erro) => {
     // UF sem nenhuma empresa na divisão não tem o arquivo.
-    if (String(erro).includes("404")) return { m: [], l: [], n: [], o: [], z: [], c: [] } satisfies Divisao;
+    if (String(erro).includes("404")) return { m: [], l: [], n: [], o: [], z: [], c: [] } as Divisao;
     throw erro;
   });
 
