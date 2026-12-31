@@ -8,7 +8,7 @@ import pytest
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from geomarket import geo, pacotes, receita
+from geomarket import geo, pacotes, receita, subtipo
 
 REF = Path(__file__).resolve().parents[2] / "data" / "ref"
 CHAVE = bytes(range(32))
@@ -54,10 +54,10 @@ def abrir_linhas(saida):
             c = zlib.decompress(bruto[o : o + z])
             u8 = lambda i: np.frombuffer(c, "u1")[i : i + n].astype(int)  # noqa: B023, E731
             u16 = lambda i: u8(i) + 256 * u8(i + n)  # noqa: B023, E731
-            assert len(c) == 16 * n
+            assert len(c) == pacotes.BYTES_POR_LINHA * n
             for j in range(n):
                 tudo.append({"linha": l + j, "m": m, "s": u16(0)[j], "a": u8(2 * n)[j], "b": u8(3 * n)[j], "ab": u16(4 * n)[j], "bi": u16(6 * n)[j],
-                             "si": u16(8 * n)[j], "lat": u16(10 * n)[j], "lon": u16(12 * n)[j], "score": u8(14 * n)[j]})  # fmt: skip
+                             "si": u16(8 * n)[j], "lat": u16(10 * n)[j], "lon": u16(12 * n)[j], "score": u8(14 * n)[j], "t": u8(16 * n)[j]})  # fmt: skip
     return sorted(tudo, key=lambda x: x["linha"])
 
 
@@ -80,6 +80,38 @@ def test_publico_e_reservado_estao_na_mesma_ordem(pacote):
         assert subs[p["s"]] == v[3]
         assert bool(p["a"] & 16) == (v[10] == "1")
         assert bool(p["b"] & 1) == bool(v[16] or v[17]) and bool(p["b"] & 4) == bool(v[19])
+
+
+def test_subtipo_publico_e_reservado(pacote):
+    t, r, _ = pacote
+    pub, priv = abrir_linhas(t / "saida"), abrir_privado(t / "saida")
+    cl = subtipo.padrao()
+    achou = 0
+    for p, v in zip(pub, priv):
+        pn = v[10] == "1"
+        esperado = cl.classificar(v[3], v[2] or None, v[1] or None, tipo="pn" if pn else "pj")
+        assert p["t"] == (esperado.id if esperado.confianca >= 60 else 0)
+        extra = json.loads(v[28]) if v[28] else {}
+        assert extra.get("subtipo", {}).get("id", 0) == esperado.id
+        achou += p["t"] > 0
+    assert achou
+    br = json.loads((t / "saida/br.json").read_text())
+    assert br["bytes_por_linha"] == 17
+    soma = sum(sum(x[1::2]) for a in (t / "saida/s/SP").glob("*.json") for x in json.loads(a.read_text())["t"])
+    assert soma == achou
+    lista = (t / "saida/subtipos.json").read_text()
+    assert len(json.loads(lista)["subtipos"]) == 136 and "termos" not in lista
+    assert sum(g[0] for g in r["subtipo"]["grupos"].values()) >= achou and r["subtipo"]["sem_tipo"] == []
+
+
+def test_ordem_das_linhas_nao_depende_do_subtipo(pacote):
+    """As compras guardam o número da linha: a ordem é município, divisão, atividade, setor e CNPJ, e só."""
+    t, _, _ = pacote
+    subs = sorted(json.loads((REF / "cnae.json").read_text())["subclasses"])
+    setores = {c: i for i, c in enumerate(sorted({v[22] for v in abrir_privado(t / "saida") if v[22]}))}
+    chave = lambda v: (int(v[11]), v[3][:2], subs.index(v[3]), setores.get(v[22], 1 << 30), v[0])  # noqa: E731
+    priv = abrir_privado(t / "saida")
+    assert priv == sorted(priv, key=chave)
 
 
 def test_municipio_aponta_para_as_mesmas_linhas(pacote):

@@ -22,6 +22,8 @@ export type Brasil = {
   bloco: number;
   bloco_etiquetas: number;
   linhas_por_bloco: number;
+  /** Sem o campo, o pacote é anterior ao subtipo e tem 16 bytes por linha. */
+  bytes_por_linha?: number;
   ufs: Record<string, TotaisUf>;
   margem_renda: number;
 };
@@ -59,7 +61,7 @@ export type Municipio = {
 };
 
 /** Uma divisão CNAE em uma UF: por município, linha inicial, quantidade, byte, tamanho e contagem por subclasse. */
-export type Divisao = { m: number[]; l: number[]; n: number[]; o: number[]; z: number[]; c: number[][] };
+export type Divisao = { m: number[]; l: number[]; n: number[]; o: number[]; z: number[]; c: number[][]; /** Por subtipo; ausente em pacotes antigos. */ t?: number[][] };
 
 export type Cidades = { uf: Array<[uf: string, n: number]>; ib: number[]; nome: string[]; v: number[] };
 export type Cnae = { divisoes: Record<string, string>; subs: Array<[codigo: string, nome: string]> };
@@ -70,6 +72,12 @@ export type Categoria = {
   palavras: string[];
   compradores: string[];
   concorrentes: string[];
+};
+
+/** Lista para o filtro do comprador. */
+export type SubtiposPublicos = {
+  versao: string;
+  subtipos: Array<{ id: number; nome: string; grupo: string; cnaes: string[] }>;
 };
 
 export type ConsumoUf = {
@@ -91,7 +99,7 @@ export type Consumo = {
 };
 
 export const NENHUM = 65535;
-const BYTES_POR_LINHA = 16;
+export const BYTES_POR_LINHA = 16;
 
 /** Características da empresa (byte `a`). */
 export const A = { porte: 3, matriz: 4, simples: 8, pessoaNatural: 16 } as const;
@@ -125,10 +133,12 @@ export type Segmento = {
   lon: Uint16Array;
   score: Uint8Array;
   e: Uint8Array;
+  /** Subtipo do negócio; 0 quando não foi identificado com segurança. */
+  t: Uint8Array;
 };
 
-export function abrirSegmento(corpo: Uint8Array, n: number, linha: number): Segmento {
-  if (corpo.length !== n * BYTES_POR_LINHA) throw new Error("segmento com tamanho inesperado");
+export function abrirSegmento(corpo: Uint8Array, n: number, linha: number, bytes = BYTES_POR_LINHA): Segmento {
+  if (corpo.length !== n * bytes || bytes < BYTES_POR_LINHA) throw new Error("segmento com tamanho inesperado");
   let i = 0;
   const u8 = () => corpo.subarray(i, (i += n));
   const u16 = () => {
@@ -151,6 +161,7 @@ export function abrirSegmento(corpo: Uint8Array, n: number, linha: number): Segm
     lon: u16(),
     score: u8(),
     e: u8(),
+    t: bytes > BYTES_POR_LINHA ? u8() : new Uint8Array(n),
   };
 }
 

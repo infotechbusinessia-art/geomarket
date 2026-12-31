@@ -1,5 +1,6 @@
 import {
   abrirSegmento,
+  BYTES_POR_LINHA,
   type Atual,
   type Brasil,
   type Categoria,
@@ -10,6 +11,7 @@ import {
   type Estado,
   type Municipio,
   type Segmento,
+  type SubtiposPublicos,
 } from "@infotech/core";
 import { unzlibSync } from "fflate";
 
@@ -44,6 +46,12 @@ export const brasil = () => arquivo<Brasil>("br.json");
 export const cidades = () => arquivo<Cidades>("cidades.json");
 export const cnae = () => arquivo<Cnae>("cnae.json");
 export const categorias = () => arquivo<Categoria[]>("categorias.json");
+/** Pacote anterior ao subtipo não tem o arquivo: o filtro só não aparece. */
+export const subtipos = () =>
+  arquivo<SubtiposPublicos>("subtipos.json").catch((erro) => {
+    if (String(erro).includes("404")) return { versao: "", subtipos: [] } satisfies SubtiposPublicos;
+    throw erro;
+  });
 export const consumo = () => arquivo<Consumo>("consumo.json");
 export const estado = (uf: string) => arquivo<Estado>(`uf/${uf}.json`);
 export const divisao = (uf: string, dv: number) =>
@@ -117,9 +125,9 @@ export function trechosDoMunicipio(m: Municipio, divisoes?: ReadonlySet<number>)
 }
 
 export async function segmento(uf: string, t: Trecho): Promise<Segmento> {
-  const { bloco: tamanho } = await brasil();
+  const { bloco: tamanho, bytes_por_linha: bytes = BYTES_POR_LINHA } = await brasil();
   const z = await trecho(`l/${uf}`, t.o, t.z, tamanho);
-  return abrirSegmento(unzlibSync(z, { out: new Uint8Array(t.n * 16) }), t.n, t.linha);
+  return abrirSegmento(unzlibSync(z, { out: new Uint8Array(t.n * bytes) }), t.n, t.linha, bytes);
 }
 
 /** Gravado pelo build ao lado dos dados; não existe no servidor de desenvolvimento. */

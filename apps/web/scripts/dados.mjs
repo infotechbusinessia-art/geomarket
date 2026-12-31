@@ -43,12 +43,19 @@ function ligar(de, para, fora = new Set()) {
   return n;
 }
 
-/** Põe os dados públicos em dist/dados/{mês} e os cifrados em dist/privado/{mês}. */
+/**
+ * Pasta pública da base. O navegador guarda esses arquivos por um ano, então um formato novo do mesmo mês precisa
+ * de outro endereço. A versão, que os pedidos e os contatos usam, continua sendo o mês.
+ */
+export const pastaDe = (versao, br) => (br.bytes_por_linha > 16 ? `${versao}-s5` : versao);
+
+/** Põe os dados públicos em dist/dados/{pasta} e os cifrados em dist/privado/{mês}. */
 export function colocarDados(dist) {
   const p = acharPacote();
-  for (const pasta of ["dados", "privado"]) rmSync(join(dist, pasta), { recursive: true, force: true });
-  let n = ligar(p.publico, join(dist, "dados", p.versao), FORA);
+  for (const x of ["dados", "privado"]) rmSync(join(dist, x), { recursive: true, force: true });
+  const pasta = pastaDe(p.versao, JSON.parse(readFileSync(join(p.publico, "br.json"), "utf8")));
+  let n = ligar(p.publico, join(dist, "dados", pasta), FORA);
   if (process.env.SEM_PRIVADO !== "1") n += ligar(p.privado, join(dist, "privado", p.versao));
-  writeFileSync(join(dist, "dados", "atual.json"), JSON.stringify({ versao: p.versao, dados: `/dados/${p.versao}` }));
-  return { ...p, arquivos: n + 1 };
+  writeFileSync(join(dist, "dados", "atual.json"), JSON.stringify({ versao: p.versao, dados: `/dados/${pasta}` }));
+  return { ...p, pasta, arquivos: n + 1 };
 }

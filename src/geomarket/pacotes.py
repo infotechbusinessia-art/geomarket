@@ -7,6 +7,7 @@ Público (nada aqui identifica empresa ou pessoa; a pessoa natural só aparece p
   m/{UF}-{g}.json             grupos de municípios: bairros, setores e onde estão as linhas de cada divisão
   s/{UF}/{divisão}.json       onde estão, no arquivo de linhas, as empresas de cada município nessa divisão CNAE
   l/{UF}/{n}.bin              linhas anônimas em colunas
+  subtipos.json               subtipos do negócio: número, nome, grupo e atividades, sem as regras
   f/{UF}.bin                  dois bits por linha: tem os dados da ficha Completo e da Vertical
   t/{UF}/{n}.bin              etiqueta de 32 bits por linha, para reconhecer empresas que o cliente já tem
 
@@ -24,17 +25,21 @@ import re
 import shutil
 import time
 import zlib
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import pyarrow as pa
 
-from . import fontes, geo, receita
+from . import fontes, geo, receita, subtipo
 from .etiqueta import etiquetas
 
 BLOCO = 256 * 1024
 BLOCO_ETIQUETAS = 2 * 1024 * 1024  # lidas inteiras: menos arquivos
 LINHAS_POR_BLOCO = 256
+BYTES_POR_LINHA = 17  # o 17º é o subtipo; pacotes antigos têm 16 e não trazem este número no br.json
 MIN_BAIRRO = 5
+MIN_TERMO = 20
 GRUPO_MAX = 60_000  # tamanho comprimido aproximado de cada arquivo de municípios
 
 ACENTOS = dict(p.split(":") for p in (
@@ -222,6 +227,7 @@ class Montagem:
           FROM ld ORDER BY linha""").fetchnumpy()  # fmt: skip
         n = len(a["mun"])
         a = {k: (np.ma.filled(v, np.nan) if k in ("lat", "lon") else np.ma.filled(v, 0)) for k, v in a.items()}
+        tipo, relatorio = self._subtipos(n)
         muns = sorted(m for m, x in self.municipios.items() if x["uf"] == uf)
         caixa = self._caixas(muns)
         linhas, pub = Arquivo(self.saida / "l" / uf), {}
@@ -239,17 +245,19 @@ class Montagem:
             corpo = b"".join((
                 _planos(a["s"][i:j], "<u2"), a["a"][i:j].astype("u1").tobytes(), a["b"][i:j].astype("u1").tobytes(), _planos(a["ab"][i:j], "<u2"),
                 _planos(a["bi"][i:j], "<u2"), _planos(a["si"][i:j], "<u2"), _planos(lat[i:j], "<u2"), _planos(lon[i:j], "<u2"),
-                a["score"][i:j].astype("u1").tobytes(), a["e"][i:j].astype("u1").tobytes(),
+                a["score"][i:j].astype("u1").tobytes(), a["e"][i:j].astype("u1").tobytes(), tipo[i:j].tobytes(),
             ))  # fmt: skip
             z = zlib.compress(corpo, 9)
             s, c = np.unique(a["s"][i:j], return_counts=True)
-            d = pub.setdefault(dv, {"m": [], "l": [], "n": [], "o": [], "z": [], "c": []})
+            d = pub.setdefault(dv, {"m": [], "l": [], "n": [], "o": [], "z": [], "c": [], "t": []})
             for k, v in zip("mlnoz", (ordem[m], int(i), int(j - i), linhas.gravar(z), len(z))):
                 d[k].append(v)
             d["c"].append(_esparso(s, c))
+            s, c = np.unique(tipo[i:j][tipo[i:j] > 0], return_counts=True)
+            d["t"].append(_esparso(s, c))
         shutil.rmtree(self.saida / "s" / uf, ignore_errors=True)
         idx = sum(_json(self.saida / "s" / uf / f"{dv:02d}.json", d) for dv, d in pub.items())
-        r = {"linhas": n, "bytes_linhas": linhas.fechar(), "bytes_indice": idx}
+        r = {"linhas": n, "subtipo": relatorio, "bytes_linhas": linhas.fechar(), "bytes_indice": idx}
         cnpjs = con.execute("SELECT cnpj FROM ld ORDER BY linha").fetchnumpy()["cnpj"]
         tg = Arquivo(self.saida / "t" / uf, BLOCO_ETIQUETAS)
         if n:
@@ -270,6 +278,51 @@ class Montagem:
         r["admin"] = {d: list(v) for d, *v in con.execute(f"SELECT divisao, {conta} FROM ld GROUP BY divisao ORDER BY divisao").fetchall()}
         r["segundos"] = round(time.time() - t0)
         return r
+
+    def _subtipos(self, n: int) -> tuple[np.ndarray, dict]:
+        """Subtipo de cada linha e o `extra` que vai no registro cifrado (tabela `sx`). Não muda a ordem de nada.
+
+        Vale o que o nome e o CNAE dizem; o que o robô leu no site entra se tiver mais confiança. Do empresário
+        individual, só o CNAE. No arquivo público, confiança menor que 60 vira 0.
+        """
+        from .enriquecimento.cardapio import para_venda  # aqui dentro: o enriquecimento também lê este módulo
+
+        con, cl = self.con, subtipo.padrao()
+        atividades = [c for g in cl.grupos for c in g["cnaes"]]
+        grupo = {i: s["grupo"] for i, s in cl.subtipos.items()}
+        do_cnae = {c: g["chave"] for g in reversed(cl.grupos) for c in g["cnaes"]}
+        tipo, linhas, extras, prontos = np.zeros(n, "u1"), [], [], {}
+        contas: dict[str, list[int]] = {g["chave"]: [0, 0, 0, 0, 0] for g in cl.grupos}  # total, alta, média, baixa, não identificado
+        sem: Counter[str] = Counter()
+        con.execute("SELECT linha, cnae, fantasia, razao, pn, extra FROM ld WHERE extra IS NOT NULL OR list_contains(?, cnae)", [atividades])
+        while lote := con.fetchmany(50_000):
+            for linha, cnae, fantasia, razao, pn, extra in lote:
+                r = cl.classificar(cnae, fantasia, razao, tipo="pn" if pn else "pj")
+                d = json.loads(extra) if extra and not pn else {}
+                visto = d.pop("subtipo", None)
+                x = (r.id, r.confianca, r.origem)
+                if isinstance(visto, dict) and visto.get("id") in {s["id"] for s in cl.permitidos(cnae)}:
+                    if visto.get("o") == "admin" or (visto.get("o") in ("site", "ia") and int(visto.get("c") or 0) > r.confianca):
+                        x = (visto["id"], int(visto["c"]), visto["o"])
+                if cnae in do_cnae:
+                    faixa = 1 if x[1] >= subtipo.ALTA else 2 if x[1] >= subtipo.MINIMO_FILTRO else 3 if x[0] else 4
+                    for k in (0, faixa):
+                        contas[grupo.get(x[0], do_cnae[cnae])][k] += 1
+                    if not x[0] and not pn:
+                        sem.update(set(cl.normalizar(fantasia or razao, cnae)))
+                if x[1] >= subtipo.MINIMO_FILTRO:
+                    tipo[linha] = x[0]
+                if d or x[0]:
+                    if x[0]:
+                        d["subtipo"] = {"id": x[0], "c": x[1], "o": x[2]}
+                    texto = json.dumps(para_venda(d), ensure_ascii=False, separators=(",", ":"))
+                    linhas.append(linha)
+                    extras.append(prontos.setdefault(texto, texto))
+        con.register("sx_novo", pa.table({"linha": pa.array(linhas, pa.int32()), "extra": pa.array(extras, pa.string())}))
+        con.execute("CREATE OR REPLACE TEMP TABLE sx AS SELECT * FROM sx_novo")
+        con.unregister("sx_novo")
+        # Só palavras que se repetem muito: sugerem termos novos para o dicionário e não apontam para ninguém.
+        return tipo, {"versao": cl.versao, "grupos": contas, "sem_tipo": [[t, q] for t, q in sem.most_common(40) if q >= MIN_TERMO]}
 
     def _caixas(self, muns: list[int]) -> dict[int, tuple[float, float, float, float]]:
         q = self.con.execute("""SELECT mun, min(lat), min(lon), max(lat), max(lon) FROM (
@@ -293,8 +346,8 @@ class Montagem:
                 CASE WHEN pn THEN '' ELSE coalesce(numero, '') END, CASE WHEN pn THEN '' ELSE cep END, coalesce(fone1, ''), coalesce(fone2, ''),
                 fone_contador::INT, coalesce(email, ''), coalesce(email_tipo, ''), email_contador::INT, coalesce(setor, ''),
                 CASE WHEN pn OR nivel > 3 THEN '' ELSE lat::DECIMAL(9, 5)::VARCHAR END, CASE WHEN pn OR nivel > 3 THEN '' ELSE lon::DECIMAL(9, 5)::VARCHAR END,
-                nivel, score, coalesce(site_url, ''), coalesce(extra, '')), chr(10) ORDER BY linha) AS t
-            FROM ld GROUP BY b ORDER BY b""")  # fmt: skip
+                nivel, score, coalesce(site_url, ''), coalesce(sx.extra, '')), chr(10) ORDER BY linha) AS t
+            FROM ld LEFT JOIN sx USING (linha) GROUP BY b ORDER BY b""")  # fmt: skip
         pasta = self.saida / "privado" / uf
         arq, inicio = Arquivo(pasta), []
         while lote := cur.fetchmany(2000):
@@ -383,7 +436,7 @@ class Montagem:
             FROM ld WHERE NOT pn AND nivel <= 3) TO '{p}' (HEADER, DELIMITER ',')""")  # fmt: skip
 
     def br(self, ufs: dict[str, dict], extra: dict) -> dict:
-        d = {"versao": self.versao, "bloco": BLOCO, "bloco_etiquetas": BLOCO_ETIQUETAS, "linhas_por_bloco": LINHAS_POR_BLOCO, "ufs": {k: v["uf"] | {"n": v["linhas"]} for k, v in ufs.items()}, **extra}
+        d = {"versao": self.versao, "bloco": BLOCO, "bloco_etiquetas": BLOCO_ETIQUETAS, "linhas_por_bloco": LINHAS_POR_BLOCO, "bytes_por_linha": BYTES_POR_LINHA, "ufs": {k: v["uf"] | {"n": v["linhas"]} for k, v in ufs.items()}, **extra}
         _json(self.saida / "br.json", d)
         self._listas(ufs)
         return d
@@ -398,6 +451,7 @@ class Montagem:
         _json(self.saida / "privado" / "admin.json", {
             "versao": self.versao, "contadores": list(CONTADORES), "historico": historico,
             "ufs": {k: {"mei": u["uf"]["mei"], "segundos": u["segundos"], "div": u["admin"]} for k, u in ufs.items()},
+            "subtipos": {k: u["subtipo"] for k, u in ufs.items() if "subtipo" in u},
         })  # fmt: skip
 
     def _listas(self, ufs: dict[str, dict]) -> None:
@@ -411,6 +465,7 @@ class Montagem:
         _json(self.saida / "cidades.json", cid)
         cnae = json.loads((self.ref / "cnae.json").read_text())
         _json(self.saida / "cnae.json", {"divisoes": cnae["divisoes"], "subs": [[s, cnae["subclasses"][s]] for s in self.subs]})
+        _json(self.saida / "subtipos.json", subtipo.padrao().publico())
         _json(self.saida / "categorias.json", [{k: c[k] for k in ("id", "nome", "grupo", "palavras", "compradores", "concorrentes")} for c in self.categorias])
 
 

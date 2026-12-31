@@ -10,7 +10,7 @@ const raiz = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(raiz, "dist");
 const site = process.env.SITE_URL ?? "https://geomarket-api.infotech-business-ia.workers.dev";
 
-const { versao, publico, arquivos } = colocarDados(dist);
+const { versao, pasta, publico, arquivos } = colocarDados(dist);
 
 // As páginas usam as mesmas funções do navegador; aqui o `fetch` lê o disco.
 globalThis.fetch = async (url) => {
@@ -39,7 +39,7 @@ for await (const p of gerarPaginas()) {
   if (p.exemplo) {
     const json = JSON.stringify(p.exemplo).replace(/</g, "\\u003c");
     html = html.replace("</body>", () => `  <script type="application/json" id="exemplo">${json}</script>\n  </body>`);
-    writeFileSync(join(dist, "dados", versao, "exemplo.json"), JSON.stringify(p.exemplo));
+    writeFileSync(join(dist, "dados", pasta, "exemplo.json"), JSON.stringify(p.exemplo));
   }
   const destino = join(dist, p.arquivo);
   mkdirSync(dirname(destino), { recursive: true });

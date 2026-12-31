@@ -85,6 +85,27 @@ describe("compra", () => {
     expect(coluna("Tipo de cozinha")).toEqual([null, null, "Brasileira"]);
   });
 
+  it("entrega o tipo de negócio no Essencial e os itens do cardápio só no Vertical", async () => {
+    const { cliente } = montar();
+    const ler = async (nivel: string, idem: string) => {
+      const r = await cliente("/v1/compras", pedido([item([1, 14], nivel)], idem));
+      const { colunas, empresas } = await baixar(cliente, r.json.compra.id);
+      return { colunas, linhas: empresas.map((e) => Object.fromEntries(colunas.map((c, i) => [c, e[i]]))) };
+    };
+    const essencial = await ler("essencial", "compra-aaaa");
+    expect(essencial.linhas.map((l) => [l["Tipo de negócio"], l["Confiança do tipo"]])[1]).toEqual([
+      "Padaria e confeitaria", // o CNAE exato (90) vence o que o robô leu no site (80)
+      "Alta",
+    ]);
+    expect(essencial.colunas).not.toContain("Itens do cardápio");
+    const vertical = await ler("vertical", "compra-bbbb");
+    expect(vertical.linhas.at(-1)).toMatchObject({
+      "Link do cardápio": "https://empresa.com.br/cardapio",
+      "Itens do cardápio": "Pizza margherita (R$ 49,90); Pizza calabresa (R$ 45,00); Suco",
+      "Tipo de negócio": "Padaria e confeitaria",
+    });
+  });
+
   it("repetir o mesmo pedido, mesmo em paralelo, cobra uma vez", async () => {
     const { cliente } = montar();
     await cliente("/v1/compras", pedido([item([3])], "primeira-1"));

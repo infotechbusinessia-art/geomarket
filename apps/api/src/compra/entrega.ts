@@ -1,4 +1,12 @@
-import { deBase64, descompactar, type Celula, type Cidades, type Cnae } from "@infotech/core";
+import {
+  deBase64,
+  descompactar,
+  SUBTIPO_MINIMO_FILTRO,
+  type Celula,
+  type Cidades,
+  type Cnae,
+  type SubtiposPublicos,
+} from "@infotech/core";
 import type { Env } from "../ambiente.js";
 import { brasil, lerJson } from "../dados/pacote.js";
 import { chaveDosDados, lerRegistros, type Registro } from "../dados/registros.js";
@@ -8,10 +16,21 @@ const BLOCOS_POR_PARTE = 12;
 
 export type ItemGuardado = { uf: string; linhas: string };
 type Coluna = [titulo: string, nivel: number, valor: (r: Registro, extra: Extra, contexto: Contexto) => Celula];
-type Contexto = { cidades: Map<number, [nome: string, uf: string]>; atividades: Map<string, string> };
+type Contexto = {
+  cidades: Map<number, [nome: string, uf: string]>;
+  atividades: Map<string, string>;
+  subtipos: Map<number, string>;
+};
 
 /** Chaves gravadas pelo enriquecimento em `extra`. */
-type Extra = Record<string, string | number | undefined>;
+type Extra = {
+  [chave: string]: unknown;
+  subtipo?: { id: number; c: number; o: string };
+  ficha?: {
+    cardapio?: { tem?: boolean; url?: string | null; qtd?: number; itens?: Array<{ n: string; p?: number }> };
+    preco?: { min: number; mediana: number; max: number; faixa?: string };
+  };
+};
 
 const PORTES: Record<string, string> = {
   "00": "Não informado",
@@ -27,8 +46,23 @@ const daEmpresa =
     r.pn ? null : f(r) || null;
 const doExtra =
   (chave: string): Coluna[2] =>
-  (_, e) =>
-    e[chave] ?? null;
+  (_, e) => {
+    const v = e[chave];
+    return typeof v === "string" || typeof v === "number" ? v : null;
+  };
+
+/** O subtipo só é informado a partir da confiança em que ele entra no filtro. */
+const comSubtipo =
+  (f: (s: { id: number; c: number }, c: Contexto) => Celula): Coluna[2] =>
+  (_, e, c) =>
+    e.subtipo && e.subtipo.c >= SUBTIPO_MINIMO_FILTRO ? f(e.subtipo, c) : null;
+const reais = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }).replace(/\u00a0/g, " ");
+const itensDoCardapio: Coluna[2] = (_, e) =>
+  (e.ficha?.cardapio?.itens ?? []).map((i) => (i.p === undefined ? i.n : `${i.n} (${reais(i.p)})`)).join("; ") || null;
+const precosDoCardapio: Coluna[2] = (_, e) => {
+  const p = e.ficha?.preco;
+  return p ? `${reais(p.min)} a ${reais(p.max)}, mediana ${reais(p.mediana)}${p.faixa ? ` (${p.faixa})` : ""}` : null;
+};
 
 const COLUNAS: Coluna[] = [
   ["CNPJ", 0, (r) => (r.pn ? cnpjParcial(r.cnpj) : cnpjFormatado(r.cnpj))],
@@ -39,6 +73,8 @@ const COLUNAS: Coluna[] = [
   ["E-mail", 0, daEmpresa((r) => r.email)],
   ["Contato pode ser do contador", 0, (r) => (r.pn || !(r.foneContador || r.emailContador) ? null : "Sim")],
   ["Atividade", 0, (r, _, c) => c.atividades.get(r.cnae) ?? null],
+  ["Tipo de negócio", 0, comSubtipo((s, c) => c.subtipos.get(s.id) ?? null)],
+  ["Confiança do tipo", 0, comSubtipo((s) => (s.c >= 80 ? "Alta" : "Média"))],
   ["CNAE", 0, (r) => `${r.cnae.slice(0, 4)}-${r.cnae[4]}/${r.cnae.slice(5)}`],
   ["Endereço", 0, daEmpresa((r) => [r.logradouro, r.numero].filter(Boolean).join(", "))],
   ["Bairro", 0, (r) => r.bairro || null],
@@ -66,6 +102,9 @@ const COLUNAS: Coluna[] = [
   ["Faixa de preço", 1, doExtra("preco")],
   ["Tipo de cozinha", 2, doExtra("cozinha")],
   ["Cardápio", 2, doExtra("cardapio")],
+  ["Link do cardápio", 2, (r, e, c) => e.ficha?.cardapio?.url || doExtra("cardapio_link")(r, e, c)],
+  ["Itens do cardápio", 2, itensDoCardapio],
+  ["Preços do cardápio", 2, precosDoCardapio],
   ["Produtos citados", 2, doExtra("produtos")],
   ["Insumos prováveis", 2, doExtra("insumos")],
   ["Nota no mapa", 2, doExtra("nota")],
@@ -86,11 +125,16 @@ export function colunasDe(nivelMaximo: number): string[] {
 let contexto: Promise<Contexto> | null = null;
 function carregarContexto(env: Env): Promise<Contexto> {
   contexto ??= (async () => {
-    const [cid, cnae] = await Promise.all([lerJson<Cidades>(env, "cidades"), lerJson<Cnae>(env, "cnae")]);
+    const [cid, cnae, tipos] = await Promise.all([
+      lerJson<Cidades>(env, "cidades"),
+      lerJson<Cnae>(env, "cnae"),
+      // Pacote anterior ao subtipo não tem a lista.
+      lerJson<SubtiposPublicos>(env, "subtipos").catch(() => ({ versao: "", subtipos: [] })),
+    ]);
     const cidades = new Map<number, [string, string]>();
     let i = 0;
     for (const [uf, n] of cid.uf) for (const fim = i + n; i < fim; i++) cidades.set(cid.ib[i]!, [cid.nome[i]!, uf]);
-    return { cidades, atividades: new Map(cnae.subs) };
+    return { cidades, atividades: new Map(cnae.subs), subtipos: new Map(tipos.subtipos.map((s) => [s.id, s.nome])) };
   })().catch((erro) => {
     contexto = null;
     throw erro;

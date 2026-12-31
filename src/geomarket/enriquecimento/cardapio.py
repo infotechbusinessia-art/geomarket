@@ -365,9 +365,8 @@ def montar(a: Achados, texto: str, resumo: str = "", origem_resumo: str = "", co
         out["produtos"] = "; ".join(x["n"] + (f" ({_reais(x['p'])})" if "p" in x else "") for x in a.itens[:8])[:500]
     elif a.url:
         out["cardapio"] = a.url
-    if p := ficha.get("preco"):
-        out["preco"] = f"{_reais(p['min'])} a {_reais(p['max'])} (mediana {_reais(p['mediana'])})"
-    elif re.fullmatch(r"\${1,4}|R\$\s?[\d.,]+(?:\s*[-–a]\s*(?:R\$\s?)?[\d.,]+)?", a.preco_texto):
+    # Só a faixa que o próprio site declara. A calculada do cardápio fica na ficha, que é de outro nível.
+    if re.fullmatch(r"\${1,4}|R\$\s?[\d.,]+(?:\s*[-–a]\s*(?:R\$\s?)?[\d.,]+)?", a.preco_texto):
         out["preco"] = a.preco_texto
     return {k: v for k, v in out.items() if v}
 

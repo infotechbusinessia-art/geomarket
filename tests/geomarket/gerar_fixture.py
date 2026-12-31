@@ -75,8 +75,13 @@ def main() -> None:
             p::DOUBLE AS pop, (p / 3.0)::DOUBLE AS dom, r::DOUBLE AS renda_pc FROM (VALUES {", ".join(map(str, setores))}) x(s, u, m, p, r))
             TO '{ind}/setores.parquet' (FORMAT parquet)""")
         # Uma em cada seis empresas tem site e uma em cada doze tem cardápio e nota.
+        completo = json.dumps({
+            "instagram": "@casa", "cozinha": "Brasileira", "nota": 4.4, "cardapio": "3 itens", "subtipo": {"id": 2, "c": 80, "o": "site"},
+            "ficha": {"v": 2, "cardapio": {"tem": True, "url": "https://empresa.com.br/cardapio", "tipo": "html", "qtd": 3,
+                                           "itens": [{"n": "Pizza margherita", "p": 49.9}, {"n": "Pizza calabresa", "p": 45}, {"n": "Suco"}]}},
+        })  # fmt: skip
         con.execute(f"""COPY (SELECT cnpj, 'https://empresa.com.br' AS site, false AS sancao, false AS divida, CASE WHEN n % 12 = 0 THEN 4 ELSE 0 END AS nota_faixa,
-            true AS redes, n % 12 = 0 AS cardapio, CASE WHEN n % 12 = 0 THEN '{{"instagram":"@casa","cozinha":"Brasileira","nota":4.4}}'
+            true AS redes, n % 12 = 0 AS cardapio, CASE WHEN n % 12 = 0 THEN '{completo}'
             ELSE '{{"instagram":"@casa"}}' END AS extra FROM (SELECT cnpj, row_number() OVER (ORDER BY cnpj) AS n
             FROM read_parquet('{base}/vendaveis.parquet') WHERE NOT pn) WHERE n % 6 = 0) TO '{t}/enr.parquet' (FORMAT parquet)""")
         shutil.rmtree(SAIDA, ignore_errors=True)

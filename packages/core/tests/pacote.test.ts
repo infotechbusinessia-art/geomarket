@@ -15,6 +15,15 @@ describe("pacote público", () => {
     expect(() => abrirSegmento(corpo.subarray(1), n, 0)).toThrow();
   });
 
+  it("lê o subtipo no 17º byte e continua abrindo pacotes de 16", () => {
+    const velho = new Uint8Array(2 * 16).fill(1);
+    const novo = Uint8Array.from([...velho, 2, 0]);
+    expect([...abrirSegmento(novo, 2, 0, 17).t]).toEqual([2, 0]);
+    expect([...abrirSegmento(velho, 2, 0).t]).toEqual([0, 0]);
+    expect(abrirSegmento(novo, 2, 0, 17).e).toEqual(abrirSegmento(velho, 2, 0).e);
+    expect(() => abrirSegmento(novo, 2, 0)).toThrow();
+  });
+
   it("guarda listas de linhas em pouco espaço", () => {
     const linhas = [0, 1, 5, 200, 4_300_000, 4_300_001];
     expect(descompactar(compactar(linhas))).toEqual(linhas);
