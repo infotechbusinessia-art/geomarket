@@ -295,7 +295,8 @@ def buscar_nota_tavily(
                 erro=erro[:120],
                 tavily_usadas_mes=usadas,
             )
-            if r.status_code in (401, 403, 429):
+            # 432/433 = limite do plano grátis do Tavily esgotado: para antes das 900 se a cota acabar.
+            if r.status_code in (401, 403, 429, 432, 433):
                 guarda.parar("tavily", f"HTTP {r.status_code}")
             return None
         data = r.json()
@@ -803,7 +804,7 @@ def _falha_cota(guarda: GuardaFonte, fonte: str = "tavily") -> bool:
         if e.get("fonte") != fonte:
             continue
         b = str(e.get("bloqueio") or "")
-        if b in ("http_401", "http_403", "http_429") or "budget" in str(e.get("erro") or "").lower():
+        if b in ("http_401", "http_403", "http_429", "http_432", "http_433") or "budget" in str(e.get("erro") or "").lower():
             return True
     return False
 
