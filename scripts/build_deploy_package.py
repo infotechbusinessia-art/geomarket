@@ -66,7 +66,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=Path("/tmp/geomarket-deploy"))
     ap.add_argument("--version", default=os.environ.get("GEOMARKET_MES", "2026-11"))
-    ap.add_argument("--tar", type=Path, default=Path("/opt/cursor/artifacts/geomarket-deploy.tar.gz"))
+    ap.add_argument("--tar", type=Path, default=Path("/tmp/geomarket-deploy.tar.gz"))
     ap.add_argument("--sem-build", action="store_true", help="Usa apps/web/dist já gerado")
     args = ap.parse_args()
     out: Path = args.out

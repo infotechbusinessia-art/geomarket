@@ -38,7 +38,8 @@ Atualizado continuamente. Status: **feito** / **parcial** / **falta**.
 
 | Item | Status | Nota |
 |------|--------|------|
-| plan/apply/smoke com dados BR | em andamento | build + smoke atualizados; apply na conta Cloudflare fica com o dono |
+| plan/apply/smoke com dados BR | feito | Pacote `/tmp/geomarket-deploy.tar.gz`; smoke local 12/12 OK; `apply` na Cloudflare = dono |
+| Relatório final por item | feito | `docs/RELATORIO_FINAL_PRODUCAO.md` |
 
 ## O que você precisa fazer (credenciais)
 

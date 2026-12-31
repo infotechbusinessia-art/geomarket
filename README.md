@@ -40,8 +40,9 @@ O e2e gasta o código do admin: rode `pnpm preparar` (e reinicie o Worker) antes
 ## Dados e docs
 
 - Pipeline: `PYTHONPATH=src python3 -m geomarket tudo --mes 2026-11`
-- `docs/FASE-1-DADOS.md`, `docs/FASE-2-MAPA-PORTAL.md`, `docs/PROGRESSO_PRODUCAO.md`
-- Deploy: `pnpm pack:deploy` → `deploy.sh plan|apply|smoke` com `CLOUDFLARE_API_TOKEN` inline
+- Progresso: `docs/PROGRESSO_PRODUCAO.md` · relatório final: `docs/RELATORIO_FINAL_PRODUCAO.md`
+- Fases: `FASE-1-DADOS.md`, `FASE-2-MAPA-PORTAL.md`, `FASE-3-ENRIQUECIMENTO.md`, `FASE-4-ADMIN-PRODUCAO.md`, `PRODUCAO.md`
+- Deploy: `python3 scripts/build_deploy_package.py` → `CLOUDFLARE_API_TOKEN=… GEOMARKET_DATA_KEY=… ./deploy.sh plan|apply`
 
 ## Regras
 

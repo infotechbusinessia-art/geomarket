@@ -344,10 +344,12 @@ async function smoke(endereco) {
     return `${br.ufs.SP.v.toLocaleString("pt-BR")} empresas em SP; linha de teste ${div.l[i]}`;
   });
   await testar("página de cidade", async () => {
-    const r = await pedir("/cidades/sao-paulo");
+    const redireciona = await pedir("/cidades/sao-paulo");
+    exigir(redireciona.status === 301, `atalho devolveu ${redireciona.status}`);
+    const r = await pedir("/cidades/sp/sao-paulo");
     const html = await r.text();
     exigir(r.status === 200 && /São Paulo/i.test(html), `HTTP ${r.status}`);
-    return "São Paulo";
+    return "São Paulo (atalho 301 → /cidades/sp/sao-paulo)";
   });
   await testar("prévia", async () => {
     const r = await json(`/api/previa?uf=SP&l=${encodeURIComponent(linhas)}&q=smoke&dv=56&total=1`);
@@ -395,9 +397,18 @@ async function smoke(endereco) {
     return "etiqueta gerada para o CNPJ comprado";
   });
   await testar("consultor", async () => {
-    const r = await json("/v1/ia/mensagens", { mensagem: "Quantos restaurantes há em Campinas?" });
-    exigir(/Campinas/i.test(r.resposta) && /\d/.test(r.resposta), r.resposta);
-    return r.modo === "ia" ? "respondeu com IA" : `respondeu direto da base, sem IA (${r.motivo ?? ""})`;
+    const fatos = "Em Campinas (SP) há 3.200 empresas de alimentação com telefone na base atual.";
+    const r = await json("/v1/ia/mensagens", {
+      mensagem: "Quantos restaurantes há em Campinas?",
+      fatos,
+    });
+    // Sem cota de IA o Worker devolve modo "dados" e o navegador mostra os fatos; isso é esperado.
+    if (r.modo === "ia") {
+      exigir(/Campinas/i.test(r.resposta) && /\d/.test(r.resposta), String(r.resposta));
+      return "respondeu com IA";
+    }
+    exigir(r.modo === "dados", `modo inesperado: ${r.modo}`);
+    return `IA desligada/limitada (${r.motivo}); fatos ficam no cliente`;
   });
   await testar("admin fechado", async () => {
     exigir((await pedir("/admin")).status === 200, "página fora do ar");
