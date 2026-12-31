@@ -185,7 +185,7 @@ class Classificador:
         por_id = {s["id"]: sorted(c for c, r in self._cnaes.items() if s["id"] in r["ids"]) for s in self.subtipos.values()}
         return {
             "versao": self.versao,
-            "subtipos": [{"id": s["id"], "nome": s["nome"], "grupo": nomes[s["grupo"]], "cnaes": por_id[s["id"]]} for s in self.subtipos.values()],
+            "subtipos": [{"id": s["id"], "chave": s["chave"], "nome": s["nome"], "grupo": nomes[s["grupo"]], "cnaes": por_id[s["id"]]} for s in self.subtipos.values()],
         }
 
 

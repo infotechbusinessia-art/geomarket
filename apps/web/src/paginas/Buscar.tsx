@@ -24,7 +24,7 @@ import { useCompradas } from "../lib/compradas";
 import { creditos, empresas, numero, plural } from "../lib/formato";
 import { carrinho, linhasDaMinhaBase, linhasNoCarrinho, minhaBase, quantasNoCarrinho } from "../lib/guardado";
 import { montarLote, NIVEIS, selecionar } from "../lib/lote";
-import { brasil, categorias, cidades, cnae, estado, municipio } from "../lib/pacote";
+import { brasil, categorias, cidades, cnae, estado, municipio, subtipos } from "../lib/pacote";
 import { useRecurso } from "../lib/recurso";
 import type { FichaDoPonto } from "../mapa/Mapa";
 
@@ -87,7 +87,7 @@ export function Buscar() {
 
   const chave = escreverConsulta(c).toString();
   const [limite, setLimite] = useState<{ chave: string; bytes: number } | null>(null);
-  const semAlvo = dados !== null && noEstadoInteiro(c) && !compradoresDe(c, dados.categorias).length;
+  const semAlvo = dados !== null && noEstadoInteiro(c) && !c.sub.length && !compradoresDe(c, dados.categorias).length;
   const permitido = limite?.chave === chave ? limite.bytes : undefined;
   const resultado = useRecurso<Resultado>(dados && !semAlvo ? `busca:${chave}:${permitido ?? ""}` : null, () =>
     buscar(c, permitido).then(
@@ -105,6 +105,8 @@ export function Buscar() {
     const i = e.ib.indexOf(c.cidade!);
     return i < 0 ? [] : (await municipio(e, i)).b.n;
   });
+
+  const { dados: tipos } = useRecurso(c.sub.length ? "subtipos" : null, async () => (await subtipos()).subtipos);
 
   const conhecidos = minhaBase.usar();
   const clientes = useMemo(() => linhasDaMinhaBase(conhecidos, c.uf), [conhecidos, c.uf]);
@@ -135,7 +137,7 @@ export function Buscar() {
   }
 
   const lugar = nomeDoLugar(c, dados.cidades);
-  const publico = nomeDoPublico(c, categoria, dados.cnae);
+  const publico = nomeDoPublico(c, categoria, dados.cnae, tipos ?? []);
   const titulo = tituloDaBusca(publico, lugar, nomeDaArea(c, bairros ?? undefined));
   const nFiltros = filtrosLigados(c);
   const noCarrinho = quantasNoCarrinho(lotes);
@@ -198,7 +200,7 @@ export function Buscar() {
             titulo={titulo}
             clientes={clientes}
             temBase={conhecidos !== null}
-            aoLimpar={() => mudar({ contato: "", porte: [], idade: "", site: false, reputacao: false, semSancao: false, ei: false, area: { tipo: "tudo" } })}
+            aoLimpar={() => mudar({ sub: [], contato: "", porte: [], idade: "", site: false, reputacao: false, semSancao: false, ei: false, area: { tipo: "tudo" } })}
             filtrada={nFiltros > 0 || c.area.tipo !== "tudo"}
           />
         ) : (
@@ -264,9 +266,9 @@ function ufDaPosicao(ufs: Array<[string, number]>, i: number): string {
 }
 
 function Grande({ c, titulo, bytes, aoBaixar }: { c: Consulta; titulo: string; bytes: number; aoBaixar: (bytes: number) => void }) {
-  const { dados: total } = useRecurso(`total:${c.uf}:${c.cidade}:${c.todos || c.setores.join(",")}:${c.vendo}`, async () => {
+  const { dados: total } = useRecurso(`total:${c.uf}:${c.cidade}:${c.todos || c.setores.join(",")}:${c.vendo}:${c.sub}`, async () => {
     const [e, ks] = await Promise.all([estado(c.uf), categorias()]);
-    const { n } = await contarPorMunicipio(c.uf, compradoresDe(c, ks));
+    const { n } = await contarPorMunicipio(c.uf, compradoresDe(c, ks), c.sub);
     return c.cidade === null ? n.reduce((a, b) => a + b, 0) : n[e.ib.indexOf(c.cidade)]!;
   });
   const mb = Math.ceil(bytes / 1e6);

@@ -1,18 +1,18 @@
-import { interpretar, nomeDoSetor, normalizar, UFS } from "@infotech/core";
+import { interpretar, nomeDoSetor, normalizar, subtiposNoTexto, UFS } from "@infotech/core";
 import { analisar, buscar, BuscaGrande, contarPorMunicipio } from "./busca";
 import { escreverConsulta, lerConsulta, type Consulta } from "./consulta";
 import { DUVIDAS, type Acao } from "./duvidas";
 import { empresas, numero, plural } from "./formato";
 import { descreverMercado } from "./mercado";
-import { brasil, categorias, cidades, cnae, estado, municipio } from "./pacote";
+import { brasil, categorias, cidades, cnae, estado, municipio, subtipos } from "./pacote";
 
 export type Resposta = { texto: string; acoes: Acao[] };
 
 const link = (c: Consulta, extra = "") => `/buscar?${escreverConsulta(c)}${extra}`;
 
 /** As cidades do estado com mais empresas, e a posição da escolhida. */
-async function cidadesCom(uf: string, codigos: string[], cidade: number | null) {
-  const [e, { n }] = await Promise.all([estado(uf), contarPorMunicipio(uf, codigos)]);
+async function cidadesCom(uf: string, codigos: string[], cidade: number | null, tipos: string[] = []) {
+  const [e, { n }] = await Promise.all([estado(uf), contarPorMunicipio(uf, codigos, tipos)]);
   const ordem = e.ib.map((ib, i) => ({ ib, nome: e.nome[i]!, n: n[i]! })).sort((a, b) => b.n - a.n);
   return {
     total: ordem.reduce((s, x) => s + x.n, 0),
@@ -24,16 +24,20 @@ async function cidadesCom(uf: string, codigos: string[], cidade: number | null) 
 
 /** Resposta calculada da base, sem IA. É também a única fonte de fatos dada à IA. */
 export async function responder(pergunta: string): Promise<Resposta> {
-  const [cs, cn, ks] = await Promise.all([cidades(), cnae(), categorias()]);
-  const { uf, cidade, setor, categoria } = interpretar(pergunta, cs, cn, ks);
+  const [cs, cn, ks, ts] = await Promise.all([cidades(), cnae(), categorias(), subtipos()]);
+  const { uf, cidade, setor, categoria: produto } = interpretar(pergunta, cs, cn, ks);
   const texto = normalizar(pergunta);
+  // "pizzarias em Campinas": o tipo é mais exato que o setor, que juntaria todos os restaurantes.
+  // Com "vendo" ou "quem compra", a frase fala do produto.
+  const tipos = produto && /\b(vend|revend|compr|fornec)/.test(texto) ? [] : subtiposNoTexto(pergunta, ts.subtipos).slice(0, 3);
+  const categoria = tipos.length ? null : produto;
   const lugarCitado = uf !== null || cidade !== null;
 
   if (!lugarCitado) {
     const duvida = DUVIDAS.find((d) => d.quando.test(texto));
-    if (duvida && !(categoria || setor)) return { texto: duvida.resposta, acoes: [duvida.acao] };
+    if (duvida && !(categoria || setor || tipos.length)) return { texto: duvida.resposta, acoes: [duvida.acao] };
   }
-  if (!lugarCitado && !categoria && !setor) {
+  if (!lugarCitado && !categoria && !setor && !tipos.length) {
     const br = await brasil();
     const ufs = Object.entries(br.ufs).sort(([, a], [, b]) => b.v - a.v);
     return {
@@ -42,7 +46,7 @@ export async function responder(pergunta: string): Promise<Resposta> {
     };
   }
 
-  const c: Consulta = { ...lerConsulta(new URLSearchParams()), uf: uf ?? "SP", cidade, vendo: categoria, setores: setor && !categoria ? [setor] : [] };
+  const c: Consulta = { ...lerConsulta(new URLSearchParams()), uf: uf ?? "SP", cidade, vendo: categoria, setores: setor && !categoria && !tipos.length ? [setor] : [], sub: tipos.map((t) => t.chave) };
   const e = await estado(c.uf);
   const i = cidade === null ? -1 : e.ib.indexOf(cidade);
   const onde = i >= 0 ? `${e.nome[i]} (${c.uf})` : UFS[c.uf]!.nome;
@@ -73,15 +77,15 @@ export async function responder(pergunta: string): Promise<Resposta> {
     };
   }
 
-  if (setor) {
-    const nome = nomeDoSetor(cn, setor) ?? "Setor";
-    const r = await cidadesCom(c.uf, [setor], cidade);
+  if (tipos.length || setor) {
+    const nome = tipos.length ? tipos.map((t) => t.nome).join(" e ") : (nomeDoSetor(cn, setor!) ?? "Setor");
+    const r = await cidadesCom(c.uf, c.setores, cidade, c.sub);
     const comum = `As cidades de ${UFS[c.uf]!.nome} com mais são ${r.primeiras}.`;
     return {
       texto:
         cidade === null
           ? `${nome} em ${onde}: ${empresas(r.total)}, contando empresários individuais.${semLugar} ${comum}`
-          : `${nome} em ${onde}: ${empresas(r.daCidade)}, contando empresários individuais. É a ${r.posicao}ª cidade do estado neste setor. ${comum}`,
+          : `${nome} em ${onde}: ${empresas(r.daCidade)}, contando empresários individuais. É a ${r.posicao}ª cidade do estado ${tipos.length ? "neste tipo de negócio" : "neste setor"}. ${comum}`,
       acoes: [{ rotulo: "Ver as empresas", href: link(c) }],
     };
   }

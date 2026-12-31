@@ -74,11 +74,12 @@ export type Categoria = {
   concorrentes: string[];
 };
 
-/** Lista para o filtro do comprador. */
+/** Lista para o filtro do comprador. `chave` é o que vai no endereço da busca. */
 export type SubtiposPublicos = {
   versao: string;
-  subtipos: Array<{ id: number; nome: string; grupo: string; cnaes: string[] }>;
+  subtipos: Array<{ id: number; chave: string; nome: string; grupo: string; cnaes: string[] }>;
 };
+export type SubtipoPublico = SubtiposPublicos["subtipos"][number];
 
 export type ConsumoUf = {
   /** Por categoria: gasto mensal por família em cada uma das sete classes, e o erro relativo dele. */

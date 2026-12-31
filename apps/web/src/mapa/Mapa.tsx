@@ -6,9 +6,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icone } from "../componentes/Icone";
 import type { Ponto } from "../lib/area";
 import { buscarNaArea, BuscaGrande, contarPorMunicipio, linhasDe, porBairro, type Achados } from "../lib/busca";
-import { alvoDe, compradoresDe, MAX_VERTICES, type Consulta } from "../lib/consulta";
+import { alvoDe, compradoresDe, comTipos, MAX_VERTICES, type Consulta } from "../lib/consulta";
 import { curto, empresas, numero, reaisInteiros } from "../lib/formato";
-import { brasil, categorias, cnae, consumo, estado, municipio } from "../lib/pacote";
+import { brasil, categorias, cnae, consumo, estado, municipio, subtipos } from "../lib/pacote";
 import { useRecurso } from "../lib/recurso";
 import { arredondar } from "@infotech/mercado";
 import { CREDITOS_DO_MAPA, enderecoDoFundo } from "./base";
@@ -71,6 +71,7 @@ export function Mapa({
   });
   const k = dados ? dados.categorias.findIndex((x) => x.id === c.vendo) : -1;
   const codigos = useMemo(() => (dados ? compradoresDe(c, dados.categorias) : []), [dados, c]);
+  const { dados: tipos } = useRecurso(c.sub.length ? "subtipos" : null, async () => (await subtipos()).subtipos);
   const chaveCodigos = codigos.join(",");
 
   // Município em que o mapa está: o escolhido ou, de perto, o que está no centro da tela.
@@ -92,10 +93,10 @@ export function Mapa({
     const i = dados!.estado.ib.indexOf(ib!);
     return i < 0 ? null : { uf: c.uf, ib: ib!, m: await municipio(dados!.estado, i) };
   });
-  const { dados: porCidade } = useRecurso(dados ? `cidades:${c.uf}:${chaveCodigos}` : null, () => contarPorMunicipio(c.uf, codigos));
+  const { dados: porCidade } = useRecurso(dados ? `cidades:${c.uf}:${chaveCodigos}:${c.sub}` : null, () => contarPorMunicipio(c.uf, codigos, c.sub));
 
   // Contagem por bairro com os filtros ligados, sem o recorte da área: escolher um bairro não zera os vizinhos.
-  const chaveFiltros = JSON.stringify([c.uf, foco?.ib, chaveCodigos, c.contato, c.porte, c.idade, c.site, c.reputacao, c.semSancao, c.ei]);
+  const chaveFiltros = JSON.stringify([c.uf, foco?.ib, chaveCodigos, c.sub, c.contato, c.porte, c.idade, c.site, c.reputacao, c.semSancao, c.ei]);
   const { dados: daCidade } = useRecurso(foco && visao && visao.z >= ZOOM_SETORES ? `bairros:${chaveFiltros}` : null, () =>
     buscarNaArea({ ...c, cidade: foco!.ib, area: { tipo: "tudo" } }).catch((erro) => {
       if (erro instanceof BuscaGrande) return null;
@@ -195,7 +196,8 @@ export function Mapa({
   useEffect(() => {
     if (!camadasProntas || !pontos.current || !dados || !divisoes) return;
     const uf = UFS[c.uf]!.codigo;
-    const passa = filtroDoPonto(c, alvoDe(codigos, dados.cnae).subs, Number(dados.br.versao.slice(0, 4)));
+    // O ponto só sabe a atividade: fora da cidade em foco, o tipo escolhido vale pelas atividades dele.
+    const passa = filtroDoPonto(c, comTipos(alvoDe(codigos, dados.cnae), c.sub, tipos ?? [], dados.cnae).subs, Number(dados.br.versao.slice(0, 4)));
     const [de, ate] = faixaDeLinhas(foco);
     const passaForaDaCidade = (p: PropsDoPonto) => (p.l < de || p.l >= ate) && passa(p);
     const estilo: EstiloDePonto = {
@@ -210,7 +212,7 @@ export function Mapa({
       },
     };
     pontos.current.redesenhar(estilo);
-  }, [camadasProntas, dados, divisoes, c, codigos, cor, linhasDaCidade, emDestaque, clientes, foco]);
+  }, [camadasProntas, dados, divisoes, c, codigos, tipos, cor, linhasDaCidade, emDestaque, clientes, foco]);
 
   // Bolhas com contagem.
   useEffect(() => {
@@ -226,7 +228,7 @@ export function Mapa({
         if (!visivel(info.lat, info.lon)) continue;
         const t = br.ufs[uf];
         if (!t) continue;
-        const n = c.setores.length ? (uf === c.uf ? (porCidade?.n.reduce((a, b) => a + b, 0) ?? null) : null) : k >= 0 && !c.todos && t.comp[k] ? t.comp[k]! : t.v;
+        const n = c.setores.length || c.sub.length ? (uf === c.uf ? (porCidade?.n.reduce((a, b) => a + b, 0) ?? null) : null) : k >= 0 && !c.todos && t.comp[k] ? t.comp[k]! : t.v;
         bolhas.push({ y: info.lat, x: info.lon, n, nome: uf, escolhida: uf === c.uf, tocar: () => mudar({ uf, cidade: null, area: { tipo: "tudo" } }) });
       }
     }
@@ -281,7 +283,7 @@ export function Mapa({
     }
     const grupo = L.layerGroup(bolhas.map((b) => marcador(b))).addTo(m);
     return () => void grupo.remove();
-  }, [visao, dados, porCidade, daCidade, foco, c.uf, c.cidade, c.setores, c.todos, k, selBairros, mudar]);
+  }, [visao, dados, porCidade, daCidade, foco, c.uf, c.cidade, c.setores, c.sub, c.todos, k, selBairros, mudar]);
 
   // Desenho da área: círculo ou polígono, com os vértices que já foram tocados.
   useEffect(() => {

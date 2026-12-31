@@ -26,7 +26,7 @@ export function PainelDeMercado({
   vendas: Opcao[];
   aoEscolherProduto: (id: string | null) => void;
 }) {
-  const chave = escreverConsulta({ ...c, setores: [], todos: false, contato: "", porte: [], idade: "", site: false, reputacao: false, semSancao: false, ei: false });
+  const chave = escreverConsulta({ ...c, setores: [], todos: false, sub: [], contato: "", porte: [], idade: "", site: false, reputacao: false, semSancao: false, ei: false });
   const { dados, erro, tentarDeNovo } = useRecurso(`mercado:${chave}`, () =>
     analisar(c).catch((e) => {
       if (e instanceof BuscaGrande) return "grande" as const;

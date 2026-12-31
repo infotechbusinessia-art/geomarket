@@ -6,14 +6,16 @@ import {
   type Brasil,
   type Categoria,
   type Cnae,
+  type Divisao,
   type Estado,
   type Municipio,
   type Segmento,
+  type SubtipoPublico,
 } from "@infotech/core";
 import { consumoMensal, participacao, quilosPorMes, type Faixa } from "@infotech/mercado";
 import { coordenada, municipiosDaArea, recortar, type Caixa, type Ponto, type Recorte } from "./area";
-import { alvoDe, compradoresDe, type Alvo, type Consulta } from "./consulta";
-import { brasil, categorias, cnae, consumo, divisao, estado, municipio, segmento, trechosDoMunicipio, type Trecho } from "./pacote";
+import { alvoDe, compradoresDe, comTipos, type Alvo, type Consulta } from "./consulta";
+import { brasil, categorias, cnae, consumo, divisao, estado, municipio, segmento, subtipos, trechosDoMunicipio, type Trecho } from "./pacote";
 
 /** Acima disto a lista não abre: seria pesado demais em uma rede de celular. */
 export const MAX_DOWNLOAD = 12_000_000;
@@ -35,6 +37,7 @@ export function testeDeLinha(c: Consulta, alvo: Alvo, hoje: number): (s: Segment
   const contato = { "": 0, algum: B.telefone | B.email, telefone: B.telefone, celular: B.celular, email: B.email }[c.contato];
   return (s, i) => {
     if (!alvo.subs[s.s[i]!]) return false;
+    if (alvo.tipos && !(s.t && alvo.tipos[s.t[i]!])) return false;
     const a = s.a[i]!;
     const b = s.b[i]!;
     const e = s.e[i]!;
@@ -139,12 +142,15 @@ export function juntar(uf: string, grupos: Grupo[], aceita: (g: Grupo, i: number
 
 export const temVertical = (s: Segmento, i: number) => Boolean(s.e[i]! & (E.nota | E.cardapio));
 
-export type Contexto = { br: Brasil; estado: Estado; cnae: Cnae; categorias: Categoria[] };
+export type Contexto = { br: Brasil; estado: Estado; cnae: Cnae; categorias: Categoria[]; subtipos: SubtipoPublico[] };
 
 export async function contextoDe(uf: string): Promise<Contexto> {
-  const [br, e, c, k] = await Promise.all([brasil(), estado(uf), cnae(), categorias()]);
-  return { br, estado: e, cnae: c, categorias: k };
+  const [br, e, c, k, t] = await Promise.all([brasil(), estado(uf), cnae(), categorias(), subtipos()]);
+  return { br, estado: e, cnae: c, categorias: k, subtipos: t.subtipos };
 }
+
+const alvoDaConsulta = (c: Consulta, ctx: Contexto) =>
+  comTipos(alvoDe(compradoresDe(c, ctx.categorias), ctx.cnae), c.sub, ctx.subtipos, ctx.cnae);
 
 type Parte = { mun: number; caixa: Caixa; m: Municipio; recorte: Recorte };
 
@@ -169,11 +175,12 @@ async function baixarGrupos(uf: string, pedidos: Array<{ mun: number; t: Trecho 
 /** Lista as empresas da consulta em um município ou em uma área desenhada. */
 export async function buscarNaArea(c: Consulta, limite = MAX_DOWNLOAD): Promise<Achados> {
   const ctx = await contextoDe(c.uf);
-  const alvo = alvoDe(compradoresDe(c, ctx.categorias), ctx.cnae);
+  const alvo = alvoDaConsulta(c, ctx);
   const partes = await partesDa(c, ctx.estado);
   const grupos = await baixarGrupos(
     c.uf,
-    partes.flatMap((p) => trechosDoMunicipio(p.m, alvo.divisoes).map((t) => ({ mun: p.mun, t }))),
+    // Sem nenhuma divisão, `trechosDoMunicipio` devolveria todas.
+    (alvo.todas || alvo.divisoes.size ? partes : []).flatMap((p) => trechosDoMunicipio(p.m, alvo.divisoes).map((t) => ({ mun: p.mun, t }))),
     limite,
   );
   return selecionar(c, ctx, alvo, grupos, new Map(partes.map((p) => [p.mun, testeDeLugar(p.recorte, p.caixa)])));
@@ -182,7 +189,7 @@ export async function buscarNaArea(c: Consulta, limite = MAX_DOWNLOAD): Promise<
 /** Lista as empresas da consulta no estado inteiro. Só com setor escolhido. */
 export async function buscarNoEstado(c: Consulta, limite = MAX_DOWNLOAD): Promise<Achados> {
   const ctx = await contextoDe(c.uf);
-  const alvo = alvoDe(compradoresDe(c, ctx.categorias), ctx.cnae);
+  const alvo = alvoDaConsulta(c, ctx);
   if (alvo.todas) throw new BuscaGrande(Infinity);
   const grupos = await baixarGrupos(c.uf, await trechosDoEstado(c.uf, alvo), limite);
   return selecionar(c, ctx, alvo, grupos, null);
@@ -198,7 +205,7 @@ async function trechosDoEstado(uf: string, alvo: Alvo) {
   const partes = await Promise.all([...alvo.divisoes].map(async (dv) => ({ dv, d: await divisao(uf, dv) })));
   return partes.flatMap(({ dv, d }) =>
     d.m.flatMap((mun, k) =>
-      contarSubs(d.c[k]!, alvo) ? [{ mun, t: { dv, n: d.n[k]!, linha: d.l[k]!, o: d.o[k]!, z: d.z[k]! } }] : [],
+      contarEm(d, k, alvo) ? [{ mun, t: { dv, n: d.n[k]!, linha: d.l[k]!, o: d.o[k]!, z: d.z[k]! } }] : [],
     ),
   );
 }
@@ -206,6 +213,15 @@ async function trechosDoEstado(uf: string, alvo: Alvo) {
 const contarSubs = (esparso: number[], alvo: Alvo) => {
   let n = 0;
   for (let i = 0; i < esparso.length; i += 2) if (alvo.subs[esparso[i]!]) n += esparso[i + 1]!;
+  return n;
+};
+
+/** Empresas do alvo em um município da divisão. Com tipo escolhido, vale a contagem por tipo. */
+const contarEm = (d: Divisao, k: number, alvo: Alvo) => {
+  if (!alvo.tipos) return contarSubs(d.c[k]!, alvo);
+  const t = d.t?.[k] ?? [];
+  let n = 0;
+  for (let i = 0; i < t.length; i += 2) if (alvo.tipos[t[i]!]) n += t[i + 1]!;
   return n;
 };
 
@@ -221,16 +237,20 @@ function selecionar(
   return juntar(c.uf, grupos, (g, i) => linha(g.seg, i) && (!lugar || lugar.get(g.mun)!(g.seg, i)), c.ei);
 }
 
-/** Empresas à venda por município do estado, sem filtros de contato, porte ou idade. */
-export async function contarPorMunicipio(uf: string, codigos: readonly string[]): Promise<{ n: Uint32Array; bytes: number }> {
-  const [e, c] = await Promise.all([estado(uf), cnae()]);
-  const alvo = alvoDe(codigos, c);
+/** Empresas à venda por município do estado, sem filtros de contato, porte ou idade. `tipos`: chaves de tipo de negócio. */
+export async function contarPorMunicipio(
+  uf: string,
+  codigos: readonly string[],
+  tipos: readonly string[] = [],
+): Promise<{ n: Uint32Array; bytes: number }> {
+  const [e, c, lista] = await Promise.all([estado(uf), cnae(), tipos.length ? subtipos() : null]);
+  const alvo = comTipos(alvoDe(codigos, c), tipos, lista?.subtipos ?? [], c);
   if (alvo.todas) return { n: Uint32Array.from(e.v), bytes: Infinity };
   const n = new Uint32Array(e.ib.length);
   let bytes = 0;
   for (const d of await Promise.all([...alvo.divisoes].map((dv) => divisao(uf, dv)))) {
     d.m.forEach((mun, k) => {
-      const x = contarSubs(d.c[k]!, alvo);
+      const x = contarEm(d, k, alvo);
       n[mun]! += x;
       if (x) bytes += d.z[k]!;
     });

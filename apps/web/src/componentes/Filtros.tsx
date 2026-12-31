@@ -95,7 +95,7 @@ export function Filtros({
         <button
           type="button"
           className="botao botao-claro"
-          onClick={() => mudar({ contato: "", idade: "", porte: [], site: false, reputacao: false, semSancao: false, ei: false })}
+          onClick={() => mudar({ sub: [], contato: "", idade: "", porte: [], site: false, reputacao: false, semSancao: false, ei: false })}
         >
           Limpar
         </button>

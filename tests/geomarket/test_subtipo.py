@@ -75,7 +75,7 @@ def test_ia_so_escolhe_no_grupo_e_nunca_troca_o_que_e_seguro():
 
 def test_lista_publica_nao_leva_regras():
     p = C.publico()
-    assert len(p["subtipos"]) == 136 and set(p["subtipos"][0]) == {"id", "nome", "grupo", "cnaes"}
+    assert len(p["subtipos"]) == 136 and set(p["subtipos"][0]) == {"id", "chave", "nome", "grupo", "cnaes"}
     assert "termos" not in json.dumps(p)
 
 

@@ -1,4 +1,4 @@
-import type { Categoria, Cnae } from "@infotech/core";
+import type { Categoria, Cnae, SubtipoPublico } from "@infotech/core";
 import type { Area, Ponto } from "./area";
 
 export type Contato = "" | "algum" | "telefone" | "celular" | "email";
@@ -15,6 +15,8 @@ export type Consulta = {
   setores: string[];
   /** Pediu todos os setores mesmo tendo dito o que vende. */
   todos: boolean;
+  /** Tipos de negócio ("pizzaria"), pela chave da lista pública. Vazio: qualquer um. */
+  sub: string[];
   contato: Contato;
   porte: number[];
   idade: Idade;
@@ -31,6 +33,8 @@ export const MAX_VERTICES = 40;
 
 const CONTATOS = new Set(["", "algum", "telefone", "celular", "email"]);
 const IDADES = new Set(["", "1m", "3m", "12m", "1a5", "5mais"]);
+/** Mais tipos que isto é o mesmo que escolher o setor. */
+export const MAX_TIPOS = 30;
 const grau = (n: number) => Number(n.toFixed(5));
 const inteiros = (t: string | null) =>
   (t ?? "")
@@ -73,6 +77,7 @@ export function lerConsulta(p: URLSearchParams): Consulta {
     vendo: p.get("vendo") || null,
     setores: (p.get("setor") ?? "").split(",").filter((s) => /^(\d{2}|\d{7})$/.test(s)),
     todos: p.get("setor") === "todos",
+    sub: [...new Set((p.get("sub") ?? "").split(".").filter((s) => /^[a-z0-9_]{2,40}$/.test(s)))].slice(0, MAX_TIPOS),
     contato: (CONTATOS.has(contato) ? contato : "") as Contato,
     porte: inteiros(p.get("porte")).filter((x) => x <= 3),
     idade: (IDADES.has(idade) ? idade : "") as Idade,
@@ -92,6 +97,7 @@ export function escreverConsulta(c: Consulta): URLSearchParams {
   por("cidade", c.cidade === null ? null : String(c.cidade));
   por("vendo", c.vendo);
   por("setor", c.todos ? "todos" : c.setores.join(","));
+  por("sub", c.sub.join("."));
   const { area } = c;
   if (area.tipo === "raio") p.set("raio", [...area.centro.map(grau), grau(area.km)].join(","));
   if (area.tipo === "poligono") p.set("desenho", area.pontos.map((x) => x.map(grau).join(",")).join("_"));
@@ -109,7 +115,7 @@ export function escreverConsulta(c: Consulta): URLSearchParams {
 
 /** Quantos filtros além de lugar e setor estão ligados. */
 export function filtrosLigados(c: Consulta): number {
-  return [c.contato, c.porte.length, c.idade, c.site, c.reputacao, c.semSancao, c.ei].filter(Boolean).length;
+  return [c.sub.length, c.contato, c.porte.length, c.idade, c.site, c.reputacao, c.semSancao, c.ei].filter(Boolean).length;
 }
 
 export type Alvo = {
@@ -118,11 +124,13 @@ export type Alvo = {
   /** Divisões que precisam ser baixadas; vazio quando são todas. */
   divisoes: Set<number>;
   todas: boolean;
+  /** Subtipo da linha → 1 se interessa. Nulo quando a busca não filtra por tipo. */
+  tipos: Uint8Array | null;
 };
 
 export function alvoDe(codigos: readonly string[], cnae: Cnae): Alvo {
   const subs = new Uint8Array(cnae.subs.length);
-  if (!codigos.length) return { subs: subs.fill(1), divisoes: new Set(), todas: true };
+  if (!codigos.length) return { subs: subs.fill(1), divisoes: new Set(), todas: true, tipos: null };
   const divisoes = new Set<number>();
   const exatos = new Set(codigos);
   cnae.subs.forEach(([codigo], i) => {
@@ -130,7 +138,22 @@ export function alvoDe(codigos: readonly string[], cnae: Cnae): Alvo {
     subs[i] = 1;
     divisoes.add(Number(codigo.slice(0, 2)));
   });
-  return { subs, divisoes, todas: false };
+  return { subs, divisoes, todas: false, tipos: null };
+}
+
+/**
+ * Restringe o alvo aos tipos pedidos. Baixa só as divisões em que eles existem.
+ * Tipo que a base não conhece não vale por "qualquer um": a busca volta vazia.
+ */
+export function comTipos(alvo: Alvo, chaves: readonly string[], lista: readonly SubtipoPublico[], cnae: Cnae): Alvo {
+  if (!chaves.length) return alvo;
+  const escolhidos = lista.filter((s) => chaves.includes(s.chave));
+  const tipos = new Uint8Array(256);
+  for (const s of escolhidos) tipos[s.id] = 1;
+  const atividades = new Set(escolhidos.flatMap((s) => s.cnaes));
+  const subs = alvo.subs.map((v, i) => (v && atividades.has(cnae.subs[i]![0]) ? 1 : 0));
+  const divisoes = new Set(cnae.subs.flatMap(([codigo], i) => (subs[i] ? [Number(codigo.slice(0, 2))] : [])));
+  return { subs, divisoes, todas: false, tipos };
 }
 
 /** Quem o cliente quer achar: os setores escolhidos ou, sem escolha, quem compra o que ele vende. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { abrirSegmento, compactar, descompactar, NENHUM, slug } from "../src/index.js";
+import { abrirSegmento, compactar, descompactar, NENHUM, slug, subtiposNoTexto } from "../src/index.js";
 
 describe("pacote público", () => {
   it("lê as colunas na ordem em que o pipeline grava", () => {
@@ -36,4 +36,19 @@ describe("pacote público", () => {
     expect(slug("São José do Rio Preto")).toBe("sao-jose-do-rio-preto");
     expect(slug("Olho d'Água das Cunhãs")).toBe("olho-d-agua-das-cunhas");
   });
+});
+
+describe("tipos de negócio citados pelo nome", () => {
+  const lista = [
+    [1, "Pizzaria"], [2, "Padaria e confeitaria"], [3, "Farmácia e drogaria"], [4, "Farmácia de manipulação"], [5, "Bar e boteco"], [6, "Salão de beleza"],
+  ].map(([id, nome]) => ({ id: Number(id), chave: String(id), nome: String(nome), grupo: "", cnaes: [] })); // prettier-ignore
+  it.each([
+    ["Quantas pizzarias em Campinas?", [1]],
+    ["confeitarias e padarias", [2]],
+    ["farmácias de manipulação em SP", [4]],
+    ["farmacias", [3]],
+    ["bares em Barueri", [5]],
+    ["salões de beleza", [6]],
+    ["Quantas empresas em Barra Mansa?", []],
+  ])("%s", (frase, ids) => expect(subtiposNoTexto(frase, lista).map((s) => s.id)).toEqual(ids));
 });

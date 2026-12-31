@@ -2,6 +2,7 @@ import { A, B, NENHUM } from "@infotech/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { analisar, buscarNaArea, buscarNoEstado, BuscaGrande, contarPorMunicipio, contextoDe, linhasDe, pontoDe } from "../src/lib/busca";
 import { escreverConsulta, filtrosLigados, lerConsulta, type Consulta } from "../src/lib/consulta";
+import { responder } from "../src/lib/consultor";
 import { municipio } from "../src/lib/pacote";
 import { servirPacote } from "./apoio";
 
@@ -17,6 +18,7 @@ describe("endereço da busca", () => {
     "uf=MG&setor=56%2C4721102&desenho=-19.9%2C-43.9_-19.9%2C-43.8_-20%2C-43.8",
     "uf=SP&cidade=3509502&bairros=0.3.12",
     "uf=SP&cidade=3509502&st=5.6",
+    "uf=SP&sub=pizzaria.hamburgueria",
     "uf=RJ",
   ])("vai e volta sem perder nada: %s", (texto) => {
     const p = escreverConsulta(lerConsulta(new URLSearchParams(texto)));
@@ -27,6 +29,9 @@ describe("endereço da busca", () => {
     const c = lerConsulta(new URLSearchParams("uf=sp&cidade=abc&setor=5,56,x&idade=ontem&porte=9.1&raio=1,2&bairros=1"));
     expect(c).toMatchObject({ uf: "SP", cidade: null, setores: ["56"], idade: "", porte: [1], area: { tipo: "tudo" } });
     expect(filtrosLigados(c)).toBe(1);
+    expect(lerConsulta(new URLSearchParams("sub=pizzaria.<b>.pizzaria.a")).sub).toEqual(["pizzaria"]);
+    // Busca salva antes do filtro por tipo continua igual.
+    expect(lerConsulta(new URLSearchParams("uf=SP&setor=56"))).toMatchObject({ sub: [], setores: ["56"] });
   });
 });
 
@@ -50,6 +55,39 @@ describe("busca no pacote", () => {
     expect(estado.total).toBe(n.reduce((a, b) => a + b, 0));
     expect(estado.total).toBeGreaterThan(0);
     await expect(buscarNoEstado(consulta())).rejects.toBeInstanceOf(BuscaGrande);
+  });
+
+  it("filtra por tipo de negócio, na cidade e no estado, igual à contagem publicada", async () => {
+    const { estado, subtipos } = await contextoDe("SP");
+    const padaria = subtipos.find((s) => s.chave === "padaria_confeitaria")!;
+    const sub = ["padaria_confeitaria"];
+    const { n } = await contarPorMunicipio("SP", [], sub);
+    const noEstado = await buscarNoEstado(consulta({ sub, ei: true }));
+    expect(noEstado.total).toBeGreaterThan(0);
+    expect(noEstado.total).toBe(n.reduce((a, b) => a + b, 0));
+    expect([...noEstado.g].every((g, k) => noEstado.grupos[g]!.seg.t![noEstado.i[k]!] === padaria.id)).toBe(true);
+    const cidade = await buscarNaArea(consulta({ sub, cidade: CAMPINAS, ei: true }));
+    expect(cidade.total).toBe(n[estado.ib.indexOf(CAMPINAS)]);
+    // Dois tipos somam; tipo com setor que não o contém não traz nada.
+    const dois = await buscarNaArea(consulta({ sub: [...sub, "salao_beleza"], cidade: CAMPINAS, ei: true }));
+    expect(dois.total).toBeGreaterThanOrEqual(cidade.total);
+    expect((await buscarNaArea(consulta({ sub, setores: ["96"], cidade: CAMPINAS }))).total).toBe(0);
+  });
+
+  it("tipo que a base não conhece não vira busca por tudo", async () => {
+    expect((await buscarNaArea(consulta({ sub: ["foguetes"], cidade: CAMPINAS }))).total).toBe(0);
+    expect((await buscarNoEstado(consulta({ sub: ["foguetes"] }))).total).toBe(0);
+  });
+
+  it("o consultor reconhece o tipo na pergunta e abre a busca certa", async () => {
+    const r = await responder("Quantas padarias tem em Campinas?");
+    const { estado } = await contextoDe("SP");
+    const { n } = await contarPorMunicipio("SP", [], ["padaria_confeitaria"]);
+    expect(r.texto).toContain(`Padaria e confeitaria em Campinas (SP): ${n[estado.ib.indexOf(CAMPINAS)]} `);
+    expect(r.acoes[0]!.href).toContain("sub=padaria_confeitaria");
+    expect((await responder("farmácias de manipulação em Campinas")).acoes[0]!.href).toContain("sub=farmacia_manipulacao");
+    // Quem fala do que vende continua recebendo os compradores.
+    expect((await responder("quem compra queijo em Campinas?")).acoes[0]!.href).toContain("vendo=queijos");
   });
 
   it("filtra por contato e entrega linhas em ordem crescente e sem repetir", async () => {

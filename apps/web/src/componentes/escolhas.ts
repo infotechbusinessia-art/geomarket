@@ -1,4 +1,4 @@
-import { nomeDoSetor, opcoesDeSetor, UFS, type Brasil, type Categoria, type Cidades, type Cnae } from "@infotech/core";
+import { nomeDoSetor, opcoesDeSetor, UFS, type Brasil, type Categoria, type Cidades, type Cnae, type SubtipoPublico } from "@infotech/core";
 import type { Consulta } from "../lib/consulta";
 import { capitalizar, empresas } from "../lib/formato";
 import type { Opcao } from "./Seletor";
@@ -53,7 +53,11 @@ export function opcoesPublico(c: Cnae, categoria: Categoria | null): Opcao[] {
   ];
 }
 
-export function nomeDoPublico(c: Consulta, categoria: Categoria | null, cnae: Cnae): string {
+export function nomeDoPublico(c: Consulta, categoria: Categoria | null, cnae: Cnae, tipos: readonly SubtipoPublico[] = []): string {
+  if (c.sub.length) {
+    const nomes = c.sub.map((s) => tipos.find((t) => t.chave === s)?.nome ?? "Tipo que não existe nesta base");
+    return nomes.length <= 2 ? nomes.join(" e ") : `${nomes.length} tipos de negócio`;
+  }
   if (c.setores.length === 1) return nomeDoSetor(cnae, c.setores[0]!) ?? "Setor escolhido";
   if (c.setores.length) return `${c.setores.length} setores`;
   return categoria?.compradores.length && !c.todos ? `Quem compra ${categoria.nome.toLowerCase()}` : "Todos os setores";

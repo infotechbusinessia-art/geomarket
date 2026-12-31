@@ -1,4 +1,4 @@
-import type { Categoria, Cidades, Cnae } from "./pacote.js";
+import type { Categoria, Cidades, Cnae, SubtipoPublico } from "./pacote.js";
 import { UFS } from "./ufs.js";
 
 export function normalizar(texto: string): string {
@@ -148,4 +148,23 @@ export function categoriaNoTexto(textoLivre: string, categorias: readonly Catego
     }
   }
   return melhor;
+}
+
+/** "pizzarias", "bares" e "padaria" → a palavra sem plural, só para comparar. */
+const singular = (p: string) => p.replace(/oes$/, "ao").replace(/([rz])es$/, "$1").replace(/ns$/, "m").replace(/([^s])s$/, "$1");
+const emSingular = (t: string) => ` ${normalizar(t).split(" ").map(singular).join(" ")} `;
+
+/**
+ * Tipos de negócio citados pelo nome numa frase ("pizzarias em Campinas"). O site não recebe as regras do
+ * classificador: compara o nome inteiro e, em nome composto ("Padaria e confeitaria"), cada parte.
+ */
+export function subtiposNoTexto(textoLivre: string, lista: readonly SubtipoPublico[]): SubtipoPublico[] {
+  const texto = emSingular(textoLivre);
+  const achados = lista.flatMap((s) => {
+    const partes = [s.nome, ...s.nome.split(/ e |, /)].map(emSingular).filter((p) => p.length > 4 && texto.includes(p));
+    return partes.length ? [{ s, tamanho: Math.max(...partes.map((p) => p.length)) }] : [];
+  });
+  // "Farmácia de manipulação" cita também "farmácia": vale o nome mais longo.
+  const maior = Math.max(0, ...achados.map((a) => a.tamanho));
+  return achados.filter((a) => a.tamanho === maior).map((a) => a.s);
 }
