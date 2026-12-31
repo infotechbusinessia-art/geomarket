@@ -71,8 +71,41 @@ def mesclar_linhas(base: pd.DataFrame, novo: pd.DataFrame) -> pd.DataFrame:
     return normalizar(idx.reset_index())
 
 
-def _juntar_extra(a: str | None, b: str | None) -> str | None:
-    da = json.loads(a) if a else {}
-    db = json.loads(b) if b else {}
+def _como_dict_extra(v: Any) -> dict:
+    """Aceita None/NaN/float/dict/str vindos do pandas no merge."""
+    if v is None:
+        return {}
+    if isinstance(v, float):
+        # NaN (e qualquer float residual) → vazio; nunca json.loads(float).
+        return {}
+    if isinstance(v, dict):
+        return {k: x for k, x in v.items() if x not in (None, "")}
+    if isinstance(v, (bytes, bytearray)):
+        try:
+            v = v.decode("utf-8", errors="replace")
+        except Exception:
+            return {}
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return {}
+        try:
+            d = json.loads(s)
+        except json.JSONDecodeError:
+            return {}
+        return d if isinstance(d, dict) else {}
+    if isinstance(v, (int, bool)):
+        return {}
+    # pandas NA / outros escalares
+    try:
+        if pd.isna(v):
+            return {}
+    except (TypeError, ValueError):
+        pass
+    return {}
+
+
+def _juntar_extra(a: Any, b: Any) -> str | None:
+    da, db = _como_dict_extra(a), _como_dict_extra(b)
     da.update({k: v for k, v in db.items() if v not in (None, "")})
     return json.dumps(da, ensure_ascii=False) if da else None

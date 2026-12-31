@@ -221,15 +221,39 @@ def rodar(
             resumo["C"] = {"achados": 0, "estado": f.estado, "detalhe": f.detalhe}
         elif not amostra.empty:
             avisar(f)
-            # Preferir quem B achou site; senão amostra (C baixa HTML se precisar).
-            base_c = sites_b if not sites_b.empty else amostra
+            # Reaproveita HTML/URL de B; C baixa se faltar.
+            base_c = amostra.copy()
+            if "site" not in base_c.columns:
+                base_c["site"] = None
+            if not sites_b.empty and "site" in sites_b.columns:
+                mapa_site = {
+                    str(c).zfill(14): s
+                    for c, s in zip(sites_b["cnpj"].astype(str), sites_b["site"])
+                    if s
+                }
+                base_c["site"] = [
+                    (row.site if getattr(row, "site", None) else None)
+                    or mapa_site.get(str(row.cnpj).zfill(14))
+                    for row in base_c.itertuples(index=False)
+                ]
+            # Quem já tem html de B sobe na fila.
+            if htmls:
+                base_c = pd.concat(
+                    [
+                        base_c[base_c["cnpj"].astype(str).str.zfill(14).isin(htmls.keys())],
+                        base_c[~base_c["cnpj"].astype(str).str.zfill(14).isin(htmls.keys())],
+                    ],
+                    ignore_index=True,
+                )
             df, stats_c = c_ia.enriquecer_sites(base_c.head(limite_c), htmls, limite=limite_c)
             partes.append(df)
             f.feitos, f.achados, f.estado = stats_c.get("vistos", 0), len(df), "ok"
             f.detalhe = (
-                f"{len(df)} extrações; ia={stats_c.get('provedor')}"
+                f"{len(df)} extrações; ia={stats_c.get('provedor_usado') or stats_c.get('provedor')}"
                 f" chamadas={stats_c.get('chamadas_ia', 0)} ok={stats_c.get('respostas_ok', 0)}"
-                f" sem_html={stats_c.get('sem_html', 0)} html_baixado={stats_c.get('html_baixado', 0)}"
+                f" sem_html={stats_c.get('sem_html', 0)} html_reusado={stats_c.get('html_reusado', 0)}"
+                f" html_baixado={stats_c.get('html_baixado', 0)}"
+                f" gemini_http={stats_c.get('gemini_http')} groq_http={stats_c.get('groq_http')}"
             )
             avisar(f)
             resumo["C"] = {
@@ -257,22 +281,30 @@ def rodar(
             }
 
     if "D" in pedidas:
-        f = Frente("D", uf, fila=limite_d)
+        f = Frente("D", uf, fila=min(limite_d, d_reputacao.LIMITE_CONSULTAS_UF))
         ligadas = d_reputacao.fontes_ligadas()
-        if not ligadas["google_maps"] and not ligadas["reclame_aqui"] and not ligadas["instagram"]:
-            f.estado, f.detalhe = "desligada", "SCRAPE_* off (respeitoso por padrão)"
+        ativas = (
+            ligadas.get("google_gemini")
+            or ligadas["google_maps"]
+            or ligadas["reclame_aqui"]
+            or ligadas["instagram"]
+        )
+        if not ativas:
+            f.estado, f.detalhe = "desligada", "sem GEMINI_API_KEY e SCRAPE_* off"
             avisar(f)
             resumo["D"] = {"achados": 0, "estado": f.estado, "detalhe": f.detalhe}
         elif not amostra.empty:
             avisar(f)
-            df, stats_d = d_reputacao.enriquecer(amostra.head(limite_d), limite=limite_d)
+            df, stats_d = d_reputacao.enriquecer(
+                amostra.head(f.fila), limite=f.fila
+            )
             if stats_d.get("estado") == "quebrada":
                 f.feitos, f.achados, f.estado = 0, 0, "quebrada"
                 f.detalhe = f"autoteste sem nota; bloqueios={stats_d.get('bloqueios')}"
                 f.erros = 1
             else:
                 partes.append(df)
-                f.feitos, f.achados, f.estado = limite_d, len(df), "ok"
+                f.feitos, f.achados, f.estado = f.fila, len(df), "ok"
                 f.detalhe = (
                     f"{len(df)} com nota; buscas={stats_d.get('buscas')} "
                     f"achados={stats_d.get('achados_por_fonte')} bloqueios={stats_d.get('bloqueios')}"

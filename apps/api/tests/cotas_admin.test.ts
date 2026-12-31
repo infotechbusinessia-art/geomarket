@@ -213,9 +213,37 @@ describe("robôs", () => {
     await cliente("/api/robos/progresso", { ...p, estado: "erro", detalhe: "sem rede" }, cabecalho);
     const { json } = await cliente("/api/admin/painel");
     expect(json.robos).toMatchObject([{ frente: "B", uf: "SP", estado: "erro", feitos: 40 }]);
-    expect(json.robos[0].ultimo_sucesso).toBeGreaterThan(0);
+    expect(json.robos[0].ultimo_sucesso).toBeNull();
     const resumo = await cliente("/api/robos/resumo", {}, cabecalho);
     expect(resumo.json.enviado).toBe(false);
     expect(resumo.json.texto).toContain("B SP (sem rede)");
+  });
+
+  it("aceita estado quebrada e ultimo_sucesso null", async () => {
+    const { cliente } = montar({ ROBO_TOKEN });
+    const r = await cliente(
+      "/api/robos/progresso",
+      {
+        frente: "D",
+        uf: "AC",
+        estado: "quebrada",
+        fila: 15,
+        feitos: 0,
+        achados: 0,
+        erros: 1,
+        bloqueios: 1,
+        por_minuto: 0,
+        detalhe: "autoteste sem nota",
+        ultimo_sucesso: null,
+      },
+      cabecalho,
+    );
+    expect(r.status).toBe(200);
+    expect(r.json.ok).toBe(true);
+    await cliente("/api/admin/entrar", { email: EMAIL_ADMIN, codigo: CODIGO_ADMIN });
+    const { json } = await cliente("/api/admin/painel");
+    expect(json.robos).toEqual(
+      expect.arrayContaining([expect.objectContaining({ frente: "D", uf: "AC", estado: "quebrada", ultimo_sucesso: null })]),
+    );
   });
 });

@@ -19,6 +19,8 @@ GEMINI_MODELOS = [
     "gemini-2.5-flash-lite",
     "gemini-2.0-flash",
 ]
+GROQ_MODELO = "llama-3.1-8b-instant"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
 def provedores() -> list[tuple[str, str]]:
@@ -36,7 +38,7 @@ def provedor() -> tuple[str, str] | None:
     return p[0] if p else None
 
 
-def _redagir(texto: str, chave: str) -> str:
+def _redagir(texto: str, chave: str = "") -> str:
     if not texto:
         return ""
     t = texto
@@ -44,21 +46,47 @@ def _redagir(texto: str, chave: str) -> str:
         t = t.replace(chave, "[REDACTED]")
     t = re.sub(r"key=[0-9A-Za-z_\-]{8,}", "key=[REDACTED]", t)
     t = re.sub(r"AIza[0-9A-Za-z_\-]{20,}", "[REDACTED]", t)
-    return t[:300]
+    t = re.sub(r"Bearer\s+[0-9A-Za-z_\-\.]+", "Bearer [REDACTED]", t, flags=re.I)
+    return t[:180].replace("\n", " ")
+
+
+def _log_ia(ia: str, modelo: str, http_status: int | None, erro: str = "") -> None:
+    """Uma linha por chamada — sem chave."""
+    print(
+        json.dumps(
+            {"ia": ia, "modelo": modelo, "http_status": http_status, "erro": _redagir(erro)[:120]},
+            ensure_ascii=False,
+        ),
+        flush=True,
+    )
+
+
+def _chave_gemini() -> str:
+    return os.environ.get("GEMINI_API_KEY", "").strip()
+
+
+def _chave_groq() -> str:
+    return os.environ.get("GROQ_API_KEY", "").strip()
 
 
 def _chamar_gemini(s: requests.Session, chave: str, prompt: str, stats: dict[str, Any] | None) -> str:
+    """Tenta modelos Gemini; loga cada HTTP. Chave só no header x-goog-api-key."""
     ultimo = "sem tentativa"
-    for modelo in GEMINI_MODELOS:
+    modelos = list(dict.fromkeys(GEMINI_MODELOS))  # sem duplicata
+    for modelo in modelos:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+        http_status: int | None = None
         try:
             r = s.post(
                 url,
-                params={"key": chave},
-                headers={"Content-Type": "application/json", "X-goog-api-key": chave},
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": chave,
+                },
                 json={"contents": [{"parts": [{"text": prompt}]}]},
                 timeout=45,
             )
+            http_status = r.status_code
             corpo = r.text
             if stats is not None:
                 stats["chamadas_ia"] = stats.get("chamadas_ia", 0) + 1
@@ -67,45 +95,64 @@ def _chamar_gemini(s: requests.Session, chave: str, prompt: str, stats: dict[str
             if r.status_code >= 400:
                 msg = _redagir(corpo, chave)
                 ultimo = f"HTTP {r.status_code} modelo={modelo}: {msg}"
+                _log_ia("gemini", modelo, http_status, msg)
                 if stats is not None:
                     stats["ultimo_erro_ia"] = ultimo
                     stats["erros_ia"] = stats.get("erros_ia", 0) + 1
-                # 404 modelo / 429 cota → tenta o próximo modelo
-                if r.status_code in (404, 429) or "not found" in corpo.lower():
-                    continue
-                raise requests.HTTPError(ultimo, response=r)
-            bruto = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                continue
+            data = r.json()
+            bruto = data["candidates"][0]["content"]["parts"][0]["text"]
+            _log_ia("gemini", modelo, http_status, "")
             if stats is not None:
                 stats["provedor_usado"] = f"gemini:{modelo}"
             return bruto
         except (requests.RequestException, KeyError, IndexError, TypeError, ValueError) as e:
             ultimo = _redagir(f"{type(e).__name__}: {e}", chave)
+            _log_ia("gemini", modelo, http_status, ultimo)
             if stats is not None:
                 stats["ultimo_erro_ia"] = ultimo
                 stats["erros_ia"] = stats.get("erros_ia", 0) + 1
+                if http_status is None:
+                    stats["chamadas_ia"] = stats.get("chamadas_ia", 0) + 1
             continue
     raise RuntimeError(ultimo)
 
 
 def _chamar_groq(s: requests.Session, chave: str, prompt: str, stats: dict[str, Any] | None) -> str:
-    r = s.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {chave}", "Content-Type": "application/json"},
-        json={"model": "llama-3.1-8b-instant", "messages": [{"role": "user", "content": prompt}], "temperature": 0},
-        timeout=45,
-    )
-    if stats is not None:
-        stats["chamadas_ia"] = stats.get("chamadas_ia", 0) + 1
-        stats["groq_http"] = r.status_code
-    if r.status_code >= 400:
-        msg = _redagir(r.text, chave)
+    http_status: int | None = None
+    try:
+        r = s.post(
+            GROQ_URL,
+            headers={"Authorization": f"Bearer {chave}", "Content-Type": "application/json"},
+            json={
+                "model": GROQ_MODELO,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+            },
+            timeout=45,
+        )
+        http_status = r.status_code
         if stats is not None:
-            stats["ultimo_erro_ia"] = f"groq HTTP {r.status_code}: {msg}"
+            stats["chamadas_ia"] = stats.get("chamadas_ia", 0) + 1
+            stats["groq_http"] = r.status_code
+        if r.status_code >= 400:
+            msg = _redagir(r.text, chave)
+            _log_ia("groq", GROQ_MODELO, http_status, msg)
+            if stats is not None:
+                stats["ultimo_erro_ia"] = f"groq HTTP {r.status_code}: {msg}"
+                stats["erros_ia"] = stats.get("erros_ia", 0) + 1
+            r.raise_for_status()
+        _log_ia("groq", GROQ_MODELO, http_status, "")
+        if stats is not None:
+            stats["provedor_usado"] = f"groq:{GROQ_MODELO}"
+        return r.json()["choices"][0]["message"]["content"]
+    except Exception as e:
+        msg = _redagir(f"{type(e).__name__}: {e}", chave)
+        _log_ia("groq", GROQ_MODELO, http_status, msg)
+        if stats is not None:
+            stats["ultimo_erro_ia"] = msg
             stats["erros_ia"] = stats.get("erros_ia", 0) + 1
-        r.raise_for_status()
-    if stats is not None:
-        stats["provedor_usado"] = "groq:llama-3.1-8b-instant"
-    return r.json()["choices"][0]["message"]["content"]
+        raise
 
 
 def extrair_do_html(
@@ -118,8 +165,9 @@ def extrair_do_html(
     texto = re.sub(r"<script[\s\S]*?</script>", " ", html, flags=re.I)
     texto = re.sub(r"<[^>]+>", " ", texto)
     texto = re.sub(r"\s+", " ", texto).strip()[:3500]
-    lista = provedores()
-    if not lista:
+    gem = _chave_gemini()
+    groq = _chave_groq()
+    if not gem and not groq:
         if stats is not None:
             stats["heuristica"] = stats.get("heuristica", 0) + 1
         return _heuristica(texto)
@@ -131,24 +179,36 @@ def extrair_do_html(
         f"Texto: {texto}"
     )
     if stats is not None:
-        stats["provedor"] = lista[0][0]
+        stats["provedor"] = "gemini" if gem else "groq"
     erros: list[str] = []
-    for nome, chave in lista:
+
+    # (a)+(b) Gemini primeiro; se TODAS as tentativas falharem, Groq.
+    if gem:
         try:
-            if nome == "gemini":
-                bruto = _chamar_gemini(s, chave, prompt, stats)
-            else:
-                bruto = _chamar_groq(s, chave, prompt, stats)
-            if stats is not None:
-                stats["respostas_ok"] = stats.get("respostas_ok", 0) + 1
+            bruto = _chamar_gemini(s, gem, prompt, stats)
             parsed = _parse_json(bruto)
             if parsed:
+                if stats is not None:
+                    stats["respostas_ok"] = stats.get("respostas_ok", 0) + 1
                 return parsed
-            # resposta OK mas sem JSON útil — tenta próximo provedor
-            erros.append(f"{nome}: JSON vazio")
+            erros.append("gemini: JSON vazio")
         except Exception as e:
-            erros.append(_redagir(f"{nome}: {e}", chave))
-            continue
+            erros.append(_redagir(f"gemini: {e}", gem))
+
+    if groq:
+        try:
+            bruto = _chamar_groq(s, groq, prompt, stats)
+            parsed = _parse_json(bruto)
+            if parsed:
+                if stats is not None:
+                    stats["respostas_ok"] = stats.get("respostas_ok", 0) + 1
+                return parsed
+            erros.append("groq: JSON vazio")
+        except Exception as e:
+            erros.append(_redagir(f"groq: {e}", groq))
+    elif gem and erros:
+        _log_ia("groq", GROQ_MODELO, None, "GROQ_API_KEY ausente — fallback não rodou")
+
     if stats is not None and erros:
         stats["ultimo_erro_ia"] = " | ".join(erros)[:400]
         stats["heuristica"] = stats.get("heuristica", 0) + 1
@@ -190,7 +250,7 @@ def enriquecer_sites(
     *,
     sessao: requests.Session | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """df com cnpj (+ site opcional); htmls mapeia cnpj → html. Sem HTML, tenta baixar `site`."""
+    """df com cnpj (+ site opcional); htmls (de B) mapeia cnpj → html. Sem HTML, baixa `site`."""
     s = sessao or requests.Session()
     s.headers.setdefault("User-Agent", UA)
     stats: dict[str, Any] = {
@@ -201,22 +261,38 @@ def enriquecer_sites(
         "heuristica": 0,
         "sem_html": 0,
         "html_baixado": 0,
+        "html_reusado": 0,
         "com_extra": 0,
         "vistos": 0,
     }
+    # Preferir quem já tem HTML de B; depois quem tem site.
+    rows = list(df.itertuples(index=False))
+
+    def _cnpj(row: Any) -> str:
+        return re.sub(r"\D", "", str(row.cnpj)).zfill(14)
+
+    rows.sort(
+        key=lambda r: (
+            0 if _cnpj(r) in htmls else 1,
+            0 if getattr(r, "site", None) else 1,
+        )
+    )
     linhas = []
-    for i, row in enumerate(df.itertuples(index=False)):
+    for i, row in enumerate(rows):
         if i >= limite:
             break
         stats["vistos"] += 1
-        cnpj = re.sub(r"\D", "", str(row.cnpj)).zfill(14)
-        html = htmls.get(cnpj) or htmls.get(str(row.cnpj))
+        cnpj = _cnpj(row)
+        html = htmls.get(cnpj) or htmls.get(str(getattr(row, "cnpj", "")))
+        if html:
+            stats["html_reusado"] += 1
         if not html:
             site = getattr(row, "site", None) or None
-            if site:
+            if site and str(site).startswith("http"):
                 try:
                     r = s.get(str(site), timeout=12)
-                    if r.ok and "html" in r.headers.get("content-type", "").lower():
+                    ctype = r.headers.get("content-type", "").lower()
+                    if r.ok and ("html" in ctype or str(site).endswith((".html", "/")) or "<html" in r.text[:200].lower()):
                         html = r.text[:500_000]
                         htmls[cnpj] = html
                         stats["html_baixado"] += 1

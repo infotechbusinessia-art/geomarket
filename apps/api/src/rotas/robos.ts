@@ -37,10 +37,25 @@ export function criarRobos(usage: AccountUsageClient) {
       const p = await c.req.json<Record<string, unknown>>();
       const frente = texto(p.frente, 40);
       const estado = texto(p.estado, 20);
-      if (!frente || !["rodando", "ok", "erro", "bloqueada", "desligada"].includes(estado)) {
+      // quebrada = autoteste/fonte morta; ultimo_sucesso pode vir null do robô.
+      if (!frente || !["rodando", "ok", "erro", "bloqueada", "desligada", "quebrada"].includes(estado)) {
         throw new ErroDeUso(400, "Progresso inválido.");
       }
       const ts = agora();
+      let ultimo: number | null = null;
+      if (p.ultimo_sucesso === null || p.ultimo_sucesso === undefined || p.ultimo_sucesso === "") {
+        // null explícito do robô: não inventar timestamp (COALESCE no UPDATE preserva o anterior só se excluded for null — aqui gravamos null de propósito em quebrada/erro).
+        ultimo =
+          estado === "ok" || (estado === "rodando" && inteiro(p.feitos))
+            ? ts
+            : estado === "quebrada" || estado === "erro" || estado === "desligada" || estado === "bloqueada"
+              ? null
+              : null;
+      } else {
+        const n = Number(p.ultimo_sucesso);
+        ultimo = Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+      }
+      if (estado === "ok" && ultimo == null) ultimo = ts;
       await c
         .get("db")
         .prepare(
@@ -48,7 +63,12 @@ export function criarRobos(usage: AccountUsageClient) {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (frente, uf) DO UPDATE SET estado = excluded.estado, fila = excluded.fila, feitos = excluded.feitos,
              achados = excluded.achados, erros = excluded.erros, bloqueios = excluded.bloqueios, por_minuto = excluded.por_minuto,
-             detalhe = excluded.detalhe, ultimo_sucesso = COALESCE(excluded.ultimo_sucesso, ultimo_sucesso),
+             detalhe = excluded.detalhe,
+             ultimo_sucesso = CASE
+               WHEN excluded.estado IN ('quebrada', 'erro', 'desligada', 'bloqueada') THEN excluded.ultimo_sucesso
+               WHEN excluded.ultimo_sucesso IS NOT NULL THEN excluded.ultimo_sucesso
+               ELSE robo.ultimo_sucesso
+             END,
              atualizado_em = excluded.atualizado_em`,
         )
         .bind(
@@ -62,7 +82,7 @@ export function criarRobos(usage: AccountUsageClient) {
           inteiro(p.bloqueios),
           Math.max(0, Number(p.por_minuto) || 0),
           texto(p.detalhe, 160),
-          estado === "ok" || (estado === "rodando" && inteiro(p.feitos)) ? ts : null,
+          ultimo,
           ts,
         )
         .all();

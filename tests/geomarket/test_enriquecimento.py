@@ -31,6 +31,28 @@ def test_mesclar_preserva_e_une_extra(tmp_path: Path):
     assert extra["horario"] == "9-18" and "instagram" in extra
 
 
+def test_juntar_extra_aceita_nan_float_dict_str():
+    assert esquema._juntar_extra(float("nan"), None) is None
+    assert esquema._juntar_extra(None, 3.14) is None
+    assert json.loads(esquema._juntar_extra({"a": 1}, '{"b": 2}')) == {"a": 1, "b": 2}
+    assert json.loads(esquema._juntar_extra('{"x": 1}', float("nan"))) == {"x": 1}
+    # Merge real com NaN na coluna extra (crash do AC).
+    a = esquema.normalizar(
+        pd.DataFrame(
+            [{"cnpj": "11222333000181", "site": None, "sancao": False, "divida": False, "nota_faixa": 0, "redes": False, "cardapio": False, "extra": None}]
+        )
+    )
+    a.loc[0, "extra"] = float("nan")
+    b = esquema.normalizar(
+        pd.DataFrame(
+            [{"cnpj": "11222333000181", "site": None, "sancao": True, "divida": False, "nota_faixa": 0, "redes": False, "cardapio": False, "extra": {"nota": 4.2}}]
+        )
+    )
+    m = esquema.mesclar_linhas(a, b)
+    assert bool(m.iloc[0]["sancao"])
+    assert json.loads(m.iloc[0]["extra"])["nota"] == 4.2
+
+
 def test_dominio_email_ignora_gratuito():
     assert b_sites.dominio_do_email("a@gmail.com") is None
     assert b_sites.dominio_do_email("vendas@padaria.com.br") == "padaria.com.br"
@@ -76,6 +98,57 @@ def test_enriquecer_sites_baixa_html_e_conta_stats(monkeypatch):
     assert len(out) >= 1 or stats["com_extra"] >= 0
 
 
+def test_c_reusa_html_de_b_e_cai_no_groq(monkeypatch):
+    import requests
+
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyDummyKey12345678901234567890ab")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_dummy_groq_key_for_test_only")
+
+    class FakeResp:
+        def __init__(self, status, payload):
+            self.status_code = status
+            self._payload = payload
+            self.text = json.dumps(payload) if isinstance(payload, dict) else str(payload)
+            self.headers = {"content-type": "application/json"}
+
+        def json(self):
+            return self._payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
+
+    chamadas = []
+
+    class S:
+        headers: dict = {}
+
+        def post(self, url, *a, **k):
+            chamadas.append({"url": url, "headers": dict(k.get("headers") or {})})
+            if "googleapis.com" in url:
+                # Gemini falha — deve cair no Groq
+                return FakeResp(429, {"error": {"message": "quota"}})
+            assert "api.groq.com" in url
+            return FakeResp(
+                200,
+                {"choices": [{"message": {"content": '{"cozinha": "brasileira", "cardapio": "sim"}'}}]},
+            )
+
+        def get(self, *a, **k):
+            raise AssertionError("não deve baixar — HTML já veio de B")
+
+    htmls = {"11222333000181": "<html>padaria</html>"}
+    df = pd.DataFrame([{"cnpj": "11222333000181", "site": "https://ja-tem.test"}])
+    out, stats = c_ia.enriquecer_sites(df, htmls, limite=1, sessao=S())  # type: ignore[arg-type]
+    assert stats["html_reusado"] == 1 and stats["html_baixado"] == 0
+    assert stats["respostas_ok"] >= 1
+    assert any("googleapis.com" in c["url"] for c in chamadas)
+    assert any("api.groq.com" in c["url"] for c in chamadas)
+    assert any(c["headers"].get("x-goog-api-key") for c in chamadas if "googleapis.com" in c["url"])
+    assert "key" not in (chamadas[0].get("url") or "")
+    assert len(out) == 1
+
+
 def test_nota_faixa():
     assert d_reputacao.nota_faixa(None) == 0
     assert d_reputacao.nota_faixa(5) == 7
@@ -90,17 +163,45 @@ def test_extrair_nota_maps_e_ra():
     assert ra and ra["nota_ra"] == 8.4 and ra["nota"] == 4.2
 
 
+def test_parse_nota_grounding_so_1_a_5():
+    assert d_reputacao._parse_nota_grounding('{"nota": 4.5, "avaliacoes": 10, "url": "https://maps.google.com/x"}')["nota"] == 4.5
+    assert d_reputacao._parse_nota_grounding('{"nota": 0.5}') is None
+    assert d_reputacao._parse_nota_grounding('{"nota": 9}') is None
+
+
 def test_d_autoteste_marca_quebrada_quando_scrape_off_sources_fail(monkeypatch):
     monkeypatch.setenv("SCRAPE_GOOGLE_MAPS", "true")
     monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "true")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("D_GEMINI_GROUNDING", "false")
 
     def vazio(*a, **k):
         return None
 
     monkeypatch.setattr(d_reputacao, "buscar_maps_agregado", vazio)
     monkeypatch.setattr(d_reputacao, "buscar_reclame_aqui", vazio)
+    monkeypatch.setattr(d_reputacao, "buscar_nota_gemini_grounding", vazio)
     df, stats = d_reputacao.enriquecer(pd.DataFrame([{"cnpj": "1", "razao": "X", "municipio_nome": "Y"}]), limite=1)
     assert stats["estado"] == "quebrada" and df.empty
+
+
+def test_ra_403_marca_bloqueado_sem_insistir(monkeypatch):
+    monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "true")
+
+    class R:
+        status_code = 403
+        text = "Forbidden"
+        url = "https://www.reclameaqui.com.br/empresa/x/"
+        content = b"Forbidden"
+
+    class S:
+        def get(self, *a, **k):
+            return R()
+
+    guarda = d_reputacao.GuardaFonte()
+    assert d_reputacao.buscar_reclame_aqui("X", "x", guarda, S()) is None  # type: ignore[arg-type]
+    assert "reclame_aqui" in guarda.paradas
+    assert any(e.get("bloqueio") == "bloqueado" for e in guarda.log)
 
 
 def test_prioridade_e_mesclar_arquivo(tmp_path: Path):

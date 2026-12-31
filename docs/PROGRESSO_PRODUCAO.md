@@ -24,7 +24,7 @@ Atualizado continuamente. Status: **feito** / **parcial** / **falta**.
 
 | Item | Status | Nota |
 |------|--------|------|
-| A–E + workflows + passada real limitada | feito | `docs/FASE-3-ENRIQUECIMENTO.md`; C: Gemini 2.5→Groq + log HTTP; D: log/fonte + autoteste Atacadão→`quebrada`; SCRAPE_* false até validar |
+| A–E + workflows + passada real limitada | feito | C: log/chamada+Groq+HTML B; D: Gemini google_search + RA bloqueado; merge NaN; Worker aceita `quebrada` |
 
 ## Fase 4 — Admin + produção
 

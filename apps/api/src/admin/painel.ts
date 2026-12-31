@@ -210,7 +210,7 @@ export function resumoDoDia(p: Painel): string {
   const n = (v: number) => v.toLocaleString("pt-BR");
   const hoje = p.negocio.por_dia.at(-1)!;
   const ontem = p.negocio.por_dia.at(-2) ?? hoje;
-  const parados = p.robos.filter((r) => r.estado === "erro" || r.estado === "bloqueada");
+  const parados = p.robos.filter((r) => r.estado === "erro" || r.estado === "bloqueada" || r.estado === "quebrada");
   const cotas = p.cotas.filter((c) => c.alerta);
   return [
     `Geo Market, resumo de ${ontem.dia.split("-").reverse().join("/")}`,
