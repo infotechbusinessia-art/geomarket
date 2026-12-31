@@ -3,25 +3,27 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 4173",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview --host 127.0.0.1 --port 4173",
-    "start": "node server.mjs",
+    "dev": "vite",
+    "build": "tsc && vite build && vite build --ssr src/estatico.tsx --outDir .ssr && node scripts/gerar-paginas.mjs",
     "test": "vitest run",
-    "typecheck": "tsc -b --pretty false"
+    "typecheck": "tsc",
+    "e2e": "node e2e/fluxo.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/figtree": "^6.0.1",
     "@infotech/core": "workspace:*",
-    "@infotech/mercado": "workspace:*",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.0"
+    "react-router-dom": "^6.28.0",
+    "read-excel-file": "^9.3.34"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
-    "@types/node": "^26.6.12",
     "@vitejs/plugin-react": "^4.3.4",
+    "axe-core": "^4.14.1",
+    "playwright-core": "1.66.1",
     "typescript": "^5.7.2",
     "vite": "^5.4.11",
     "vitest": "^2.1.8"

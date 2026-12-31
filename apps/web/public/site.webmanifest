@@ -1,0 +1,10 @@
+{
+  "name": "Info Tech BI Geo Market",
+  "short_name": "Geo Market",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#f5f7fb",
+  "theme_color": "#0f1b33",
+  "icons": [{ "src": "/icone.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
