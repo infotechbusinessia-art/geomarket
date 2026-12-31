@@ -82,6 +82,27 @@ def test_nota_faixa():
     assert d_reputacao.nota_faixa(2.5) == 4
 
 
+def test_extrair_nota_maps_e_ra():
+    html_maps = '{"rating": 4.2, "user_ratings_total": 128}'
+    assert d_reputacao.extrair_nota_maps(html_maps) == {"nota": 4.2, "avaliacoes": 128}
+    html_ra = '"finalScore": 8.4, "totalComplains": 90'
+    ra = d_reputacao.extrair_nota_ra(html_ra)
+    assert ra and ra["nota_ra"] == 8.4 and ra["nota"] == 4.2
+
+
+def test_d_autoteste_marca_quebrada_quando_scrape_off_sources_fail(monkeypatch):
+    monkeypatch.setenv("SCRAPE_GOOGLE_MAPS", "true")
+    monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "true")
+
+    def vazio(*a, **k):
+        return None
+
+    monkeypatch.setattr(d_reputacao, "buscar_maps_agregado", vazio)
+    monkeypatch.setattr(d_reputacao, "buscar_reclame_aqui", vazio)
+    df, stats = d_reputacao.enriquecer(pd.DataFrame([{"cnpj": "1", "razao": "X", "municipio_nome": "Y"}]), limite=1)
+    assert stats["estado"] == "quebrada" and df.empty
+
+
 def test_prioridade_e_mesclar_arquivo(tmp_path: Path):
     assert orquestra.prioridade(10, 30) > orquestra.prioridade(10, 0)
     p = tmp_path / "atual.parquet"

@@ -232,28 +232,62 @@ def rodar(
                 f" sem_html={stats_c.get('sem_html', 0)} html_baixado={stats_c.get('html_baixado', 0)}"
             )
             avisar(f)
-            resumo["C"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe, **{k: stats_c[k] for k in ("provedor", "chamadas_ia", "respostas_ok", "erros_ia", "sem_html", "html_baixado", "com_extra") if k in stats_c}}
+            resumo["C"] = {
+                "achados": f.achados,
+                "estado": f.estado,
+                "detalhe": f.detalhe,
+                **{
+                    k: stats_c[k]
+                    for k in (
+                        "provedor",
+                        "provedor_usado",
+                        "chamadas_ia",
+                        "respostas_ok",
+                        "erros_ia",
+                        "sem_html",
+                        "html_baixado",
+                        "com_extra",
+                        "ultimo_erro_ia",
+                        "gemini_http",
+                        "gemini_modelo",
+                        "groq_http",
+                    )
+                    if k in stats_c
+                },
+            }
 
     if "D" in pedidas:
         f = Frente("D", uf, fila=limite_d)
         ligadas = d_reputacao.fontes_ligadas()
-        if not any(ligadas.values()) or (not ligadas["google_maps"] and not ligadas["reclame_aqui"] and not ligadas["instagram"]):
-            # consumidor.gov sozinho não gera nota sem CSV local — marca desligada se scraping off
-            if not ligadas["google_maps"] and not ligadas["reclame_aqui"] and not ligadas["instagram"]:
-                f.estado, f.detalhe = "desligada", "SCRAPE_* off (respeitoso por padrão)"
-                avisar(f)
-                resumo["D"] = {"achados": 0, "estado": f.estado, "detalhe": f.detalhe}
-            else:
-                avisar(f)
+        if not ligadas["google_maps"] and not ligadas["reclame_aqui"] and not ligadas["instagram"]:
+            f.estado, f.detalhe = "desligada", "SCRAPE_* off (respeitoso por padrão)"
+            avisar(f)
+            resumo["D"] = {"achados": 0, "estado": f.estado, "detalhe": f.detalhe}
         elif not amostra.empty:
             avisar(f)
-            # Sem SCRAPE_GOOGLE_MAPS=true não chama a rede.
-            df = d_reputacao.enriquecer(amostra.head(limite_d), limite=limite_d)
-            partes.append(df)
-            f.feitos, f.achados, f.estado = limite_d, len(df), "ok"
-            f.detalhe = f"{len(df)} com nota"
+            df, stats_d = d_reputacao.enriquecer(amostra.head(limite_d), limite=limite_d)
+            if stats_d.get("estado") == "quebrada":
+                f.feitos, f.achados, f.estado = 0, 0, "quebrada"
+                f.detalhe = f"autoteste sem nota; bloqueios={stats_d.get('bloqueios')}"
+                f.erros = 1
+            else:
+                partes.append(df)
+                f.feitos, f.achados, f.estado = limite_d, len(df), "ok"
+                f.detalhe = (
+                    f"{len(df)} com nota; buscas={stats_d.get('buscas')} "
+                    f"achados={stats_d.get('achados_por_fonte')} bloqueios={stats_d.get('bloqueios')}"
+                )
             avisar(f)
-            resumo["D"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe}
+            resumo["D"] = {
+                "achados": f.achados,
+                "estado": f.estado,
+                "detalhe": f.detalhe,
+                "buscas": stats_d.get("buscas"),
+                "achados_por_fonte": stats_d.get("achados_por_fonte"),
+                "bloqueios": stats_d.get("bloqueios"),
+                "autoteste_ok": stats_d.get("autoteste_ok"),
+                "autoteste": stats_d.get("autoteste"),
+            }
 
     final = mesclar(atual, *partes)
     resumo["linhas"] = len(final)
