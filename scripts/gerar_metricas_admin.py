@@ -12,15 +12,16 @@ import csv
 import gzip
 import json
 import zipfile
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timezone
 from io import TextIOWrapper
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List, Tuple
 
 import pyarrow.parquet as pq
 import pyarrow as pa
 
+from scripts.gerar_dados_site import carregar_entregas
 from src.cnpj_etl.transformers.lgpd_filter import LGPDFilter
 
 
@@ -39,86 +40,82 @@ def load_vitrine(version_dir: Path) -> Any:
     return pa.concat_tables([pq.read_table(p) for p in parts]).to_pandas()
 
 
+def linhas_dos_zips(raw_month: Path, prefixo: str) -> Iterator[List[str]]:
+    """Percorre todos os ZIPs do tipo (a carga completa da Receita vem em 10 partes)."""
+    zips = sorted(raw_month.glob(f"{prefixo}*.zip"))
+    if not zips:
+        raise SystemExit(f"Nenhum {prefixo}*.zip em {raw_month}")
+    for caminho in zips:
+        with zipfile.ZipFile(caminho) as zf, zf.open(zf.namelist()[0]) as f:
+            for row in csv.reader(TextIOWrapper(f, encoding="latin-1"), delimiter=";"):
+                if row:
+                    yield row
+
+
+def classificar_ativos(
+    raw_month: Path, lgpd: LGPDFilter, uf: str | None
+) -> Iterator[Tuple[str, str, str, str]]:
+    """Gera (uf, município TOM, cnae, tipo) de cada estabelecimento ativo; tipo = mei | ei | pj."""
+    simples: Dict[str, Dict[str, str]] = {
+        row[0].strip(): {
+            "opcao_mei": row[4] if len(row) > 4 else "",
+            "data_exclusao_mei": row[6] if len(row) > 6 else "",
+        }
+        for row in linhas_dos_zips(raw_month, "Simples")
+    }
+    natureza = {
+        row[0].strip(): row[2] if len(row) > 2 else ""
+        for row in linhas_dos_zips(raw_month, "Empresas")
+    }
+    for row in linhas_dos_zips(raw_month, "Estabelecimentos"):
+        # Layout da Receita (base 0): situação=5, cnae=11, UF=19, município=20
+        if len(row) < 22 or row[5] != "02":
+            continue
+        row_uf = row[19].strip()
+        if uf and row_uf != uf:
+            continue
+        basico = row[0].strip()
+        if lgpd.is_mei(simples.get(basico)):
+            tipo = "mei"
+        elif lgpd.is_empresario_individual(natureza.get(basico, "")):
+            tipo = "ei"
+        else:
+            tipo = "pj"
+        yield row_uf, row[20].strip(), row[11] or "", tipo
+
+
 def count_raw_ativos(raw_month: Path, lgpd: LGPDFilter, uf: str | None) -> Dict[str, Any]:
-    """Conta ativos na amostra bruta (inclui MEI) para o painel Base."""
-    simples: Dict[str, Dict[str, str]] = {}
-    with zipfile.ZipFile(next(raw_month.glob("Simples*.zip"))) as zf:
-        with zf.open(zf.namelist()[0]) as f:
-            for row in csv.reader(TextIOWrapper(f, encoding="latin-1"), delimiter=";"):
-                if not row:
-                    continue
-                simples[row[0].strip()] = {
-                    "opcao_mei": row[4] if len(row) > 4 else "",
-                    "data_exclusao_mei": row[6] if len(row) > 6 else "",
-                }
-
-    empresas: Dict[str, str] = {}
-    with zipfile.ZipFile(next(raw_month.glob("Empresas*.zip"))) as zf:
-        with zf.open(zf.namelist()[0]) as f:
-            for row in csv.reader(TextIOWrapper(f, encoding="latin-1"), delimiter=";"):
-                if not row:
-                    continue
-                empresas[row[0].strip()] = row[2] if len(row) > 2 else ""
-
-    total_ativos = 0
-    mei = 0
-    ei = 0
-    pj = 0
+    """Conta ativos na carga bruta (inclui MEI) para o painel Base."""
+    tipos: Counter = Counter()
     by_uf: Counter = Counter()
     by_cnae2: Counter = Counter()
     by_mun: Counter = Counter()
-    c56_mei = 0
-    c56_vend = 0
-
-    with zipfile.ZipFile(next(raw_month.glob("Estabelecimentos*.zip"))) as zf:
-        with zf.open(zf.namelist()[0]) as f:
-            for row in csv.reader(TextIOWrapper(f, encoding="latin-1"), delimiter=";"):
-                if not row or len(row) < 22:
-                    continue
-                if row[5] != "02":  # ativo
-                    continue
-                # Layout Receita: UF=19, município=20 (0-based)
-                row_uf = (row[19] if len(row) > 19 else "").strip()
-                if uf and row_uf != uf:
-                    continue
-                cnae = row[11] or ""
-                c2 = cnae[:2]
-                basico = row[0].strip()
-                mun = (row[20] if len(row) > 20 else "").strip()
-                total_ativos += 1
-                by_uf[row_uf] += 1
-                by_cnae2[c2] += 1
-                by_mun[mun] += 1
-                is_mei = lgpd.is_mei(simples.get(basico))
-                natureza = empresas.get(basico, "")
-                is_ei = (not is_mei) and lgpd.is_empresario_individual(natureza)
-                if is_mei:
-                    mei += 1
-                    if c2 == "56":
-                        c56_mei += 1
-                elif is_ei:
-                    ei += 1
-                    if c2 == "56":
-                        c56_vend += 1
-                else:
-                    pj += 1
-                    if c2 == "56":
-                        c56_vend += 1
-
+    alimentacao: Counter = Counter()
+    for row_uf, mun, cnae, tipo in classificar_ativos(raw_month, lgpd, uf):
+        tipos[tipo] += 1
+        by_uf[row_uf] += 1
+        by_cnae2[cnae[:2]] += 1
+        by_mun[mun] += 1
+        if cnae[:2] == "56":
+            alimentacao[tipo] += 1
     return {
-        "ativos_processados": total_ativos,
-        "mei_excluidos": mei,
-        "empresario_individual": ei,
-        "pj": pj,
-        "vendaveis": ei + pj,
+        "ativos_processados": sum(tipos.values()),
+        "mei_excluidos": tipos["mei"],
+        "empresario_individual": tipos["ei"],
+        "pj": tipos["pj"],
+        "vendaveis": tipos["ei"] + tipos["pj"],
         "por_uf": dict(by_uf.most_common(30)),
         "por_cnae2": dict(by_cnae2.most_common(40)),
         "por_municipio_top": dict(by_mun.most_common(20)),
-        "food_service_cnae56": {"vendaveis": c56_vend, "mei": c56_mei, "ativos": c56_vend + c56_mei},
+        "food_service_cnae56": {
+            "vendaveis": alimentacao["ei"] + alimentacao["pj"],
+            "mei": alimentacao["mei"],
+            "ativos": sum(alimentacao.values()),
+        },
     }
 
 
-def coverage_from_vitrine(df) -> Dict[str, Any]:
+def coverage_from_vitrine(df, entregas: List[Dict[str, Any]]) -> Dict[str, Any]:
     n = len(df)
     def pct(k: int) -> float:
         return round(100.0 * k / n, 2) if n else 0.0
@@ -133,12 +130,17 @@ def coverage_from_vitrine(df) -> Dict[str, Any]:
     completo = int(((niveis & 2) == 2).sum()) if n else 0
     vertical = int(((niveis & 4) == 4).sum()) if n else 0
 
+    com_telefone = sum(1 for e in entregas if e["telefone_ok"])
+    com_email = sum(1 for e in entregas if e["email_ok"])
+
     # Enriquecimentos ainda não no pipeline → 0 explícito
     not_impl = {"count": 0, "pct": 0.0, "status": "nao_implementado"}
 
     campos = {
-        "coordenada": {"count": with_coord, "pct": pct(with_coord), "status": "parcial_sintetica", "precisao": "lat3/lon3 ~100m PJ; centroide EI"},
+        "coordenada": {"count": with_coord, "pct": pct(with_coord), "status": "ok" if with_coord else "nao_implementado"},
         "bairro": {"count": with_bairro, "pct": pct(with_bairro), "status": "ok"},
+        "telefone_informado": {"count": com_telefone, "pct": pct(com_telefone), "status": "sem_validacao"},
+        "email_informado": {"count": com_email, "pct": pct(com_email), "status": "sem_validacao"},
         "telefone_valido": dict(not_impl),
         "telefone_fixo": dict(not_impl),
         "telefone_celular": dict(not_impl),
@@ -147,7 +149,8 @@ def coverage_from_vitrine(df) -> Dict[str, Any]:
         "contador_marcado": dict(not_impl),
         "site_ativo": dict(not_impl),
         "tecnologia": dict(not_impl),
-        "score": {"count": n, "pct": pct(n) if n else 0.0, "status": "ok_basico"},
+        # O publicador ainda grava 70 para todos: não é um score calculado.
+        "score": dict(not_impl),
         "pgfn": dict(not_impl),
         "ceis_cnep": dict(not_impl),
         "vertical": dict(not_impl),
@@ -171,10 +174,6 @@ def coverage_from_vitrine(df) -> Dict[str, Any]:
     }
 
 
-def seo_count(public_root: Path) -> int:
-    return len(list((public_root / "seo").rglob("*.html"))) if (public_root / "seo").exists() else 0
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="2026-11-real")
@@ -196,7 +195,7 @@ def main() -> int:
 
     df = load_vitrine(version_dir)
     base = count_raw_ativos(raw_month, lgpd, args.uf)
-    cobertura = coverage_from_vitrine(df)
+    cobertura = coverage_from_vitrine(df, carregar_entregas(args.version))
 
     # série: um ponto = esta carga (histórico começa aqui)
     now = datetime.now(timezone.utc).isoformat()
@@ -206,7 +205,7 @@ def main() -> int:
         "tempo_s": summary.get("elapsed_seconds"),
         "linhas_vendaveis": summary.get("leads_vitrine") or cobertura["leads_vitrine"],
         "mei_agregados": summary.get("mei_agregados") or base["mei_excluidos"],
-        "portas": summary.get("portas") or {"mei_zero": "verde", "pessoa_natural": "verde"},
+        "portas": summary.get("portas") or {"mei_zero": "nao_verificado", "pessoa_natural": "nao_verificado"},
         "arquivos": summary.get("arquivos"),
         "max_file_bytes": summary.get("max_file_bytes"),
     }
@@ -235,52 +234,27 @@ def main() -> int:
         "carga": {
             "versao": args.version,
             "fonte": "Receita Federal — amostra SP",
-            "publicado_em": summary.get("month") and now,
-            "uf_filtro": args.uf,
+                        "uf_filtro": args.uf,
             "receita_competencia": args.version.replace("-real", ""),
         },
         "base": base,
         "cobertura": cobertura,
         "evolucao": {
             "coberturas_diarias": [
-                {"dia": now[:10], "coordenada_pct": cobertura["campos"]["coordenada"]["pct"], "score_pct": cobertura["campos"]["score"]["pct"], "essencial_pct": cobertura["niveis"]["essencial"]["pct"]}
+                {"dia": now[:10], "telefone_pct": cobertura["campos"]["telefone_informado"]["pct"], "email_pct": cobertura["campos"]["email_informado"]["pct"], "essencial_pct": cobertura["niveis"]["essencial"]["pct"]}
             ],
             "fila": [dict(fila, dia=now[:10])],
             "cargas": [carga_evento],
         },
+        # Consumo, cotas, usuários e vendas vêm do D1 na hora da consulta (apps/api/src/admin).
         "saude": {
-            "workflow_mensal": {"status": "local_ok", "ultima_execucao": now, "runner": "local/scripts"},
+            "workflow_mensal": {
+                "status": "nunca_executado",
+                "ultima_execucao": None,
+                "nota": "Esta carga foi gerada manualmente a partir dos ZIPs da amostra",
+            },
             "fontes": fontes,
-            "workers_ai": {
-                "neurons_usados_hoje": 0,
-                "teto_conta": 10000,
-                "fracao_geomarket": 0.15,
-                "teto_geomarket": 1500,
-                "account_soft_limit": 0.7,
-                "fail_closed_sem_analytics": True,
-                "corte_ativo": False,
-            },
-            "cotas_free_nota": "Contadores próprios Geo Market (máx 20% Free); uso CF da conta via analytics só após deploy",
-            "cotas_free": {"requisicoes": 0, "kv": 0, "d1_leituras": 0, "d1_escritas": 0, "r2_ops": 0},
-            "travas": {
-                "ai_geomarket_pct": 15,
-                "ai_account_soft_pct": 70,
-                "ai_fail_closed": True,
-                "servicos_pct": 20,
-                "prefixo": "geomarket-",
-            },
         },
-        "negocio": {
-            "usuarios": 1,
-            "creditos_vendidos_pix_simulado": 0,
-            "leads_entregues": 0,
-            "buscas": [],
-            "buscas_sem_resultado": [],
-            "ia_perguntas_hoje": 0,
-            "ia_limite_dia": 5,
-            "nota": "Negócio preenchido em runtime pelo Worker/D1; snapshot inicial zerado",
-        },
-        "seo_paginas": seo_count(public),
         "portas": carga_evento["portas"],
     }
 
@@ -295,7 +269,6 @@ def main() -> int:
         "mei": base["mei_excluidos"],
         "vitrine": cobertura["leads_vitrine"],
         "cnae56_vend": base["food_service_cnae56"]["vendaveis"],
-        "seo": metrics["seo_paginas"],
     }, ensure_ascii=False, indent=2))
     return 0
 

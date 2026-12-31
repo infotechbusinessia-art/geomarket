@@ -8,7 +8,9 @@ Layout (seção 5.0 do plano):
   v/{AAAA-MM}/mercado/cubo_estab/uf={UF}.json.gz
   v/{AAAA-MM}/manifest.json
   current.json
-  seo/{uf}/{municipio}/{segmento}.html
+
+As páginas de cidade são geradas pelo build do portal (apps/web), a partir das
+contagens agregadas de scripts/gerar_dados_site.py.
 """
 
 from __future__ import annotations
@@ -89,6 +91,8 @@ class PublicArtifactsPublisher:
             "arquivos": [],
             "max_file_bytes": 0,
         }
+        # Dados completos de entrega. Privados: nunca gravar em output_dir (público).
+        self.entregas: List[Dict[str, Any]] = []
 
     def publish_from_rows(
         self,
@@ -105,7 +109,6 @@ class PublicArtifactsPublisher:
         vitrine_rows, blob_index = self._build_vitrine_and_blobs(vendaveis)
         self._write_cubo(vitrine_rows)
         self._write_mercado_cubo(agregados_mercado or self._fallback_mercado(vendaveis))
-        self._write_seo_pages(vitrine_rows)
         manifest = self._write_manifest(vitrine_rows)
         self._write_current(manifest)
         return {
@@ -157,11 +160,13 @@ class PublicArtifactsPublisher:
                 "cnpj_mascara": _mask_cnpj(cnpj),
                 "nome_mascara": _mask_nome(fantasia, pessoa_natural),
                 "uf": uf,
+                # Código TOM/SIAFI da Receita, apesar do nome (o IBGE usa outra numeração).
                 "municipio_ibge": int(raw.get("municipio") or 0) if str(raw.get("municipio") or "").isdigit() else 0,
                 "bairro": raw.get("bairro") or "",
                 "setor": raw.get("setor") or f"SETOR-{uf}-{raw.get('bairro', 'X')[:8]}",
-                "lat3": float(raw.get("lat3") or (-23.550 if pessoa_natural else -23.551)),
-                "lon3": float(raw.get("lon3") or (-46.633 if pessoa_natural else -46.634)),
+                # Sem geocodificação o campo fica vazio: um valor padrão viraria um ponto falso no mapa.
+                "lat3": float(raw["lat3"]) if raw.get("lat3") else None,
+                "lon3": float(raw["lon3"]) if raw.get("lon3") else None,
                 "cnae": cnae,
                 "porte": raw.get("porte_empresa") or raw.get("porte") or "05",
                 "natureza": raw.get("natureza_juridica") or raw.get("natureza") or "",
@@ -193,6 +198,17 @@ class PublicArtifactsPublisher:
                 "logradouro": raw.get("logradouro") or "",
                 "numero": "" if pessoa_natural else (raw.get("numero") or ""),
             }
+            self.entregas.append(
+                {
+                    **essencial,
+                    "lead_id": idx,
+                    "cnpj_completo": cnpj,
+                    "pessoa_natural": pessoa_natural,
+                    "porte": lead["porte"],
+                    "abertura": lead["abertura"],
+                    "matriz": lead["matriz"],
+                }
+            )
             payload = json.dumps(essencial, ensure_ascii=False).encode("utf-8")
             encrypted = _encrypt(
                 self.version_secret, self.version, idx, "essencial", payload
@@ -233,6 +249,9 @@ class PublicArtifactsPublisher:
             blob_dir.mkdir(parents=True, exist_ok=True)
 
             table = pa.Table.from_pylist(vitrine_part)
+            for coluna in ("lat3", "lon3"):
+                pos = table.schema.get_field_index(coluna)
+                table = table.set_column(pos, coluna, table[coluna].cast(pa.float64()))
             vit_path = vit_dir / "part-0.parquet"
             pq.write_table(table, vit_path, compression="zstd")
             blob_path = blob_dir / "part-0.bin"
@@ -323,45 +342,6 @@ class PublicArtifactsPublisher:
                     "path": str(out.relative_to(self.output_dir)),
                     "bytes": out.stat().st_size,
                     "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
-                }
-            )
-
-    def _write_seo_pages(self, vitrine: List[Dict[str, Any]]) -> None:
-        # Uma página pública por UF×segmento food service
-        counts: Dict[Tuple[str, str], int] = {}
-        for lead in vitrine:
-            if lead["cnae"][:2] != "56":
-                continue
-            key = (lead["uf"].lower(), "food-service")
-            counts[key] = counts.get(key, 0) + 1
-
-        for (uf, segmento), total in counts.items():
-            path = self.output_dir / "seo" / uf / "sao-paulo" / f"{segmento}.html"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            html = f"""<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="utf-8" />
-  <title>Info Tech BI Geo Market — {segmento} em São Paulo</title>
-  <meta name="description" content="Leads e potencial de mercado de {segmento} em SP. Fonte: Receita Federal {self.version}." />
-</head>
-<body>
-  <header><strong>Info Tech BI Geo Market</strong></header>
-  <main>
-    <h1>Food service em São Paulo</h1>
-    <p>Compradores vendáveis (sem MEI) nesta carga: <strong>{total}</strong>.</p>
-    <p>Fonte: Receita Federal · competência {self.version} · MEI excluído da lista vendável.</p>
-    <p><a href="/">Abrir o mapa</a></p>
-  </main>
-</body>
-</html>
-"""
-            path.write_text(html, encoding="utf-8")
-            self.stats["arquivos"].append(
-                {
-                    "path": str(path.relative_to(self.output_dir)),
-                    "bytes": path.stat().st_size,
-                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                 }
             )
 

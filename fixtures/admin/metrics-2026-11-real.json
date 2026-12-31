@@ -1,10 +1,9 @@
 {
   "schema": 1,
-  "gerado_em": "2026-12-30T22:20:51.197158+00:00",
+  "gerado_em": "2026-12-31T00:33:26.502154+00:00",
   "carga": {
     "versao": "2026-11-real",
     "fonte": "Receita Federal — amostra SP",
-    "publicado_em": "2026-12-30T22:20:51.197158+00:00",
     "uf_filtro": "SP",
     "receita_competencia": "2026-11"
   },
@@ -107,15 +106,24 @@
     },
     "campos": {
       "coordenada": {
-        "count": 2661,
-        "pct": 100.0,
-        "status": "parcial_sintetica",
-        "precisao": "lat3/lon3 ~100m PJ; centroide EI"
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
       },
       "bairro": {
         "count": 2661,
         "pct": 100.0,
         "status": "ok"
+      },
+      "telefone_informado": {
+        "count": 1447,
+        "pct": 54.38,
+        "status": "sem_validacao"
+      },
+      "email_informado": {
+        "count": 1291,
+        "pct": 48.52,
+        "status": "sem_validacao"
       },
       "telefone_valido": {
         "count": 0,
@@ -158,9 +166,9 @@
         "status": "nao_implementado"
       },
       "score": {
-        "count": 2661,
-        "pct": 100.0,
-        "status": "ok_basico"
+        "count": 0,
+        "pct": 0.0,
+        "status": "nao_implementado"
       },
       "pgfn": {
         "count": 0,
@@ -207,9 +215,9 @@
   "evolucao": {
     "coberturas_diarias": [
       {
-        "dia": "2026-12-30",
-        "coordenada_pct": 100.0,
-        "score_pct": 100.0,
+        "dia": "2026-12-31",
+        "telefone_pct": 54.38,
+        "email_pct": 48.52,
         "essencial_pct": 100.0
       }
     ],
@@ -220,14 +228,14 @@
         "erro": 0,
         "idade_media_dias": null,
         "nota": "Fila de enrichers Completo/Vertical ainda sem jobs persistidos nesta carga",
-        "dia": "2026-12-30"
+        "dia": "2026-12-31"
       }
     ],
     "cargas": [
       {
-        "em": "2026-12-30T22:20:51.197158+00:00",
+        "em": "2026-12-31T00:33:26.502154+00:00",
         "versao": "2026-11-real",
-        "tempo_s": 4.286,
+        "tempo_s": 4.49,
         "linhas_vendaveis": 2661,
         "mei_agregados": 104,
         "portas": {
@@ -235,16 +243,16 @@
           "pessoa_natural": "verde",
           "tamanho_max_mb": 0.183
         },
-        "arquivos": 141,
+        "arquivos": 140,
         "max_file_bytes": 191672
       }
     ]
   },
   "saude": {
     "workflow_mensal": {
-      "status": "local_ok",
-      "ultima_execucao": "2026-12-30T22:20:51.197158+00:00",
-      "runner": "local/scripts"
+      "status": "nunca_executado",
+      "ultima_execucao": null,
+      "nota": "Esta carga foi gerada manualmente a partir dos ZIPs da amostra"
     },
     "fontes": {
       "consumidor_gov": {
@@ -293,43 +301,8 @@
         "limite_diario_usado": 0,
         "limite_diario": 30
       }
-    },
-    "workers_ai": {
-      "neurons_usados_hoje": 0,
-      "teto_conta": 10000,
-      "fracao_geomarket": 0.15,
-      "teto_geomarket": 1500,
-      "account_soft_limit": 0.7,
-      "fail_closed_sem_analytics": true,
-      "corte_ativo": false
-    },
-    "cotas_free_nota": "Contadores próprios Geo Market (máx 20% Free); uso CF da conta via analytics só após deploy",
-    "cotas_free": {
-      "requisicoes": 0,
-      "kv": 0,
-      "d1_leituras": 0,
-      "d1_escritas": 0,
-      "r2_ops": 0
-    },
-    "travas": {
-      "ai_geomarket_pct": 15,
-      "ai_account_soft_pct": 70,
-      "ai_fail_closed": true,
-      "servicos_pct": 20,
-      "prefixo": "geomarket-"
     }
   },
-  "negocio": {
-    "usuarios": 1,
-    "creditos_vendidos_pix_simulado": 0,
-    "leads_entregues": 0,
-    "buscas": [],
-    "buscas_sem_resultado": [],
-    "ia_perguntas_hoje": 0,
-    "ia_limite_dia": 5,
-    "nota": "Negócio preenchido em runtime pelo Worker/D1; snapshot inicial zerado"
-  },
-  "seo_paginas": 353,
   "portas": {
     "mei_zero": "verde",
     "pessoa_natural": "verde",

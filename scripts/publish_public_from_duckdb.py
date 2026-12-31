@@ -83,6 +83,7 @@ def collect_vendaveis_and_mercado(
         FROM estabelecimentos e
         JOIN empresas emp ON e.cnpj_basico = emp.cnpj_basico
         LEFT JOIN simples s ON e.cnpj_basico = s.cnpj_basico
+        ORDER BY e.cnpj_completo
         """
     ).fetchdf().to_dict(orient="records")
 
@@ -162,6 +163,7 @@ def main() -> int:
     parser.add_argument("--raw-dir", default=str(ROOT / "fixtures" / "receita"))
     parser.add_argument("--processed-dir", default=str(ROOT / "data" / "public"))
     parser.add_argument("--cache-dir", default=str(ROOT / "data" / "cache"))
+    parser.add_argument("--private-dir", default=str(ROOT / "data" / "private"))
     parser.add_argument("--uf", default="SP")
     parser.add_argument("--cnae-divisao", default=None)
     parser.add_argument("--max-memory-mb", type=int, default=2048)
@@ -229,6 +231,13 @@ def main() -> int:
     }
     summary_path = public_dir / "v" / args.month / "publish_summary.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Dados completos de entrega: fora de data/public, usados só para montar a carga do D1.
+    private_dir = Path(args.private_dir) / args.month
+    private_dir.mkdir(parents=True, exist_ok=True)
+    (private_dir / "entrega.json").write_text(
+        json.dumps(publisher.entregas, ensure_ascii=False), encoding="utf-8"
+    )
+
     # Segredo de versão só para dev local — NÃO commitado (vai para .gitignore via data/)
     secret_path = public_dir / "v" / args.month / ".version_secret"
     secret_path.write_text(result["version_secret_hex"], encoding="utf-8")
