@@ -103,6 +103,9 @@ def main() -> None:
     (out / "wrangler.staging.toml").write_text(staging, encoding="utf-8")
 
     shutil.copyfile(API / "schema.sql", out / "sql/schema.sql")
+    sql_extra = API / "sql"
+    for nome in ("reset.sql", "schema.versao"):
+        shutil.copyfile(sql_extra / nome, out / "sql" / nome)
     # Contatos ficam nos arquivos (assets/privado ou GitHub). D1 só schema operacional.
     stamp = f"brasil-{args.version}-schema"
     (out / "sql" / "carga.sql").write_text(

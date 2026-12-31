@@ -103,10 +103,10 @@ async function situacao(conta) {
 }
 
 /** O token chega ao wrangler só pelo ambiente deste processo; segredos vão pela entrada padrão. */
-function wrangler(args, { conta, entrada, silencioso = false } = {}) {
+function wrangler(args, { conta, entrada, silencioso = false, tolerarFalha = false } = {}) {
   const r = spawnSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args], {
     input: entrada,
-    stdio: [entrada === undefined ? "ignore" : "pipe", silencioso ? "pipe" : "inherit", "inherit"],
+    stdio: [entrada === undefined ? "ignore" : "pipe", silencioso ? "pipe" : "inherit", silencioso ? "pipe" : "inherit"],
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     env: {
@@ -115,7 +115,10 @@ function wrangler(args, { conta, entrada, silencioso = false } = {}) {
       ...(conta && { CLOUDFLARE_ACCOUNT_ID: conta.id }),
     },
   });
-  if (r.status !== 0) throw new Falha(`O comando "wrangler ${args.slice(0, 3).join(" ")}" falhou.`);
+  if (r.status !== 0) {
+    if (tolerarFalha) return r.stdout ?? r.stderr ?? "";
+    throw new Falha(`O comando "wrangler ${args.slice(0, 3).join(" ")}" falhou.`);
+  }
   return r.stdout ?? "";
 }
 
@@ -124,11 +127,94 @@ function garantirWrangler() {
   if (spawnSync("npm", ["ci"], { stdio: "inherit" }).status !== 0) throw new Falha("npm ci falhou.");
 }
 
-/** Schema sempre (não apaga nada); a carga só quando o arquivo é diferente da que está no banco. */
+/** Colunas que o código atual exige. CREATE IF NOT EXISTS não corrige tabelas velhas. */
+const COLUNAS_CRITICAS = {
+  pedido: ["id", "conta_id", "seq", "versao", "itens_json", "etiquetas", "niveis", "qtd", "creditos"],
+  sessao: ["token_hash", "conta_id", "expira_em"],
+  acesso: ["conta_id", "codigo_hash"],
+  conta: ["id", "criada_em"],
+  optout: ["cnpj", "pedido_em", "canal"],
+  schema_meta: ["versao", "aplicada_em"],
+};
+
+/** Lê a versão esperada do pacote (sql/schema.versao). */
+export function versaoDoSchema() {
+  return readFileSync("sql/schema.versao", "utf8").trim();
+}
+
+/** Extrai nomes de coluna de um JSON do wrangler d1 execute --json (PRAGMA table_info). */
+export function colunasDoPragma(saidaJson) {
+  try {
+    const bruto = JSON.parse(saidaJson);
+    const resultados = Array.isArray(bruto) ? bruto : [bruto];
+    const nomes = new Set();
+    for (const bloco of resultados) {
+      for (const r of bloco.results ?? bloco.result ?? []) {
+        if (r.name) nomes.add(r.name);
+      }
+    }
+    return [...nomes];
+  } catch {
+    return [];
+  }
+}
+
+/** true se falta tabela/coluna crítica ou a versão gravada é outra. */
+export function schemaDesatualizado({ versaoGravada, esperada, colunasPorTabela, forcar = false }) {
+  if (forcar) return true;
+  if (!versaoGravada || versaoGravada !== esperada) return true;
+  for (const [tabela, precisas] of Object.entries(COLUNAS_CRITICAS)) {
+    const tem = new Set(colunasPorTabela[tabela] ?? []);
+    if (precisas.some((c) => !tem.has(c))) return true;
+  }
+  return false;
+}
+
+/** Schema versionado: se divergir, reset + recreate (banco de teste pode zerar). Depois a carga/impressão. */
 function prepararBanco(onde, opcoes) {
   const d1 = (...args) => ["d1", "execute", BANCO, onde, "--yes", ...args, ...opcoes.config];
-  console.log("\nSchema do banco");
+  const esperada = versaoDoSchema();
+  const forcar = process.env.RESET_D1 === "1";
+
+  const meta = wrangler(d1("--json", "--command", "SELECT versao FROM schema_meta WHERE id = 1"), {
+    ...opcoes,
+    silencioso: true,
+    tolerarFalha: true,
+  });
+  let versaoGravada = "";
+  const m = meta.match(/"versao"\s*:\s*"([^"]+)"/);
+  if (m) versaoGravada = m[1];
+
+  const colunasPorTabela = {};
+  for (const tabela of Object.keys(COLUNAS_CRITICAS)) {
+    const saida = wrangler(d1("--json", "--command", `PRAGMA table_info(${tabela})`), {
+      ...opcoes,
+      silencioso: true,
+      tolerarFalha: true,
+    });
+    colunasPorTabela[tabela] = colunasDoPragma(saida);
+  }
+
+  if (schemaDesatualizado({ versaoGravada, esperada, colunasPorTabela, forcar })) {
+    console.log(
+      `\nSchema D1 desatualizado (banco=${versaoGravada || "vazio"}; pacote=${esperada}${forcar ? "; RESET_D1=1" : ""}).`,
+    );
+    console.log("Recriando tabelas (dados de conta/compra de teste serão apagados).");
+    wrangler(d1("--file", "sql/reset.sql"), { ...opcoes, silencioso: true });
+  } else {
+    console.log(`\nSchema D1 ${esperada} já compatível.`);
+  }
+
+  console.log("Aplicando schema.sql");
   wrangler(d1("--file", "sql/schema.sql"), { ...opcoes, silencioso: true });
+  wrangler(
+    d1(
+      "--command",
+      `INSERT INTO schema_meta (id, versao, aplicada_em) VALUES (1, '${esperada}', unixepoch())
+       ON CONFLICT(id) DO UPDATE SET versao = excluded.versao, aplicada_em = excluded.aplicada_em`,
+    ),
+    { ...opcoes, silencioso: true },
+  );
 
   const nova = readFileSync("sql/carga.impressao", "utf8").trim();
   const atual = wrangler(d1("--json", "--command", "SELECT impressao FROM carga_aplicada"), {
@@ -171,8 +257,9 @@ Conta: ${conta.name}
 
 Será alterado:
   Worker ${WORKER}: ${s.worker ? "existe, recebe a nova versão" : "será criado"} (só em workers.dev)
-  D1 ${BANCO}: ${s.banco ? "existe, recebe tabelas novas e a carga se ela mudou" : "será criado"}
-  Segredos do Worker: MOCK_WEBHOOK_SECRET e ADMIN_BOOTSTRAP_CODE
+  D1 ${BANCO}: ${s.banco ? "existe; se o schema divergir, é recriado (apaga dados de teste) e recebe a carga" : "será criado"}
+  Segredos do Worker: MOCK_WEBHOOK_SECRET, ADMIN_BOOTSTRAP_CODE e GEOMARKET_DATA_KEY (se informado)
+  Schema esperado: ${existsSync("sql/schema.versao") ? readFileSync("sql/schema.versao", "utf8").trim() : "?"}
 
 Não será alterado:
   ${s.outros} Worker(s) sem o prefixo ${PREFIXO}

@@ -20,7 +20,8 @@ GEOMARKET_STAGING=1 CLOUDFLARE_API_TOKEN='…' GEOMARKET_DATA_KEY='…' ./deploy
 ## O que o `apply` faz
 
 1. Cria ou reaproveita o D1 (`geomarket-db` ou `-staging`).
-2. Aplica o schema (só cria o que falta). Contas, saldos, compras e opt-out são mantidos.
+2. Compara `sql/schema.versao` e colunas críticas com o banco. Se divergir (ou `RESET_D1=1`),
+   roda `sql/reset.sql` e recria — **apaga contas/compras de teste**. Schema compatível é preservado.
 3. Marca a impressão de schema Brasil (sem carga de leads no D1 — contatos ficam nos arquivos).
 4. Grava `MOCK_WEBHOOK_SECRET`, `ADMIN_BOOTSTRAP_CODE` e, se informado, `GEOMARKET_DATA_KEY`.
 5. Publica o Worker com o site (dados públicos; privado embutido ou via GitHub).

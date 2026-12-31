@@ -38,8 +38,9 @@ Atualizado continuamente. Status: **feito** / **parcial** / **falta**.
 
 | Item | Status | Nota |
 |------|--------|------|
-| plan/apply/smoke com dados BR | feito | Pacote `/tmp/geomarket-deploy.tar.gz`; smoke local 12/12 OK; `apply` na Cloudflare = dono |
-| Relatório final por item | feito | `docs/RELATORIO_FINAL_PRODUCAO.md` |
+| plan/apply/smoke com dados BR | feito | Partes 40 MB em `artifacts/deploy-parts/`; smoke 12/12; `apply` = dono |
+| Migração D1 no apply | feito | `schema.versao` + reset se colunas/versão divergirem |
+| Relatório final por item | feito | `docs/RELATORIO_FINAL_PRODUCAO.md` (totais BR/UF) |
 
 ## O que você precisa fazer (credenciais)
 

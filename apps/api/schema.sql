@@ -1,6 +1,13 @@
 -- Schema único do D1 geomarket-db: usado pelo deploy, pelo ambiente local e pelos testes.
--- As tabelas da carga (vitrine_lead, entrega_lead) são criadas por scripts/gerar_dados_site.py.
+-- Versão em sql/schema.versao: se divergir, o deploy.sh apaga (sql/reset.sql) e recria.
+-- CREATE TABLE IF NOT EXISTS sozinho NÃO altera colunas de tabelas antigas.
 PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS schema_meta (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  versao TEXT NOT NULL,
+  aplicada_em INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS conta (
   id TEXT PRIMARY KEY,
