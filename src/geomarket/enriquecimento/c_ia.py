@@ -13,7 +13,7 @@ import requests
 from .esquema import normalizar
 
 UA = "InfoTechBI-GeoMarketBot/0.1 (+https://geomarket; ia@infotech)"
-# AI Studio (plano grátis): 2.0-flash perdeu cota free; 2.5-flash ainda tem.
+# Fallbacks só se list_models falhar (nomes mudam; preferir descoberta via API).
 GEMINI_MODELOS = [
     os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
@@ -21,6 +21,7 @@ GEMINI_MODELOS = [
 ]
 GROQ_MODELO = "llama-3.1-8b-instant"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_TIMEOUT = float(os.environ.get("C_GEMINI_TIMEOUT", "90") or "90")
 
 
 def provedores() -> list[tuple[str, str]]:
@@ -47,6 +48,9 @@ def _redagir(texto: str, chave: str = "") -> str:
     t = re.sub(r"key=[0-9A-Za-z_\-]{8,}", "key=[REDACTED]", t)
     t = re.sub(r"AIza[0-9A-Za-z_\-]{20,}", "[REDACTED]", t)
     t = re.sub(r"Bearer\s+[0-9A-Za-z_\-\.]+", "Bearer [REDACTED]", t, flags=re.I)
+    # Evita vazar e-mail/telefone acidental no trecho de log.
+    t = re.sub(r"[\w.+-]+@[\w.-]+\.\w+", "[email]", t)
+    t = re.sub(r"\b(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)?\d{4,5}[-\s]?\d{4}\b", "[tel]", t)
     return t[:180].replace("\n", " ")
 
 
@@ -57,6 +61,14 @@ def _log_ia(ia: str, modelo: str, http_status: int | None, erro: str = "") -> No
             {"ia": ia, "modelo": modelo, "http_status": http_status, "erro": _redagir(erro)[:120]},
             ensure_ascii=False,
         ),
+        flush=True,
+    )
+
+
+def _log_nao_parseada(ia: str, modelo: str, bruto: str) -> None:
+    trecho = _redagir((bruto or "").replace("\n", " "))[:150]
+    print(
+        json.dumps({"ia": ia, "modelo": modelo, "parse": "falhou", "trecho": trecho}, ensure_ascii=False),
         flush=True,
     )
 
@@ -87,7 +99,8 @@ def modelos_gemini(chave: str = "") -> list[str]:
     try:
         r = requests.get(
             "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
-            headers={"x-goog-api-key": chave}, timeout=20,
+            headers={"x-goog-api-key": chave},
+            timeout=20,
         )
         _log_ia("gemini", "list_models", r.status_code, "" if r.ok else r.text)
         if r.ok:
@@ -101,14 +114,18 @@ def modelos_gemini(chave: str = "") -> list[str]:
                 achados.append(nome)
     except (requests.RequestException, ValueError) as e:
         _log_ia("gemini", "list_models", None, f"{type(e).__name__}: {e}")
-    # estáveis primeiro, versão maior primeiro, lite por último
     achados.sort(key=lambda n: ("preview" in n, "lite" in n, -_versao(n), "latest" not in n))
     out = list(dict.fromkeys(([fixo] if fixo else []) + achados[:4] + GEMINI_MODELOS))
     _CACHE_MODELOS["gemini"] = out
     return out
 
 
-GROQ_PREFERIDOS = ["llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b", "llama-3.1-8b-instant"]
+GROQ_PREFERIDOS = [
+    "llama-3.3-70b-versatile",
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b",
+    "llama-3.1-8b-instant",
+]
 
 
 def modelo_groq(chave: str = "") -> str:
@@ -119,7 +136,8 @@ def modelo_groq(chave: str = "") -> str:
     try:
         r = requests.get(
             "https://api.groq.com/openai/v1/models",
-            headers={"Authorization": f"Bearer {chave or _chave_groq()}"}, timeout=20,
+            headers={"Authorization": f"Bearer {chave or _chave_groq()}"},
+            timeout=20,
         )
         _log_ia("groq", "list_models", r.status_code, "" if r.ok else r.text)
         if r.ok:
@@ -127,15 +145,138 @@ def modelo_groq(chave: str = "") -> str:
     except (requests.RequestException, ValueError) as e:
         _log_ia("groq", "list_models", None, f"{type(e).__name__}: {e}")
     escolhido = fixo or next((m for m in GROQ_PREFERIDOS if m in ids), None) or next(
-        (m for m in ids if re.search(r"llama|gpt-oss|qwen|gemma", m) and not re.search(r"guard|whisper|tts|prompt", m)),
+        (
+            m
+            for m in ids
+            if re.search(r"llama|gpt-oss|qwen|gemma", m) and not re.search(r"guard|whisper|tts|prompt|compound", m)
+        ),
         GROQ_PREFERIDOS[0],
     )
     _CACHE_MODELOS["groq"] = [escolhido]
     return escolhido
 
 
+def primeiro_objeto_json(texto: str) -> Any | None:
+    """Extrai o primeiro valor JSON balanceado (objeto/array), ignorando markdown/texto ao redor."""
+    if not texto:
+        return None
+    s = texto.strip()
+    # Remove cercas ```json ... ```
+    s = re.sub(r"^```(?:json|JSON)?\s*", "", s)
+    s = re.sub(r"\s*```$", "", s)
+    s = s.strip()
+    # Atalho: JSON puro
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        pass
+    # Procura primeiro { ou [
+    for i, ch in enumerate(s):
+        if ch not in "{[":
+            continue
+        abre, fecha = ("{", "}") if ch == "{" else ("[", "]")
+        nivel = 0
+        em_str = False
+        esc = False
+        for j in range(i, len(s)):
+            c = s[j]
+            if em_str:
+                if esc:
+                    esc = False
+                elif c == "\\":
+                    esc = True
+                elif c == '"':
+                    em_str = False
+                continue
+            if c == '"':
+                em_str = True
+                continue
+            if c == abre:
+                nivel += 1
+            elif c == fecha:
+                nivel -= 1
+                if nivel == 0:
+                    trecho = s[i : j + 1]
+                    try:
+                        return json.loads(trecho)
+                    except json.JSONDecodeError:
+                        break
+        # tentou a partir deste {/[ — segue procurando
+    return None
+
+
+def _achatar_extra(d: dict[str, Any]) -> dict[str, Any]:
+    """Mantém só agregados escalares (e listas simples → string)."""
+    # Desembrulha wrappers comuns
+    for wrap in ("data", "result", "resultado", "extra", "output", "response"):
+        if set(d.keys()) <= {wrap} and isinstance(d.get(wrap), dict):
+            d = d[wrap]
+            break
+    out: dict[str, Any] = {}
+    for k, v in d.items():
+        if v is None or v == "" or v == []:
+            continue
+        if isinstance(v, bool):
+            out[k] = v
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = v
+        elif isinstance(v, str) and v.strip():
+            out[k] = v.strip()[:500]
+        elif isinstance(v, list) and v:
+            if all(isinstance(x, (str, int, float, bool)) for x in v[:12]):
+                out[k] = ", ".join(str(x) for x in v[:12])
+            else:
+                out[k] = json.dumps(v[:8], ensure_ascii=False)[:400]
+        elif isinstance(v, dict) and v:
+            # um nível: junta chave=valor
+            parts = []
+            for sk, sv in list(v.items())[:8]:
+                if isinstance(sv, (str, int, float, bool)):
+                    parts.append(f"{sk}={sv}")
+            if parts:
+                out[k] = "; ".join(parts)[:400]
+    return out
+
+
+def _parse_json(bruto: Any) -> dict[str, Any]:
+    """Parse robusto: markdown, texto ao redor, reasoning, listas/bools."""
+    if isinstance(bruto, dict):
+        return _achatar_extra(bruto)
+    if bruto is None:
+        return {}
+    if not isinstance(bruto, str):
+        bruto = str(bruto)
+    obj = primeiro_objeto_json(bruto)
+    if isinstance(obj, dict):
+        return _achatar_extra(obj)
+    if isinstance(obj, list) and obj and isinstance(obj[0], dict):
+        return _achatar_extra(obj[0])
+    return {}
+
+
+def _texto_mensagem_groq(msg: dict[str, Any]) -> str:
+    """Groq/gpt-oss: content, reasoning, ou partes."""
+    if not isinstance(msg, dict):
+        return str(msg or "")
+    partes: list[str] = []
+    content = msg.get("content")
+    if isinstance(content, str) and content.strip():
+        partes.append(content)
+    elif isinstance(content, list):
+        for p in content:
+            if isinstance(p, dict) and p.get("text"):
+                partes.append(str(p["text"]))
+            elif isinstance(p, str):
+                partes.append(p)
+    for chave in ("reasoning", "reasoning_content", "refusal"):
+        v = msg.get(chave)
+        if isinstance(v, str) and v.strip() and ("{" in v):
+            partes.append(v)
+    return "\n".join(partes)
+
+
 def _chamar_gemini(s: requests.Session, chave: str, prompt: str, stats: dict[str, Any] | None) -> str:
-    """Tenta modelos Gemini; loga cada HTTP. Chave só no header x-goog-api-key."""
+    """Tenta modelos Gemini; JSON via responseMimeType; timeout 90s; sem tools."""
     ultimo = "sem tentativa"
     modelos = modelos_gemini(chave)
     for modelo in modelos:
@@ -148,8 +289,14 @@ def _chamar_gemini(s: requests.Session, chave: str, prompt: str, stats: dict[str
                     "Content-Type": "application/json",
                     "x-goog-api-key": chave,
                 },
-                json={"contents": [{"parts": [{"text": prompt}]}]},
-                timeout=45,
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "temperature": 0,
+                        "responseMimeType": "application/json",
+                    },
+                },
+                timeout=GEMINI_TIMEOUT,
             )
             http_status = r.status_code
             corpo = r.text
@@ -158,15 +305,37 @@ def _chamar_gemini(s: requests.Session, chave: str, prompt: str, stats: dict[str
                 stats["gemini_http"] = r.status_code
                 stats["gemini_modelo"] = modelo
             if r.status_code >= 400:
-                msg = _redagir(corpo, chave)
-                ultimo = f"HTTP {r.status_code} modelo={modelo}: {msg}"
-                _log_ia("gemini", modelo, http_status, msg)
-                if stats is not None:
-                    stats["ultimo_erro_ia"] = ultimo
-                    stats["erros_ia"] = stats.get("erros_ia", 0) + 1
-                continue
+                # Alguns modelos rejeitam responseMimeType — tenta sem ele uma vez.
+                if r.status_code in (400, 404) and "mime" in corpo.lower():
+                    r = s.post(
+                        url,
+                        headers={"Content-Type": "application/json", "x-goog-api-key": chave},
+                        json={
+                            "contents": [{"parts": [{"text": prompt + "\nResponda só JSON."}]}],
+                            "generationConfig": {"temperature": 0},
+                        },
+                        timeout=GEMINI_TIMEOUT,
+                    )
+                    http_status = r.status_code
+                    corpo = r.text
+                    if stats is not None:
+                        stats["chamadas_ia"] = stats.get("chamadas_ia", 0) + 1
+                        stats["gemini_http"] = r.status_code
+                if r.status_code >= 400:
+                    msg = _redagir(corpo, chave)
+                    ultimo = f"HTTP {r.status_code} modelo={modelo}: {msg}"
+                    _log_ia("gemini", modelo, http_status, msg)
+                    if stats is not None:
+                        stats["ultimo_erro_ia"] = ultimo
+                        stats["erros_ia"] = stats.get("erros_ia", 0) + 1
+                    continue
             data = r.json()
-            bruto = data["candidates"][0]["content"]["parts"][0]["text"]
+            partes = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            bruto = " ".join(str(p.get("text", "")) for p in partes if isinstance(p, dict))
+            if not bruto.strip():
+                ultimo = "resposta vazia"
+                _log_ia("gemini", modelo, http_status, ultimo)
+                continue
             _log_ia("gemini", modelo, http_status, "")
             if stats is not None:
                 stats["provedor_usado"] = f"gemini:{modelo}"
@@ -186,18 +355,36 @@ def _chamar_gemini(s: requests.Session, chave: str, prompt: str, stats: dict[str
 def _chamar_groq(s: requests.Session, chave: str, prompt: str, stats: dict[str, Any] | None) -> str:
     modelo = modelo_groq(chave)
     http_status: int | None = None
-    try:
-        r = s.post(
+    corpo_base = {
+        "model": modelo,
+        "messages": [
+            {
+                "role": "system",
+                "content": "Responda apenas um objeto JSON válido, sem markdown.",
+            },
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0,
+    }
+
+    def _post(com_json_object: bool) -> requests.Response:
+        payload = dict(corpo_base)
+        if com_json_object:
+            payload["response_format"] = {"type": "json_object"}
+        return s.post(
             GROQ_URL,
             headers={"Authorization": f"Bearer {chave}", "Content-Type": "application/json"},
-            json={
-                "model": modelo,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0,
-            },
-            timeout=45,
+            json=payload,
+            timeout=60,
         )
+
+    try:
+        r = _post(True)
         http_status = r.status_code
+        # Alguns modelos (gpt-oss) podem rejeitar response_format — tenta sem.
+        if r.status_code >= 400 and "response_format" in r.text.lower():
+            r = _post(False)
+            http_status = r.status_code
         if stats is not None:
             stats["chamadas_ia"] = stats.get("chamadas_ia", 0) + 1
             stats["groq_http"] = r.status_code
@@ -208,10 +395,12 @@ def _chamar_groq(s: requests.Session, chave: str, prompt: str, stats: dict[str, 
                 stats["ultimo_erro_ia"] = f"groq HTTP {r.status_code}: {msg}"
                 stats["erros_ia"] = stats.get("erros_ia", 0) + 1
             r.raise_for_status()
+        msg = r.json()["choices"][0]["message"]
+        bruto = _texto_mensagem_groq(msg if isinstance(msg, dict) else {"content": msg})
         _log_ia("groq", modelo, http_status, "")
         if stats is not None:
             stats["provedor_usado"] = f"groq:{modelo}"
-        return r.json()["choices"][0]["message"]["content"]
+        return bruto
     except Exception as e:
         msg = _redagir(f"{type(e).__name__}: {e}", chave)
         _log_ia("groq", modelo, http_status, msg)
@@ -242,13 +431,13 @@ def extrair_do_html(
     prompt = (
         "Do texto de um site de empresa no Brasil, extraia só agregados em JSON com chaves "
         "opcionais: cozinha, cardapio, preco, produtos, insumos, horario. Sem nomes de pessoa. "
+        "Responda apenas o objeto JSON. "
         f"Texto: {texto}"
     )
     if stats is not None:
         stats["provedor"] = "gemini" if gem else "groq"
     erros: list[str] = []
 
-    # (a)+(b) Gemini primeiro; se TODAS as tentativas falharem, Groq.
     if gem:
         try:
             bruto = _chamar_gemini(s, gem, prompt, stats)
@@ -257,7 +446,9 @@ def extrair_do_html(
                 if stats is not None:
                     stats["respostas_ok"] = stats.get("respostas_ok", 0) + 1
                 return parsed
-            erros.append("gemini: JSON vazio")
+            modelo = (stats or {}).get("gemini_modelo") or "gemini"
+            _log_nao_parseada("gemini", str(modelo), bruto)
+            erros.append("gemini: JSON não parseado")
         except Exception as e:
             erros.append(_redagir(f"gemini: {e}", gem))
 
@@ -269,7 +460,9 @@ def extrair_do_html(
                 if stats is not None:
                     stats["respostas_ok"] = stats.get("respostas_ok", 0) + 1
                 return parsed
-            erros.append("groq: JSON vazio")
+            modelo = (stats or {}).get("provedor_usado", "groq").split(":")[-1]
+            _log_nao_parseada("groq", modelo, bruto)
+            erros.append("groq: JSON não parseado")
         except Exception as e:
             erros.append(_redagir(f"groq: {e}", groq))
     elif gem and erros:
@@ -298,17 +491,6 @@ def _heuristica(texto: str) -> dict[str, Any]:
     return out
 
 
-def _parse_json(bruto: str) -> dict[str, Any]:
-    m = re.search(r"\{[\s\S]*\}", bruto)
-    if not m:
-        return {}
-    try:
-        d = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        return {}
-    return {k: v for k, v in d.items() if isinstance(v, (str, int, float)) and str(v).strip()}
-
-
 def enriquecer_sites(
     df: pd.DataFrame,
     htmls: dict[str, str],
@@ -331,7 +513,6 @@ def enriquecer_sites(
         "com_extra": 0,
         "vistos": 0,
     }
-    # Preferir quem já tem HTML de B; depois quem tem site.
     rows = list(df.itertuples(index=False))
 
     def _cnpj(row: Any) -> str:
@@ -358,7 +539,11 @@ def enriquecer_sites(
                 try:
                     r = s.get(str(site), timeout=12)
                     ctype = r.headers.get("content-type", "").lower()
-                    if r.ok and ("html" in ctype or str(site).endswith((".html", "/")) or "<html" in r.text[:200].lower()):
+                    if r.ok and (
+                        "html" in ctype
+                        or str(site).endswith((".html", "/"))
+                        or "<html" in r.text[:200].lower()
+                    ):
                         html = r.text[:500_000]
                         htmls[cnpj] = html
                         stats["html_baixado"] += 1

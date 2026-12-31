@@ -284,13 +284,14 @@ def rodar(
         f = Frente("D", uf, fila=min(limite_d, d_reputacao.LIMITE_CONSULTAS_UF))
         ligadas = d_reputacao.fontes_ligadas()
         ativas = (
-            ligadas.get("google_gemini")
+            ligadas.get("groq_compound")
+            or ligadas.get("google_gemini")
             or ligadas["google_maps"]
             or ligadas["reclame_aqui"]
             or ligadas["instagram"]
         )
         if not ativas:
-            f.estado, f.detalhe = "desligada", "sem GEMINI_API_KEY e SCRAPE_* off"
+            f.estado, f.detalhe = "desligada", "sem GROQ/GEMINI e SCRAPE_* off"
             avisar(f)
             resumo["D"] = {"achados": 0, "estado": f.estado, "detalhe": f.detalhe}
         elif not amostra.empty:
@@ -298,7 +299,10 @@ def rodar(
             df, stats_d = d_reputacao.enriquecer(
                 amostra.head(f.fila), limite=f.fila
             )
-            if stats_d.get("estado") == "quebrada":
+            if stats_d.get("estado") == "desligada":
+                f.feitos, f.achados, f.estado = 0, 0, "desligada"
+                f.detalhe = str(stats_d.get("detalhe") or "compound ausente / fontes off")[:180]
+            elif stats_d.get("estado") == "quebrada":
                 f.feitos, f.achados, f.estado = 0, 0, "quebrada"
                 f.detalhe = f"autoteste sem nota; bloqueios={stats_d.get('bloqueios')}"
                 f.erros = 1
@@ -308,6 +312,7 @@ def rodar(
                 f.detalhe = (
                     f"{len(df)} com nota; buscas={stats_d.get('buscas')} "
                     f"achados={stats_d.get('achados_por_fonte')} bloqueios={stats_d.get('bloqueios')}"
+                    f" compound={stats_d.get('compound_modelo')}"
                 )
             avisar(f)
             resumo["D"] = {
@@ -319,6 +324,7 @@ def rodar(
                 "bloqueios": stats_d.get("bloqueios"),
                 "autoteste_ok": stats_d.get("autoteste_ok"),
                 "autoteste": stats_d.get("autoteste"),
+                "compound_modelo": stats_d.get("compound_modelo"),
             }
 
     final = mesclar(atual, *partes)

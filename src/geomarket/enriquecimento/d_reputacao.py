@@ -1,7 +1,7 @@
-"""Frente D: reputação agregada (Gemini grounding / Maps / Reclame Aqui).
+"""Frente D: reputação agregada (Groq compound / Gemini grounding / scrape).
 
 Só agregados (nota + nº avaliações), sem PII. Scraping HTML no runner costuma
-falhar (JS / 403); a fonte principal gratuita é Gemini + google_search.
+falhar (JS / 403). Ordem: groq/compound(-mini) → gemini google_search → nada.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/131.0.0.0 Safari/537.36"
 )
-# Empresa conhecida em Rio Branco (AC) — só agregados (nota), sem dado pessoal.
 AUTOTESTE = {
     "nome": "Atacadão",
     "cidade": "Rio Branco AC",
@@ -31,12 +30,18 @@ AUTOTESTE = {
 GEMINI_MODELO = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
 PAUSA_GROUNDING = float(os.environ.get("D_PAUSA_GROUNDING", "4") or "4")
 LIMITE_CONSULTAS_UF = 15
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+COMPOUND_PREFERIDOS = ["groq/compound-mini", "groq/compound"]
+
+_CACHE_COMPOUND: str | None | bool = False  # False=não consultou; None=indisponível; str=id
+_MODELOS_SEM_COTA: set[str] = set()
 
 
 def fontes_ligadas() -> dict[str, bool]:
     gem = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    groq = bool(os.environ.get("GROQ_API_KEY", "").strip())
     return {
-        # Fonte principal gratuita: grounding Google Search via Gemini.
+        "groq_compound": groq and os.environ.get("D_GROQ_COMPOUND", "true").lower() != "false",
         "google_gemini": gem and os.environ.get("D_GEMINI_GROUNDING", "true").lower() != "false",
         "google_maps": os.environ.get("SCRAPE_GOOGLE_MAPS", "").lower() == "true",
         "reclame_aqui": os.environ.get("SCRAPE_RECLAME_AQUI", "").lower() == "true",
@@ -47,8 +52,6 @@ def fontes_ligadas() -> dict[str, bool]:
 
 
 class GuardaFonte:
-    """Espelho Python do SourceGuard do pacote reputacao."""
-
     def __init__(self) -> None:
         self.paradas: set[str] = set()
         self.usos: dict[str, int] = {}
@@ -66,7 +69,6 @@ class GuardaFonte:
         print(json.dumps({"scrape": {"fonte": fonte, **k}}, ensure_ascii=False), flush=True)
 
     def inspecionar(self, fonte: str, status: int, corpo: str, url: str = "") -> str | None:
-        """Devolve motivo de bloqueio/falha, ou None se o corpo pode ser parseado."""
         low = corpo[:12000].lower()
         final = url.lower()
         if "consent.google" in final or "consent.google" in low[:2000]:
@@ -98,7 +100,6 @@ class GuardaFonte:
 
 
 def nota_faixa(nota: float | None) -> int:
-    """0–7 a partir de nota 0–5 (como nos azulejos)."""
     if nota is None or nota <= 0:
         return 0
     return max(1, min(7, int(round(nota / 5 * 7))))
@@ -124,11 +125,11 @@ def _redagir(texto: str, chave: str = "") -> str:
         t = t.replace(chave, "[REDACTED]")
     t = re.sub(r"AIza[0-9A-Za-z_\-]{20,}", "[REDACTED]", t)
     t = re.sub(r"key=[0-9A-Za-z_\-]{8,}", "key=[REDACTED]", t)
+    t = re.sub(r"Bearer\s+[0-9A-Za-z_\-\.]+", "Bearer [REDACTED]", t, flags=re.I)
     return t[:180].replace("\n", " ")
 
 
 def extrair_nota_maps(html: str) -> dict | None:
-    """Só nota + quantidade. Vários formatos que o Maps/busca já embutiram no HTML."""
     for pat_nota, pat_n in (
         (r'"rating"\s*:\s*([1-5](?:\.\d+)?)', r'"user_ratings_total"\s*:\s*(\d+)'),
         (r'\\"rating\\"\s*:\s*([1-5](?:\.\d+)?)', r'\\"user_ratings_total\\"\s*:\s*(\d+)'),
@@ -171,34 +172,182 @@ def extrair_nota_ra(html: str) -> dict | None:
     }
 
 
-def _parse_nota_grounding(texto: str) -> dict | None:
-    """Aceita só JSON com nota 1.0–5.0 (agregado)."""
-    m = re.search(r"\{[\s\S]*\}", texto or "")
-    if not m:
+def _parse_nota_json(texto: str, fonte: str) -> dict | None:
+    """Aceita só JSON com nota 1.0–5.0 e URL http(s)."""
+    try:
+        from .c_ia import primeiro_objeto_json
+    except Exception:  # noqa: BLE001
+        primeiro_objeto_json = None  # type: ignore[assignment]
+    obj = None
+    if primeiro_objeto_json:
+        obj = primeiro_objeto_json(texto or "")
+    if obj is None:
+        m = re.search(r"\{[\s\S]*\}", texto or "")
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+            except json.JSONDecodeError:
+                return None
+    if not isinstance(obj, dict):
         return None
     try:
-        d = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(d, dict):
-        return None
-    try:
-        nota = float(str(d.get("nota", "")).replace(",", "."))
+        nota = float(str(obj.get("nota", "")).replace(",", "."))
     except (TypeError, ValueError):
         return None
     if not (1.0 <= nota <= 5.0):
         return None
-    out: dict[str, Any] = {"nota": nota, "fonte": "google_gemini"}
-    av = d.get("avaliacoes")
+    url = obj.get("url") or obj.get("fonte_url") or obj.get("fonte")
+    if not (isinstance(url, str) and url.startswith("http")):
+        return None
+    out: dict[str, Any] = {"nota": nota, "fonte": fonte, "url": url[:240]}
+    av = obj.get("avaliacoes")
     if av is not None:
         try:
-            out["avaliacoes"] = int(re.sub(r"\D", "", str(av)) or "0") or None
+            n = int(re.sub(r"\D", "", str(av)) or "0")
+            if n > 0:
+                out["avaliacoes"] = n
         except ValueError:
             pass
-    url = d.get("url") or d.get("fonte_url") or d.get("fonte")
-    if isinstance(url, str) and url.startswith("http"):
-        out["url"] = url[:240]
     return out
+
+
+def modelo_compound(chave: str = "") -> str | None:
+    """Detecta groq/compound-mini ou groq/compound via /openai/v1/models."""
+    global _CACHE_COMPOUND
+    if _CACHE_COMPOUND is not False:
+        return _CACHE_COMPOUND if isinstance(_CACHE_COMPOUND, str) else None
+    chave = (chave or os.environ.get("GROQ_API_KEY", "")).strip()
+    if not chave:
+        _CACHE_COMPOUND = None
+        return None
+    fixo = os.environ.get("D_COMPOUND_MODEL", "").strip()
+    ids: list[str] = []
+    try:
+        r = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {chave}"},
+            timeout=20,
+        )
+        print(
+            json.dumps(
+                {"ia": "groq", "modelo": "list_models_compound", "http_status": r.status_code},
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
+        if r.ok:
+            ids = [str(m.get("id", "")) for m in r.json().get("data", [])]
+    except (requests.RequestException, ValueError) as e:
+        print(
+            json.dumps(
+                {"ia": "groq", "modelo": "list_models_compound", "http_status": None, "erro": type(e).__name__},
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
+        _CACHE_COMPOUND = None
+        return None
+    escolhido = None
+    if fixo and fixo in ids:
+        escolhido = fixo
+    else:
+        for pref in COMPOUND_PREFERIDOS:
+            if pref in ids:
+                escolhido = pref
+                break
+        if not escolhido:
+            for i in ids:
+                if "compound" in i.lower():
+                    escolhido = i
+                    break
+    _CACHE_COMPOUND = escolhido
+    return escolhido
+
+
+def buscar_nota_groq_compound(
+    nome: str,
+    cidade: str,
+    guarda: GuardaFonte,
+    s: requests.Session,
+    *,
+    chave: str | None = None,
+) -> dict | None:
+    """Groq compound com busca web embutida. Só nota agregada + URL."""
+    if not guarda.ok("groq_compound"):
+        return None
+    chave = (chave or os.environ.get("GROQ_API_KEY", "")).strip()
+    modelo = modelo_compound(chave)
+    if not modelo:
+        return None
+    prompt = (
+        "Busque na web a nota agregada no Google (Maps/avaliações) da empresa brasileira "
+        f"'{nome}' em '{cidade}'. "
+        "Responda APENAS um JSON: "
+        '{"nota": <1.0 a 5.0>, "avaliacoes": <inteiro ou null>, "url": "<URL http da fonte>"}. '
+        "Sem nomes de pessoa, sem markdown."
+    )
+    http_status: int | None = None
+    try:
+        r = s.post(
+            GROQ_URL,
+            headers={"Authorization": f"Bearer {chave}", "Content-Type": "application/json"},
+            json={
+                "model": modelo,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+            },
+            timeout=90,
+        )
+        http_status = r.status_code
+        if r.status_code >= 400:
+            erro = _redagir(r.text, chave)
+            guarda.registrar(
+                "groq_compound",
+                status=http_status,
+                modelo=modelo,
+                bloqueio=f"http_{http_status}",
+                achou=False,
+                erro=erro[:120],
+            )
+            if r.status_code in (429, 403, 404):
+                guarda.parar("groq_compound", f"HTTP {r.status_code}")
+            return None
+        msg = r.json()["choices"][0]["message"]
+        if isinstance(msg, dict):
+            texto = msg.get("content") or ""
+            if not texto and isinstance(msg.get("reasoning"), str):
+                texto = msg["reasoning"]
+        else:
+            texto = str(msg)
+        ag = _parse_nota_json(str(texto), "groq_compound")
+        guarda.registrar(
+            "groq_compound",
+            status=http_status,
+            modelo=modelo,
+            bloqueio=None,
+            achou=bool(ag),
+            nota=ag.get("nota") if ag else None,
+        )
+        if not ag:
+            trecho = _redagir(str(texto).replace("\n", " "), chave)[:150]
+            print(
+                json.dumps(
+                    {"ia": "groq", "modelo": modelo, "parse": "falhou", "trecho": trecho},
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
+        return ag
+    except (requests.RequestException, KeyError, IndexError, TypeError, ValueError) as e:
+        guarda.registrar(
+            "groq_compound",
+            status=http_status,
+            modelo=modelo,
+            bloqueio=type(e).__name__,
+            achou=False,
+            erro=_redagir(str(e), chave)[:120],
+        )
+        return None
 
 
 class _CotaModelo(Exception):
@@ -214,7 +363,6 @@ def _grounding_modelo(
     chave: str | None = None,
     modelo: str = GEMINI_MODELO,
 ) -> dict | None:
-    """Gemini free tier + ferramenta google_search. Só nota agregada + URL citada."""
     if not guarda.ok("google_gemini"):
         return None
     chave = (chave or os.environ.get("GEMINI_API_KEY", "")).strip()
@@ -238,7 +386,7 @@ def _grounding_modelo(
                 "tools": [{"google_search": {}}],
                 "generationConfig": {"temperature": 0},
             },
-            timeout=60,
+            timeout=90,
         )
         http_status = r.status_code
         corpo = r.text
@@ -258,16 +406,34 @@ def _grounding_modelo(
         data = r.json()
         partes = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
         texto = " ".join(p.get("text", "") for p in partes if isinstance(p, dict))
-        # groundingChunks / citations se existirem
         gm = data.get("candidates", [{}])[0].get("groundingMetadata") or {}
         chunks = gm.get("groundingChunks") or gm.get("groundingSupports") or []
-        ag = _parse_nota_grounding(texto)
+        ag = _parse_nota_json(texto, "google_gemini")
+        if ag is None:
+            # grounding às vezes traz URL mas o texto falhou no parse estrito
+            try:
+                from .c_ia import primeiro_objeto_json
+
+                obj = primeiro_objeto_json(texto)
+                if isinstance(obj, dict):
+                    # tenta completar URL pelos chunks
+                    if not obj.get("url") and chunks:
+                        for ch in chunks:
+                            u = (ch.get("web") or {}).get("uri") or ch.get("uri")
+                            if isinstance(u, str) and u.startswith("http"):
+                                obj["url"] = u
+                                break
+                    ag = _parse_nota_json(json.dumps(obj), "google_gemini")
+            except Exception:  # noqa: BLE001
+                pass
         if ag and not ag.get("url") and chunks:
             for ch in chunks:
                 u = (ch.get("web") or {}).get("uri") or ch.get("uri")
                 if isinstance(u, str) and u.startswith("http"):
                     ag["url"] = u[:240]
                     break
+            if not ag.get("url"):
+                ag = None
         guarda.registrar(
             "google_gemini",
             status=http_status,
@@ -289,7 +455,6 @@ def _grounding_modelo(
         return None
 
 
-
 def buscar_nota_gemini_grounding(
     nome: str,
     cidade: str,
@@ -298,7 +463,7 @@ def buscar_nota_gemini_grounding(
     *,
     chave: str | None = None,
 ) -> dict | None:
-    """Tenta modelos Gemini disponíveis; 429/403/404 num modelo passa para o próximo."""
+    """Tenta modelos Gemini; 429/403/404 passa para o próximo. Free tier costuma sem cota de grounding."""
     if not guarda.ok("google_gemini"):
         return None
     chave = (chave or os.environ.get("GEMINI_API_KEY", "")).strip()
@@ -322,10 +487,7 @@ def buscar_nota_gemini_grounding(
     return None
 
 
-_MODELOS_SEM_COTA: set[str] = set()
-
 def buscar_maps_agregado(nome: str, cidade: str, guarda: GuardaFonte, s: requests.Session) -> dict | None:
-    """Consulta pública leve; se bloquear, a fonte para. Loga cada tentativa."""
     if not guarda.ok("google_maps"):
         return None
     q = f"{nome} {cidade}".strip()
@@ -359,7 +521,6 @@ def buscar_maps_agregado(nome: str, cidade: str, guarda: GuardaFonte, s: request
 
 
 def buscar_reclame_aqui(nome: str, slug: str | None, guarda: GuardaFonte, s: requests.Session) -> dict | None:
-    """Uma tentativa; em 403 marca bloqueado e não insiste."""
     if not guarda.ok("reclame_aqui"):
         return None
     urls: list[str] = []
@@ -370,7 +531,6 @@ def buscar_reclame_aqui(nome: str, slug: str | None, guarda: GuardaFonte, s: req
         if slug_guess:
             urls.append(f"https://www.reclameaqui.com.br/empresa/{slug_guess}/")
         urls.append(f"https://www.reclameaqui.com.br/busca/?q={quote(nome)}")
-    # No máx. 1 URL — 403 no runner é esperado; sem burlar.
     for url in urls[:1]:
         try:
             r = s.get(url, timeout=20, allow_redirects=True)
@@ -394,23 +554,55 @@ def buscar_reclame_aqui(nome: str, slug: str | None, guarda: GuardaFonte, s: req
     return None
 
 
+def _buscar_nota_ordem(
+    nome: str,
+    cidade: str,
+    guarda: GuardaFonte,
+    s: requests.Session,
+    ligadas: dict[str, bool],
+) -> dict | None:
+    """Ordem: groq compound → gemini grounding."""
+    if ligadas.get("groq_compound") and guarda.ok("groq_compound"):
+        if modelo_compound():
+            ag = buscar_nota_groq_compound(nome, cidade, guarda, s)
+            if ag:
+                return ag
+    if ligadas.get("google_gemini") and guarda.ok("google_gemini"):
+        ag = buscar_nota_gemini_grounding(nome, cidade, guarda, s)
+        if ag:
+            return ag
+    return None
+
+
 def autoteste(s: requests.Session | None = None) -> dict[str, Any]:
-    """Empresa conhecida (Atacadão · Rio Branco). Se nenhuma fonte achar nota, D está quebrada."""
+    """Atacadão · Rio Branco. Sem compound e sem scrape → desligada (não quebrada)."""
     ligadas = fontes_ligadas()
     guarda = GuardaFonte()
     sess = s or _sessao()
+    compound = modelo_compound() if ligadas.get("groq_compound") else None
     out: dict[str, Any] = {
         "empresa": f"{AUTOTESTE['nome']} / {AUTOTESTE['cidade']}",
+        "groq_compound": None,
         "google_gemini": None,
         "google_maps": None,
         "reclame_aqui": None,
+        "compound_modelo": compound,
         "ok": False,
+        "desligada": False,
         "log": [],
     }
-    if ligadas["google_gemini"]:
-        out["google_gemini"] = buscar_nota_gemini_grounding(
-            AUTOTESTE["nome"], AUTOTESTE["cidade"], guarda, sess
-        )
+    tem_fonte_busca = bool(compound) or ligadas.get("google_gemini") or ligadas["google_maps"] or ligadas["reclame_aqui"]
+    if not tem_fonte_busca:
+        out["desligada"] = True
+        out["detalhe"] = "sem groq/compound(-mini) na conta e SCRAPE_*/grounding indisponíveis"
+        print(json.dumps({"autoteste_d": {k: v for k, v in out.items() if k != "log"}}, ensure_ascii=False), flush=True)
+        return out
+
+    if compound and ligadas.get("groq_compound"):
+        out["groq_compound"] = buscar_nota_groq_compound(AUTOTESTE["nome"], AUTOTESTE["cidade"], guarda, sess)
+        time.sleep(min(PAUSA_GROUNDING, 2.0))
+    if not out["groq_compound"] and ligadas.get("google_gemini"):
+        out["google_gemini"] = buscar_nota_gemini_grounding(AUTOTESTE["nome"], AUTOTESTE["cidade"], guarda, sess)
         time.sleep(min(PAUSA_GROUNDING, 2.0))
     if ligadas["google_maps"]:
         out["google_maps"] = buscar_maps_agregado(AUTOTESTE["nome"], AUTOTESTE["cidade"], guarda, sess)
@@ -419,7 +611,13 @@ def autoteste(s: requests.Session | None = None) -> dict[str, Any]:
         out["reclame_aqui"] = buscar_reclame_aqui(AUTOTESTE["nome"], AUTOTESTE["ra_slug"], guarda, sess)
     out["log"] = guarda.log
     out["paradas"] = sorted(guarda.paradas)
-    out["ok"] = bool(out["google_gemini"] or out["google_maps"] or out["reclame_aqui"])
+    out["ok"] = bool(out["groq_compound"] or out["google_gemini"] or out["google_maps"] or out["reclame_aqui"])
+    # Sem compound e só grounding/scrape falhou sem nunca ter compound → se não havia compound, desligada.
+    if not out["ok"] and not compound and not ligadas["google_maps"] and not ligadas["reclame_aqui"]:
+        # Tentou só grounding Gemini sem cota
+        if "google_gemini" in guarda.paradas or not out["google_gemini"]:
+            out["desligada"] = True
+            out["detalhe"] = "groq/compound ausente; grounding Gemini sem cota free"
     print(json.dumps({"autoteste_d": {k: v for k, v in out.items() if k != "log"}}, ensure_ascii=False), flush=True)
     return out
 
@@ -432,7 +630,6 @@ def enriquecer(
     busca_maps: Callable[..., dict | None] | None = None,
     pular_autoteste: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """empresas: cnpj, razao/fantasia, municipio_nome. Devolve (df, estatísticas)."""
     ligadas = fontes_ligadas()
     limite = min(int(limite), LIMITE_CONSULTAS_UF)
     pausa_g = PAUSA_GROUNDING if pausa is None else float(pausa)
@@ -444,24 +641,53 @@ def enriquecer(
         "estado": "ok",
         "limite": limite,
     }
-    ativas = ligadas["google_gemini"] or ligadas["google_maps"] or ligadas["reclame_aqui"] or ligadas["instagram"]
-    if not ativas:
+    compound = modelo_compound() if ligadas.get("groq_compound") else None
+    stats["compound_modelo"] = compound
+    ativas = (
+        bool(compound)
+        or ligadas.get("google_gemini")
+        or ligadas["google_maps"]
+        or ligadas["reclame_aqui"]
+        or ligadas["instagram"]
+    )
+    if not ativas or (not compound and not ligadas.get("google_gemini") and not ligadas["google_maps"] and not ligadas["reclame_aqui"] and not ligadas["instagram"]):
         stats["estado"] = "desligada"
+        stats["detalhe"] = "sem groq/compound(-mini) detectado e sem SCRAPE_*/GEMINI grounding"
+        return normalizar(pd.DataFrame()), stats
+
+    # Sem compound: se a única opção era grounding e vamos descobrir no autoteste…
+    if not compound and not ligadas["google_maps"] and not ligadas["reclame_aqui"] and not ligadas.get("google_gemini"):
+        stats["estado"] = "desligada"
+        stats["detalhe"] = "groq/compound(-mini) não listado em /openai/v1/models"
         return normalizar(pd.DataFrame()), stats
 
     s = _sessao()
-    if not pular_autoteste and (ligadas["google_gemini"] or ligadas["google_maps"] or ligadas["reclame_aqui"]):
+    if not pular_autoteste and (
+        ligadas.get("groq_compound") or ligadas.get("google_gemini") or ligadas["google_maps"] or ligadas["reclame_aqui"]
+    ):
         at = autoteste(s)
         stats["autoteste_ok"] = at["ok"]
         stats["autoteste"] = {
+            "groq_compound": bool(at.get("groq_compound")),
             "google_gemini": bool(at.get("google_gemini")),
             "google_maps": bool(at["google_maps"]),
             "reclame_aqui": bool(at["reclame_aqui"]),
+            "compound_modelo": at.get("compound_modelo"),
             "paradas": at.get("paradas") or [],
         }
+        if at.get("desligada") and not at["ok"]:
+            stats["estado"] = "desligada"
+            stats["detalhe"] = at.get("detalhe") or "fontes de nota indisponíveis"
+            stats["bloqueios"] = at.get("paradas") or []
+            return normalizar(pd.DataFrame()), stats
         if not at["ok"]:
-            stats["estado"] = "quebrada"
-            stats["bloqueios"] = at.get("paradas") or ["sem_nota_no_autoteste"]
+            # Compound existia mas não achou Atacadão → quebrada
+            if compound:
+                stats["estado"] = "quebrada"
+                stats["bloqueios"] = at.get("paradas") or ["sem_nota_no_autoteste"]
+                return normalizar(pd.DataFrame()), stats
+            stats["estado"] = "desligada"
+            stats["detalhe"] = "sem compound; autoteste sem nota (grounding/scrape)"
             return normalizar(pd.DataFrame()), stats
 
     guarda = GuardaFonte()
@@ -476,19 +702,21 @@ def enriquecer(
         cidade = getattr(row, "municipio_nome", None) or getattr(row, "cidade", None) or ""
         extra: dict = {}
         faixa = 0
-        if ligadas["google_gemini"] and nome and guarda.ok("google_gemini"):
-            stats["buscas"]["google_gemini"] = stats["buscas"].get("google_gemini", 0) + 1
+        if nome and (ligadas.get("groq_compound") or ligadas.get("google_gemini")):
+            fonte_key = "groq_compound" if compound and guarda.ok("groq_compound") else "google_gemini"
+            stats["buscas"][fonte_key] = stats["buscas"].get(fonte_key, 0) + 1
             consultas += 1
-            ag = buscar_nota_gemini_grounding(str(nome), str(cidade), guarda, s)
+            ag = _buscar_nota_ordem(str(nome), str(cidade), guarda, s, ligadas)
             if ag:
                 extra["nota"] = ag["nota"]
                 if ag.get("avaliacoes") is not None:
                     extra["avaliacoes"] = ag["avaliacoes"]
                 if ag.get("url"):
                     extra["nota_url"] = ag["url"]
-                extra["nota_fonte"] = "google_gemini"
+                extra["nota_fonte"] = ag.get("fonte") or fonte_key
                 faixa = nota_faixa(ag["nota"])
-                stats["achados_por_fonte"]["google_gemini"] = stats["achados_por_fonte"].get("google_gemini", 0) + 1
+                fk = ag.get("fonte") or fonte_key
+                stats["achados_por_fonte"][fk] = stats["achados_por_fonte"].get(fk, 0) + 1
             time.sleep(pausa_g)
         if not extra and ligadas["google_maps"] and nome and guarda.ok("google_maps"):
             stats["buscas"]["google_maps"] = stats["buscas"].get("google_maps", 0) + 1

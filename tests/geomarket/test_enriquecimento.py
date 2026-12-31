@@ -103,6 +103,8 @@ def test_c_reusa_html_de_b_e_cai_no_groq(monkeypatch):
 
     monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyDummyKey12345678901234567890ab")
     monkeypatch.setenv("GROQ_API_KEY", "gsk_dummy_groq_key_for_test_only")
+    monkeypatch.setattr(c_ia, "modelos_gemini", lambda chave="": ["gemini-test-flash"])
+    monkeypatch.setattr(c_ia, "modelo_groq", lambda chave="": "openai/gpt-oss-20b")
 
     class FakeResp:
         def __init__(self, status, payload):
@@ -124,9 +126,9 @@ def test_c_reusa_html_de_b_e_cai_no_groq(monkeypatch):
         headers: dict = {}
 
         def post(self, url, *a, **k):
-            chamadas.append({"url": url, "headers": dict(k.get("headers") or {})})
+            body = k.get("json") or {}
+            chamadas.append({"url": url, "headers": dict(k.get("headers") or {}), "body": body})
             if "googleapis.com" in url:
-                # Gemini falha — deve cair no Groq
                 return FakeResp(429, {"error": {"message": "quota"}})
             assert "api.groq.com" in url
             return FakeResp(
@@ -145,8 +147,28 @@ def test_c_reusa_html_de_b_e_cai_no_groq(monkeypatch):
     assert any("googleapis.com" in c["url"] for c in chamadas)
     assert any("api.groq.com" in c["url"] for c in chamadas)
     assert any(c["headers"].get("x-goog-api-key") for c in chamadas if "googleapis.com" in c["url"])
-    assert "key" not in (chamadas[0].get("url") or "")
+    gem_bodies = [c["body"] for c in chamadas if "googleapis.com" in c["url"]]
+    assert gem_bodies and gem_bodies[0].get("generationConfig", {}).get("responseMimeType") == "application/json"
+    assert "tools" not in gem_bodies[0]
     assert len(out) == 1
+
+
+def test_parse_json_respostas_realistas():
+    # markdown + texto
+    md = 'Claro!\n```json\n{"cozinha": "italiana", "cardapio": true, "produtos": ["pizza", "massa"]}\n```\nFim.'
+    p = c_ia._parse_json(md)
+    assert p["cozinha"] == "italiana" and p["cardapio"] is True and "pizza" in p["produtos"]
+    # gpt-oss: content vazio, JSON no reasoning
+    msg = {"content": "", "reasoning": 'Pensando...\n{"cozinha": "brasileira", "preco": "$$"}\n'}
+    assert c_ia._parse_json(c_ia._texto_mensagem_groq(msg))["cozinha"] == "brasileira"
+    # wrapper data + horário objeto
+    wrap = '{"data": {"cozinha": "japonesa", "horario": {"abre": "11", "fecha": "22"}}}'
+    w = c_ia._parse_json(wrap)
+    assert w["cozinha"] == "japonesa" and "abre=11" in w["horario"]
+    # objeto balanceado com chave aninhada após texto
+    bal = 'nota: aqui vai {"a": {"b": 1}, "cozinha": "pizza"} e fim'
+    assert c_ia._parse_json(bal)["cozinha"] == "pizza"
+    assert c_ia.primeiro_objeto_json("sem json") is None
 
 
 def test_nota_faixa():
@@ -163,24 +185,44 @@ def test_extrair_nota_maps_e_ra():
     assert ra and ra["nota_ra"] == 8.4 and ra["nota"] == 4.2
 
 
-def test_parse_nota_grounding_so_1_a_5():
-    assert d_reputacao._parse_nota_grounding('{"nota": 4.5, "avaliacoes": 10, "url": "https://maps.google.com/x"}')["nota"] == 4.5
-    assert d_reputacao._parse_nota_grounding('{"nota": 0.5}') is None
-    assert d_reputacao._parse_nota_grounding('{"nota": 9}') is None
+def test_parse_nota_json_exige_nota_e_url():
+    assert d_reputacao._parse_nota_json(
+        '```json\n{"nota": 4.5, "avaliacoes": 10, "url": "https://maps.google.com/x"}\n```',
+        "groq_compound",
+    )["nota"] == 4.5
+    assert d_reputacao._parse_nota_json('{"nota": 4.5}', "x") is None  # sem URL
+    assert d_reputacao._parse_nota_json('{"nota": 0.5, "url": "https://x"}', "x") is None
+    assert d_reputacao._parse_nota_json('{"nota": 9, "url": "https://x"}', "x") is None
 
 
-def test_d_autoteste_marca_quebrada_quando_scrape_off_sources_fail(monkeypatch):
-    monkeypatch.setenv("SCRAPE_GOOGLE_MAPS", "true")
-    monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "true")
+def test_d_sem_compound_fica_desligada(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_x")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("SCRAPE_GOOGLE_MAPS", raising=False)
+    monkeypatch.delenv("SCRAPE_RECLAME_AQUI", raising=False)
     monkeypatch.setenv("D_GEMINI_GROUNDING", "false")
+    monkeypatch.setenv("SCRAPE_GOOGLE_MAPS", "false")
+    monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "false")
+    d_reputacao._CACHE_COMPOUND = False
+    monkeypatch.setattr(d_reputacao, "modelo_compound", lambda chave="": None)
+    df, stats = d_reputacao.enriquecer(pd.DataFrame([{"cnpj": "1", "razao": "X", "municipio_nome": "Y"}]), limite=1)
+    assert stats["estado"] == "desligada" and df.empty
+
+
+def test_d_autoteste_marca_quebrada_quando_compound_falha(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_x")
+    monkeypatch.setenv("SCRAPE_GOOGLE_MAPS", "false")
+    monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "false")
+    monkeypatch.setenv("D_GEMINI_GROUNDING", "false")
+    monkeypatch.setattr(d_reputacao, "modelo_compound", lambda chave="": "groq/compound-mini")
 
     def vazio(*a, **k):
         return None
 
+    monkeypatch.setattr(d_reputacao, "buscar_nota_groq_compound", vazio)
+    monkeypatch.setattr(d_reputacao, "buscar_nota_gemini_grounding", vazio)
     monkeypatch.setattr(d_reputacao, "buscar_maps_agregado", vazio)
     monkeypatch.setattr(d_reputacao, "buscar_reclame_aqui", vazio)
-    monkeypatch.setattr(d_reputacao, "buscar_nota_gemini_grounding", vazio)
     df, stats = d_reputacao.enriquecer(pd.DataFrame([{"cnpj": "1", "razao": "X", "municipio_nome": "Y"}]), limite=1)
     assert stats["estado"] == "quebrada" and df.empty
 
