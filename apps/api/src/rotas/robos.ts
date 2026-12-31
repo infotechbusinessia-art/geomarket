@@ -64,11 +64,7 @@ export function criarRobos(usage: AccountUsageClient) {
            ON CONFLICT (frente, uf) DO UPDATE SET estado = excluded.estado, fila = excluded.fila, feitos = excluded.feitos,
              achados = excluded.achados, erros = excluded.erros, bloqueios = excluded.bloqueios, por_minuto = excluded.por_minuto,
              detalhe = excluded.detalhe,
-             ultimo_sucesso = CASE
-               WHEN excluded.estado IN ('quebrada', 'erro', 'desligada', 'bloqueada') THEN excluded.ultimo_sucesso
-               WHEN excluded.ultimo_sucesso IS NOT NULL THEN excluded.ultimo_sucesso
-               ELSE robo.ultimo_sucesso
-             END,
+             ultimo_sucesso = COALESCE(excluded.ultimo_sucesso, ultimo_sucesso),
              atualizado_em = excluded.atualizado_em`,
         )
         .bind(
