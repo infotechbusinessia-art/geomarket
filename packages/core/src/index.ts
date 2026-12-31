@@ -32,3 +32,4 @@ export type { Celula } from "./planilha.js";
 export * from "./setores.js";
 export * from "./ufs.js";
 export * from "./pacote.js";
+export * from "./subtipo.js";

@@ -50,8 +50,9 @@ SEM_CONTROLE = bytes(32 if i == 0 or 0x80 <= i <= 0x9F else i for i in range(256
 
 MACROS = r"""
 CREATE OR REPLACE MACRO limpo(t) AS nullif(trim(regexp_replace(replace(t, chr(0), ''), '\s+', ' ', 'g')), '');
-CREATE OR REPLACE MACRO sem_cpf(t) AS nullif(trim(regexp_replace(regexp_replace(
-    coalesce(t, ''), '(^|[^0-9])[0-9]{3}\.?[0-9]{3}\.?[0-9]{3}-?[0-9]{2}($|[^0-9])', '\1\2', 'g'), '\s+', ' ', 'g'), ' -'), '');
+CREATE OR REPLACE MACRO tira_cpf(t) AS regexp_replace(t, '(^|[^0-9])[0-9]{3}[. ]?[0-9]{3}[. ]?[0-9]{3}[- ]?[0-9]{2}($|[^0-9])', '\1 \2', 'g');
+-- Duas passadas: o separador entre dois CPFs seguidos só serve a um deles por vez.
+CREATE OR REPLACE MACRO sem_cpf(t) AS nullif(trim(regexp_replace(tira_cpf(tira_cpf(coalesce(t, ''))), '\s+', ' ', 'g'), ' -'), '');
 CREATE OR REPLACE MACRO digitos(t) AS regexp_replace(coalesce(t, ''), '[^0-9]', '', 'g');
 """
 
