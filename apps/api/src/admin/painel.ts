@@ -5,6 +5,7 @@ import { atual, lerJson } from "../dados/pacote.js";
 import type { BancoMedido } from "../db/medido.js";
 import type { AccountAiUsage, AccountUsageClient } from "../quotas/accountUsage.js";
 import { snapshotCotas } from "../quotas/counters.js";
+import { cfgComFailSafe, corteEfetivoPct } from "../quotas/config.js";
 import { agora } from "../visitante.js";
 import { temEmail } from "../conta/email.js";
 
@@ -188,6 +189,10 @@ export async function montarPainel(
       fonte: cotas.config.fonte,
       clamped: cotas.config.clamped,
       max_proprio_pct: 80,
+      /** Efetivos: sem Analytics, fail-safe ≤ 60%; corte cai para 90% quando o teto passa de 60%. */
+      efetivo_workers_ai_pct: cfgComFailSafe(cotas.config, !!cotas.corte_conta_disponivel).workers_ai_pct,
+      efetivo_servicos_pct: cfgComFailSafe(cotas.config, !!cotas.corte_conta_disponivel).servicos_pct,
+      corte_efetivo_pct: corteEfetivoPct(cotas.config),
     },
     corte_conta: {
       disponivel: cotas.corte_conta_disponivel,

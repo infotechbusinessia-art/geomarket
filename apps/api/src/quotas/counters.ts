@@ -14,6 +14,7 @@ import {
   cfgComFailSafe,
   fracaoAi,
   fracaoCorteConta,
+  corteEfetivoPct,
   fracaoServicos,
   lerCotasConfig,
   type CotasConfigMeta,
@@ -129,13 +130,13 @@ export async function snapshotCotas(
     }),
   ) as SnapshotCotas["recursos"];
 
-  const corte = contaAcimaDoCorte(conta, cfgBruto.corte_conta_pct);
+  const corte = contaAcimaDoCorte(conta, corteEfetivoPct(cfgBruto));
   return {
     dia,
     recursos,
     // Config do KV/default (o que o admin gravou); caps em `recursos` já aplicam fail-safe.
     config: cfgBruto,
-    account_corte_pct: cfgBruto.corte_conta_pct,
+    account_corte_pct: corteEfetivoPct(cfgBruto),
     corte_conta_disponivel: conta.ok,
     corte_conta_ativo: corte.ativo,
     alerta_corte: conta.ok ? undefined : "corte da conta indisponível",
@@ -163,7 +164,7 @@ export async function gateWorkersAi(opts: {
   });
   const cfg = cfgComFailSafe(cfgBruto, conta.ok);
   const { neurons } = await lerUso(opts.db);
-  const corte = contaAcimaDoCorte(conta, cfgBruto.corte_conta_pct);
+  const corte = contaAcimaDoCorte(conta, corteEfetivoPct(cfgBruto));
   if (corte.ativo) {
     return {
       allowed: false,
@@ -173,7 +174,7 @@ export async function gateWorkersAi(opts: {
       accountUsed: conta.recursos.ai_neurons ?? null,
       accountCap: FREE_DAILY.ai_neurons,
       accountSoftLimitActive: true,
-      message: `Conta Cloudflare acima de ${cfgBruto.corte_conta_pct}% da cota grátis diária — Geo Market pausa IA e escritas até o dia seguinte (UTC).`,
+      message: `Conta Cloudflare acima de ${corteEfetivoPct(cfgBruto)}% da cota grátis diária — Geo Market pausa IA e escritas até o dia seguinte (UTC).`,
       cfg: cfgBruto,
       corteContaAtivo: true,
     };
@@ -213,7 +214,7 @@ export async function estadoCorteConta(
     apiToken: cred.apiToken,
     mockNeurons: mockNeuronsEnv(env),
   });
-  const corte = contaAcimaDoCorte(conta, cfg.corte_conta_pct);
+  const corte = contaAcimaDoCorte(conta, corteEfetivoPct(cfg));
   return {
     ativo: corte.ativo,
     disponivel: conta.ok,

@@ -346,3 +346,17 @@ describe("config de cotas (KV + corte da conta)", () => {
     expect(r.json.motivo).toBe("corte_conta");
   });
 });
+
+import { corteEfetivoPct as _corteEf, cfgComFailSafe as _fs } from "../src/quotas/config.js";
+describe("ajustes Cofounder 31/12", () => {
+  it("corte cai para 90% quando o teto passa de 60%", () => {
+    expect(_corteEf({ workers_ai_pct: 60, servicos_pct: 60, corte_conta_pct: 95 } as any)).toBe(95);
+    expect(_corteEf({ workers_ai_pct: 80, servicos_pct: 60, corte_conta_pct: 95 } as any)).toBe(90);
+    expect(_corteEf({ workers_ai_pct: 61, servicos_pct: 80, corte_conta_pct: 85 } as any)).toBe(85);
+  });
+  it("fail-safe volta a 60 mesmo com KV em 80", () => {
+    const c = _fs({ workers_ai_pct: 80, servicos_pct: 80, corte_conta_pct: 95 } as any, false);
+    expect(c.workers_ai_pct).toBe(60);
+    expect(c.servicos_pct).toBe(60);
+  });
+});

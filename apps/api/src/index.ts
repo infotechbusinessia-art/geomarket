@@ -5,7 +5,7 @@ import { atual } from "./dados/pacote.js";
 import { BancoMedido } from "./db/medido.js";
 import { LimitePorMinuto } from "./limite.js";
 import { createAccountUsageClient } from "./quotas/accountUsage.js";
-import { cfgComFailSafe, fracaoServicos } from "./quotas/config.js";
+import { cfgComFailSafe, corteEfetivoPct, fracaoServicos } from "./quotas/config.js";
 import { estadoCorteConta, lerUso, registrarRequisicao, travaDeServico } from "./quotas/counters.js";
 import { carteira } from "./rotas/carteira.js";
 import { compras } from "./rotas/compras.js";
@@ -20,6 +20,7 @@ const TETO_POR_MINUTO = 60;
 const TETOS: Record<string, number> = {
   "/api/admin/entrar": 5,
   "/api/admin/codigo": 3,
+  "/api/admin/cotas": 10,
   "/v1/entrar": 8,
   "/v1/entrar/codigo": 4,
   "/v1/entrar/codigo-pessoal": 5,
@@ -89,7 +90,7 @@ export function criarApp({
       throw new ErroDeUso(
         503,
         "A conta Cloudflare compartilhada está perto do limite grátis do dia. O Geo Market pausou consultor e escritas até amanhã (UTC). Mapa e contagens seguem no ar.",
-        { motivo: "corte_conta", corte_pct: corte.cfg.corte_conta_pct },
+        { motivo: "corte_conta", corte_pct: corteEfetivoPct(corte.cfg) },
       );
     }
 

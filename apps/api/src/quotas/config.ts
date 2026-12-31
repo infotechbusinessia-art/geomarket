@@ -136,8 +136,17 @@ export function fracaoServicos(cfg: CotasConfig): number {
   return cfg.servicos_pct / 100;
 }
 
+/**
+ * Corte efetivo da conta: com teto próprio acima de 60%, o corte cai para no máx. 90%
+ * (margem para o atraso do Analytics + cache de 5 min). Com teto ≤ 60%, vale o configurado (padrão 95%).
+ */
+export function corteEfetivoPct(cfg: CotasConfig): number {
+  const alto = cfg.workers_ai_pct > 60 || cfg.servicos_pct > 60;
+  return alto ? Math.min(cfg.corte_conta_pct, 90) : cfg.corte_conta_pct;
+}
+
 export function fracaoCorteConta(cfg: CotasConfig): number {
-  return cfg.corte_conta_pct / 100;
+  return corteEfetivoPct(cfg) / 100;
 }
 
 /** Fail-safe: sem analytics da conta, usa no máx. 60% no teto próprio. */
