@@ -97,6 +97,7 @@ export async function snapshotCotas(
   const conta = await usage.getAccountDayUsage({
     accountId: cred.accountId,
     apiToken: cred.apiToken,
+    databaseId: cred.databaseId,
     mockNeurons: mockNeuronsEnv(env),
   });
   const cfg = cfgComFailSafe(cfgBruto, conta.ok);
@@ -107,8 +108,9 @@ export async function snapshotCotas(
   const usado: Record<QuotaResource, number> = {
     ai_neurons: uso.neurons,
     workers_requests: uso.requisicoes,
-    d1_reads: uso.d1_lidas,
-    d1_writes: uso.d1_gravadas,
+    // D1: o maior entre o contador do app e o Analytics por databaseId (inclui importações por CLI).
+    d1_reads: Math.max(uso.d1_lidas, conta.proprio?.d1_reads ?? 0),
+    d1_writes: Math.max(uso.d1_gravadas, conta.proprio?.d1_writes ?? 0),
     kv_reads: 0,
     kv_writes: 0,
     r2_ops: 0,
@@ -160,6 +162,7 @@ export async function gateWorkersAi(opts: {
   const conta = await opts.usage.getAccountDayUsage({
     accountId: cred.accountId,
     apiToken: cred.apiToken,
+    databaseId: cred.databaseId,
     mockNeurons: opts.mockAccountNeurons,
   });
   const cfg = cfgComFailSafe(cfgBruto, conta.ok);
@@ -206,12 +209,19 @@ export async function somarNeurons(db: Banco, neurons: number, dia = hojeUtc()):
 export async function estadoCorteConta(
   env: Env,
   usage: AccountUsageClient,
-): Promise<{ ativo: boolean; disponivel: boolean; alerta?: string; cfg: CotasConfigMeta }> {
+): Promise<{
+  ativo: boolean;
+  disponivel: boolean;
+  alerta?: string;
+  cfg: CotasConfigMeta;
+  proprio?: { d1_reads: number | null; d1_writes: number | null };
+}> {
   const cfg = await lerCotasConfig(env.KV);
   const cred = credenciaisAnalytics(env);
   const conta = await usage.getAccountDayUsage({
     accountId: cred.accountId,
     apiToken: cred.apiToken,
+    databaseId: cred.databaseId,
     mockNeurons: mockNeuronsEnv(env),
   });
   const corte = contaAcimaDoCorte(conta, corteEfetivoPct(cfg));
@@ -220,5 +230,6 @@ export async function estadoCorteConta(
     disponivel: conta.ok,
     alerta: conta.ok ? undefined : "corte da conta indisponível",
     cfg,
+    proprio: conta.proprio,
   };
 }

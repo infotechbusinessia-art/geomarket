@@ -24,6 +24,8 @@ export type Env = {
   CF_ACCOUNT_ID?: string;
   /** Preferido: mesmo valor que CF_ACCOUNT_ID. */
   CLOUDFLARE_ACCOUNT_ID?: string;
+  /** Id do D1 geomarket-db: parte própria no Analytics (inclui importações por CLI). */
+  D1_DATABASE_ID?: string;
   /**
    * Token separado só Account Analytics Read (corte da conta).
    * Nunca é o token de deploy. Sem ele, fail-safe no teto próprio 60%.

@@ -95,7 +95,15 @@ export function criarApp({
     }
 
     const cfg = cfgComFailSafe(corte.cfg, corte.disponivel);
-    const trava = travaDeServico(await lerUso(db), fracaoServicos(cfg));
+    const usoApp = await lerUso(db);
+    const trava = travaDeServico(
+      {
+        ...usoApp,
+        d1_lidas: Math.max(usoApp.d1_lidas, corte.proprio?.d1_reads ?? 0),
+        d1_gravadas: Math.max(usoApp.d1_gravadas, corte.proprio?.d1_writes ?? 0),
+      },
+      fracaoServicos(cfg),
+    );
     if (trava) {
       // Mapa, contagens e páginas de cidade são estáticos e continuam no ar.
       throw new ErroDeUso(

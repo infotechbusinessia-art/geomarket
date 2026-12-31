@@ -22,6 +22,8 @@ export type AccountDayUsage = {
   error?: string;
   /** null = não medido */
   recursos: Partial<Record<QuotaResource, number | null>>;
+  /** Parte do Geo Market medida pelo Analytics (D1 por databaseId) — inclui importações por CLI. */
+  proprio?: { d1_reads: number | null; d1_writes: number | null };
 };
 
 type CacheEntry = { at: number; value: AccountDayUsage };
@@ -29,7 +31,7 @@ type CacheEntry = { at: number; value: AccountDayUsage };
 /** 5 min — sem polling mais frequente que 15 min via cron (não há cron). */
 const DEFAULT_CACHE_MS = 5 * 60_000;
 
-export type AccountUsageFetcher = (accountId: string, token: string) => Promise<AccountDayUsage>;
+export type AccountUsageFetcher = (accountId: string, token: string, databaseId?: string) => Promise<AccountDayUsage>;
 
 function agoraIsoDia(): string {
   return new Date().toISOString().slice(0, 10);
@@ -157,7 +159,7 @@ export function createAccountUsageClient(opts?: {
   const now = opts?.now ?? (() => Date.now());
   let cache: CacheEntry | null = null;
 
-  const defaultFetcher: AccountUsageFetcher = async (accountId, token) => {
+  const defaultFetcher: AccountUsageFetcher = async (accountId, token, databaseId) => {
     const today = agoraIsoDia();
     const query = `query {
       viewer {
@@ -177,7 +179,15 @@ export function createAccountUsageClient(opts?: {
           d1AnalyticsAdaptiveGroups(
             limit: 1000
             filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z" }
-          ) { sum { rowsRead rowsWritten } }
+          ) { sum { rowsRead rowsWritten } }${
+            databaseId && /^[0-9a-f-]{36}$/.test(databaseId)
+              ? `
+          geoD1: d1AnalyticsAdaptiveGroups(
+            limit: 1000
+            filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z", databaseId: "${databaseId}" }
+          ) { sum { rowsRead rowsWritten } }`
+              : ""
+          }
         }
       }
     }`;
@@ -216,7 +226,15 @@ export function createAccountUsageClient(opts?: {
         recursos,
       };
     }
-    return { ok: true, fetchedAt: now(), source: "api", recursos };
+    const contaGql = (json as any)?.data?.viewer?.accounts?.[0];
+    const geo = contaGql?.geoD1 as Array<Record<string, unknown>> | undefined;
+    const proprio = Array.isArray(geo)
+      ? {
+          d1_reads: geo.reduce((t, g) => t + (Number((g.sum as any)?.rowsRead) || 0), 0),
+          d1_writes: geo.reduce((t, g) => t + (Number((g.sum as any)?.rowsWritten) || 0), 0),
+        }
+      : undefined;
+    return { ok: true, fetchedAt: now(), source: "api", recursos, proprio };
   };
 
   const fetcher = opts?.fetcher ?? defaultFetcher;
@@ -235,6 +253,7 @@ export function createAccountUsageClient(opts?: {
     async getAccountDayUsage(input: {
       accountId?: string;
       apiToken?: string;
+      databaseId?: string;
       mock?: AccountDayUsage | null;
       mockNeurons?: number | null;
       forceRefresh?: boolean;
@@ -283,7 +302,7 @@ export function createAccountUsageClient(opts?: {
       }
 
       try {
-        const value = await fetcher(input.accountId, input.apiToken);
+        const value = await fetcher(input.accountId, input.apiToken, input.databaseId);
         if (!value.ok && !value.error) value.error = "corte da conta indisponível";
         cache = { at: now(), value };
         return value;
@@ -326,8 +345,10 @@ export function credenciaisAnalytics(env: {
   CF_API_TOKEN?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CF_ACCOUNT_ID?: string;
-}): { accountId?: string; apiToken?: string } {
+  D1_DATABASE_ID?: string;
+}): { accountId?: string; apiToken?: string; databaseId?: string } {
   return {
+    databaseId: env.D1_DATABASE_ID,
     accountId: env.CLOUDFLARE_ACCOUNT_ID || env.CF_ACCOUNT_ID,
     // Preferir token só de Analytics Read; CF_API_TOKEN legado ainda aceito.
     apiToken: env.CF_ANALYTICS_TOKEN || env.CF_API_TOKEN,
