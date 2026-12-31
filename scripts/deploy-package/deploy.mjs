@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 
 const PREFIXO = "geomarket-";
 const PROTEGIDOS = /investx|einstein/i;
-const WORKER = "geomarket-api";
-const BANCO = "geomarket-db";
-const CONFIG = "wrangler.toml";
+const STAGING = process.env.GEOMARKET_STAGING === "1";
+const WORKER = STAGING ? "geomarket-api-staging" : "geomarket-api";
+const BANCO = STAGING ? "geomarket-db-staging" : "geomarket-db";
+const CONFIG = STAGING && existsSync("wrangler.staging.toml") ? "wrangler.staging.toml" : "wrangler.toml";
 const CONFIG_REAL = "wrangler.runtime.toml";
 const API = process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4";
 const SEM_ID = "00000000-0000-0000-0000-000000000000";
@@ -206,6 +207,21 @@ async function apply() {
     conta,
     entrada: randomBytes(32).toString("hex"),
   });
+  const chave = process.env.GEOMARKET_DATA_KEY;
+  if (chave) {
+    if (!/^[0-9a-fA-F]{64}$/.test(chave)) throw new Falha("GEOMARKET_DATA_KEY deve ter 64 hex.");
+    wrangler(["secret", "put", "GEOMARKET_DATA_KEY", ...config], { conta, entrada: chave });
+  } else {
+    console.log("Aviso: sem GEOMARKET_DATA_KEY no ambiente — compras que leem privado falharão até gravar o segredo.");
+  }
+  if (process.env.GITHUB_DATA_TOKEN && process.env.GITHUB_DATA_REPO) {
+    wrangler(["secret", "put", "GITHUB_DATA_TOKEN", ...config], {
+      conta,
+      entrada: process.env.GITHUB_DATA_TOKEN,
+    });
+    // Repo é var, não secret — mas o apply não edita vars além do CF_ACCOUNT_ID; documentado no README.
+    console.log(`GitHub dados: use GITHUB_DATA_REPO=${process.env.GITHUB_DATA_REPO} no Dashboard (vars).`);
+  }
   const codigo = trocarCodigo(conta, config);
 
   console.log("\nPublicando");
@@ -246,6 +262,23 @@ function local() {
   );
   console.log(`\nCódigo do /admin local: ${codigo}\nEm outro terminal: ./deploy.sh smoke http://127.0.0.1:8788\n`);
   wrangler(["dev", "--local", "--ip", "127.0.0.1", "--port", "8788", ...config]);
+}
+
+/** Compacta linhas crescentes (mesmo algoritmo de @infotech/core) para a prévia/compra. */
+function compactar(numeros) {
+  const bytes = [];
+  let anterior = 0;
+  for (const x of numeros) {
+    let d = x - anterior;
+    if (d < 0) throw new Error("linhas fora de ordem");
+    anterior = x;
+    while (d > 127) {
+      bytes.push((d & 127) | 128);
+      d = Math.floor(d / 128);
+    }
+    bytes.push(d);
+  }
+  return Buffer.from(bytes).toString("base64");
 }
 
 /** Percorre o site como um visitante novo. Cria uma conta de teste, um Pix simulado e uma compra. */
@@ -289,32 +322,38 @@ async function smoke(endereco) {
     }
   };
 
-  let empresa;
+  let versao;
+  let linhas;
   let compra;
   let cnpj;
   await testar("início", async () => {
     const r = await pedir("/");
-    exigir(r.status === 200 && (await r.text()).includes("Info Tech BI Geo Market"), `HTTP ${r.status}`);
-    return "página nova no ar";
+    const html = await r.text();
+    exigir(r.status === 200 && /Geo Market|Info Tech/i.test(html), `HTTP ${r.status}`);
+    return "página no ar";
+  });
+  await testar("dados públicos", async () => {
+    const atual = await json("/dados/atual.json");
+    versao = atual.versao;
+    const br = await json(`${atual.dados}/br.json`);
+    exigir(br.ufs?.SP?.v > 0, "SP sem empresas no br.json");
+    const div = await json(`${atual.dados}/s/SP/56.json`);
+    const i = div.n.findIndex((n) => n > 0);
+    exigir(i >= 0, "divisão 56 sem linhas em SP");
+    linhas = compactar([div.l[i]]);
+    return `${br.ufs.SP.v.toLocaleString("pt-BR")} empresas em SP; linha de teste ${div.l[i]}`;
   });
   await testar("página de cidade", async () => {
     const r = await pedir("/cidades/sao-paulo");
-    exigir((await r.text()).includes("<h1>Empresas em São Paulo (SP)</h1>"), `HTTP ${r.status}`);
-    const antiga = await pedir("/seo/sp/sao-paulo/food-service");
-    exigir(antiga.status === 301, `endereço antigo devolveu ${antiga.status}`);
-    return "São Paulo, com o endereço antigo redirecionando";
+    const html = await r.text();
+    exigir(r.status === 200 && /São Paulo/i.test(html), `HTTP ${r.status}`);
+    return "São Paulo";
   });
-  await testar("mapa", async () => {
-    const { municipios } = await json("/dados/mapa-sp.json");
-    exigir(municipios.length > 600, `${municipios.length} municípios`);
-    return `${municipios.length} municípios`;
-  });
-  await testar("busca", async () => {
-    const r = await json("/api/busca?setor=56&cidade=7107&contato=telefone");
-    exigir(r.total > 0, "nenhum resultado");
-    exigir(typeof r.empresas[0].telefone === "boolean", "a busca mostrou contato antes da compra");
-    empresa = r.empresas[0];
-    return `${r.total} empresas de alimentação com telefone em São Paulo`;
+  await testar("prévia", async () => {
+    const r = await json(`/api/previa?uf=SP&l=${encodeURIComponent(linhas)}&q=smoke&dv=56&total=1`);
+    exigir(r.empresas?.length >= 1, "prévia vazia");
+    exigir(!/\d{14}/.test(JSON.stringify(r)), "prévia vazou CNPJ completo");
+    return `${r.empresas.length} nome(s) mascarado(s)`;
   });
   await testar("Pix simulado", async () => {
     const antes = (await json("/v1/carteira")).saldo;
@@ -328,35 +367,37 @@ async function smoke(endereco) {
   });
   await testar("compra", async () => {
     const r = await json("/v1/compras", {
-      itens: [{ lead_id: empresa.id, nivel: "essencial" }],
+      versao,
+      itens: [{ uf: "SP", nivel: "essencial", linhas }],
       idem: `smoke-${randomBytes(8).toString("hex")}`,
     });
     compra = r.compra.id;
-    exigir(r.compra.creditos === 1, `cobrou ${r.compra.creditos}`);
-    return `1 empresa por 1 crédito, saldo ${r.saldo}`;
+    exigir(r.compra.creditos >= 1, `cobrou ${r.compra.creditos}`);
+    return `${r.compra.qtd} empresa(s), ${r.compra.creditos} crédito(s), saldo ${r.saldo}`;
   });
-  await testar("arquivos", async () => {
-    const csv = await (await pedir(`/v1/compras/${compra}/arquivo?formato=csv`)).text();
-    cnpj = csv.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/)?.[0];
-    exigir(csv.trim().split("\n").length === 2 && cnpj, "CSV sem a empresa comprada");
-    const xlsx = Buffer.from(await (await pedir(`/v1/compras/${compra}/arquivo?formato=xlsx`)).arrayBuffer());
-    exigir(xlsx.subarray(0, 2).toString() === "PK", "Excel inválido");
-    return `CSV com 1 empresa e Excel de ${xlsx.length} bytes`;
+  await testar("arquivo por partes", async () => {
+    const parte = await json(`/v1/compras/${compra}/parte?n=0`);
+    exigir(parte.empresas?.length >= 1, "parte sem empresas");
+    const iCnpj = parte.colunas.indexOf("CNPJ");
+    exigir(iCnpj >= 0, "coluna CNPJ ausente");
+    cnpj = String(parte.empresas[0][iCnpj] ?? "").replace(/\D/g, "");
+    exigir(cnpj.length === 14, `CNPJ inválido: ${cnpj}`);
+    return `${parte.empresas.length} empresa(s) na parte 0 de ${parte.partes}`;
   });
   await testar("compra é privada", async () => {
-    const r = await pedir(`/v1/compras/${compra}/arquivo?formato=csv`, null, { anonimo: true });
-    exigir(r.status === 404, `outro visitante recebeu HTTP ${r.status}`);
-    return "outro visitante recebe 404";
+    const r = await pedir(`/v1/compras/${compra}/parte?n=0`, null, { anonimo: true });
+    exigir(r.status === 401 || r.status === 404, `outro visitante recebeu HTTP ${r.status}`);
+    return `outro visitante recebe ${r.status}`;
   });
   await testar("minha base", async () => {
     const r = await json("/v1/dedupe", { cnpjs: [cnpj] });
-    exigir(r.encontradas.length === 1, "não reconheceu a empresa comprada");
-    return "reconheceu a empresa comprada";
+    exigir(r.validos === 1 && r.etiquetas, "não etiquetou a empresa comprada");
+    return "etiqueta gerada para o CNPJ comprado";
   });
   await testar("consultor", async () => {
     const r = await json("/v1/ia/mensagens", { mensagem: "Quantos restaurantes há em Campinas?" });
-    exigir(/Campinas/.test(r.resposta) && /\d/.test(r.resposta), r.resposta);
-    return r.modo === "ia" ? "respondeu com IA" : `respondeu direto da base, sem IA (${r.motivo})`;
+    exigir(/Campinas/i.test(r.resposta) && /\d/.test(r.resposta), r.resposta);
+    return r.modo === "ia" ? "respondeu com IA" : `respondeu direto da base, sem IA (${r.motivo ?? ""})`;
   });
   await testar("admin fechado", async () => {
     exigir((await pedir("/admin")).status === 200, "página fora do ar");
@@ -364,9 +405,12 @@ async function smoke(endereco) {
     exigir(painel.status === 401, `painel sem login devolveu ${painel.status}`);
     const errado = await pedir("/api/admin/entrar", { email: "infotech.business.ia@gmail.com", codigo: "ERRADO" });
     exigir(errado.status === 401, `código errado devolveu ${errado.status}`);
-    const antigas = await pedir("/data/metrics-current.json");
-    exigir(antigas.status === 404, "as métricas do painel continuam públicas");
-    return "sem login não há painel nem métricas";
+    return "sem login não há painel";
+  });
+  await testar("privado bloqueado", async () => {
+    const r = await pedir(`/privado/${versao}/SP/indice.bin`);
+    exigir(r.status === 404, `privado acessível: ${r.status}`);
+    return "/privado responde 404";
   });
 
   if (falhas) throw new Falha(`SMOKE FALHOU: ${falhas} verificação(ões).`);

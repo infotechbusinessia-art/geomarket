@@ -1,32 +1,39 @@
-# Geo Market: pacote de deploy de teste
+# Geo Market: pacote de deploy (dados do Brasil, Pix simulado)
 
-Publica o portal em `https://geomarket-api.<subdomínio>.workers.dev`, no plano gratuito, com Pix simulado.
+Publica o portal em `https://geomarket-api.<subdomínio>.workers.dev`, no plano gratuito.
 
-Precisa de Linux x64, Node 20 ou mais novo e um token com **Workers Scripts, D1 e Workers AI: Edit** e
-**Account Settings: Read**. O token vai só no comando; o pacote não o grava nem mostra.
+Precisa de Linux x64, Node 20+ e um token com **Workers Scripts, D1 e Workers AI: Edit** e
+**Account Settings: Read**. O token vai só no comando; o pacote não o grava.
 
 ```bash
-CLOUDFLARE_API_TOKEN='…' ./deploy.sh plan     # mostra o que mudaria, sem alterar nada
-CLOUDFLARE_API_TOKEN='…' ./deploy.sh apply    # publica
+CLOUDFLARE_API_TOKEN='…' GEOMARKET_DATA_KEY='…' ./deploy.sh plan
+CLOUDFLARE_API_TOKEN='…' GEOMARKET_DATA_KEY='…' ./deploy.sh apply
 ./deploy.sh smoke https://geomarket-api.<subdomínio>.workers.dev
+```
+
+Staging (Worker `geomarket-api-staging`, D1 `geomarket-db-staging`):
+
+```bash
+GEOMARKET_STAGING=1 CLOUDFLARE_API_TOKEN='…' GEOMARKET_DATA_KEY='…' ./deploy.sh apply
 ```
 
 ## O que o `apply` faz
 
-1. Cria ou reaproveita o D1 `geomarket-db`.
-2. Aplica o schema, que só cria o que falta.
-3. Aplica a carga de São Paulo se ela for diferente da que já está no banco. Contas, saldos, compras e
-   pedidos de remoção são mantidos.
-4. Grava os segredos `MOCK_WEBHOOK_SECRET` e `ADMIN_BOOTSTRAP_CODE` no Worker.
-5. Publica o Worker `geomarket-api` com o site.
+1. Cria ou reaproveita o D1 (`geomarket-db` ou `-staging`).
+2. Aplica o schema (só cria o que falta). Contas, saldos, compras e opt-out são mantidos.
+3. Marca a impressão de schema Brasil (sem carga de leads no D1 — contatos ficam nos arquivos).
+4. Grava `MOCK_WEBHOOK_SECRET`, `ADMIN_BOOTSTRAP_CODE` e, se informado, `GEOMARKET_DATA_KEY`.
+5. Publica o Worker com o site (dados públicos; privado embutido ou via GitHub).
 6. Mostra **uma vez** o código do `/admin`.
 
-Rodar de novo é seguro. Cada `apply` gera um código novo e encerra as sessões abertas do admin.
+## Dados grandes
+
+- Pacote completo (~1,4 GB com `/privado`): cabe no Free se < 20k arquivos e cada um < 25 MiB.
+- Alternativa: build com `SEM_PRIVADO=1` + vars `GITHUB_DATA_REPO` / secret `GITHUB_DATA_TOKEN`.
 
 ## Entrar no `/admin`
 
-Use `infotech.business.ia@gmail.com` e o código mostrado. Ele vale um login e a sessão dura 7 dias. Para
-gerar outro sem publicar de novo, na mesma pasta em que rodou o `apply`:
+`infotech.business.ia@gmail.com` + código mostrado. Vale um login. Novo código sem redeploy:
 
 ```bash
 CLOUDFLARE_API_TOKEN='…' ./deploy.sh novo-codigo
@@ -34,33 +41,21 @@ CLOUDFLARE_API_TOKEN='…' ./deploy.sh novo-codigo
 
 ## O que não é tocado
 
-Workers e bancos sem o prefixo `geomarket-`, Pages, DNS, zonas, Access, cobrança, KV e R2. O `deploy.sh` para
-antes de publicar se a configuração tiver rota, domínio, cron ou recurso fora do prefixo.
-
-O KV `geomarket-kv` e as tabelas antigas `lead_vitrine`, `cota_uso_dia`, `metrica_evento`, `fonte_saude` e
-`admin_login_codigo`, criados por versões anteriores, não são mais usados e ficam como estão.
+Workers/bancos sem prefixo `geomarket-`, Pages, DNS, zonas, Access, cobrança, KV e R2.
 
 ## Limites
 
 | Trava | Valor |
 | --- | --- |
-| IA do Geo Market | 15% da cota diária de neurons da conta; depois disso o consultor responde sem IA |
-| Requisições e D1 (leitura e gravação) | 20% da cota diária cada; depois disso a API responde 429 até as 21h |
-| IA na conta inteira | trava de 70%, **desligada** sem um token com Account Analytics: Read |
-| Pedidos por visitante | 60 por minuto, e menos em login, remoção, comparação de base e IA |
+| IA do Geo Market | 15% da cota diária de neurons |
+| Requisições e D1 | 20% da cota diária cada |
+| IA na conta inteira | trava 70% desligada sem Account Analytics: Read |
 
-O portal mede o próprio consumo. Ele não enxerga o que outros projetos da conta gastam.
-
-## O que o `smoke` deixa no site
-
-Cada execução cria um visitante de teste, um Pix simulado aprovado e uma compra de 1 crédito, que entram nos
-números do painel.
-
-## Testar sem conta na Cloudflare
+## Testar sem conta Cloudflare
 
 ```bash
-./deploy.sh local                          # sobe em http://127.0.0.1:8788
-./deploy.sh smoke http://127.0.0.1:8788    # em outro terminal
+# No monorepo: pnpm preparar && pnpm --filter @infotech/api dev
+# Ou neste pacote:
+./deploy.sh local
+./deploy.sh smoke http://127.0.0.1:8788
 ```
-
-Localmente a IA fica desligada e o consultor responde direto da base.

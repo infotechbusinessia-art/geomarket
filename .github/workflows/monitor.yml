@@ -1,0 +1,36 @@
+name: Monitoramento diário
+
+# Pede o resumo ao Worker e, se o e-mail estiver configurado no Worker, o próprio
+# endpoint /api/robos/resumo já dispara o envio. Intervalo ≥ 15 min.
+on:
+  schedule:
+    - cron: "7 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resumo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Pedir resumo
+        env:
+          API: ${{ vars.GEOMARKET_API_URL }}
+          ROBO_TOKEN: ${{ secrets.ROBO_TOKEN }}
+        run: |
+          if [ -z "$API" ] || [ -z "$ROBO_TOKEN" ]; then
+            echo "::warning::Faltam GEOMARKET_API_URL ou ROBO_TOKEN."
+            exit 0
+          fi
+          curl -fsS -X POST "$API/api/robos/resumo" \
+            -H "authorization: Bearer $ROBO_TOKEN" \
+            -H "content-type: application/json" \
+            -d '{}' | tee resumo.json
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('resumo.json') != ''
+        with:
+          name: resumo-dia
+          path: resumo.json
+          retention-days: 14

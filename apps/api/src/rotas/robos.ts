@@ -71,6 +71,7 @@ export function criarRobos(usage: AccountUsageClient) {
     /** Quem pediu para sair, para a próxima carga nem incluir. */
     .get("/api/robos/optout", async (c) => {
       const { results } = await c.get("db").prepare("SELECT cnpj FROM optout ORDER BY cnpj").all<{ cnpj: string }>();
+      // Pipeline (enriquecimento/carga) lê `cnpjs` para excluir quem pediu remoção.
       return c.json({ cnpjs: results.map((r) => r.cnpj) });
     })
     .post("/api/robos/resumo", async (c) => {

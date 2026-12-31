@@ -1,0 +1,29 @@
+# Staging: mesmo código, Worker e D1 com sufixo -staging.
+# Uso local: wrangler deploy --config wrangler.staging.toml
+# No pacote de deploy: GEOMARKET_STAGING=1 ./deploy.sh apply
+name = "geomarket-api-staging"
+main = "src/index.ts"
+compatibility_date = "2025-07-18"
+workers_dev = true
+
+[assets]
+directory = "../web/dist"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+not_found_handling = "none"
+run_worker_first = ["/privado/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "geomarket-db-staging"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[ai]
+binding = "AI"
+
+[vars]
+ENVIRONMENT = "staging"
+PAYMENT_PROVIDER = "mock"
+ADMIN_EMAILS = "infotech.business.ia@gmail.com"
+GEOMARKET_AI_FRAC = "0.15"
+PUBLIC_RATE_LIMIT_PER_MIN = "60"

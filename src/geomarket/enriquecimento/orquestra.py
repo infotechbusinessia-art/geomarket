@@ -70,6 +70,21 @@ def mesclar(atual: Path, *partes: pd.DataFrame) -> pd.DataFrame:
     return base
 
 
+def optouts() -> set[str]:
+    """CNPJs que pediram remoção no Worker. Sem GEOMARKET_API_URL/ROBO_TOKEN, devolve vazio."""
+    url = (os.environ.get("GEOMARKET_API_URL") or "").rstrip("/")
+    tok = os.environ.get("ROBO_TOKEN") or ""
+    if not url or not tok:
+        return set()
+    try:
+        r = requests.get(f"{url}/api/robos/optout", headers={"Authorization": f"Bearer {tok}"}, timeout=30)
+        r.raise_for_status()
+        return {str(x) for x in r.json().get("cnpjs", [])}
+    except requests.RequestException as e:
+        print(f"aviso opt-out: {e}")
+        return set()
+
+
 def carregar_amostra(vendaveis: Path, uf: str, cnaes: Iterable[str], limite: int, municipios: Path | None = None) -> pd.DataFrame:
     import duckdb
 
@@ -119,6 +134,11 @@ def rodar(
     partes: list[pd.DataFrame] = []
 
     amostra = carregar_amostra(vendaveis, uf, FOOD, max(limite_a, limite_b, limite_c, limite_d)) if vendaveis.exists() else pd.DataFrame()
+    fora = optouts()
+    if fora and not amostra.empty:
+        antes = len(amostra)
+        amostra = amostra[~amostra["cnpj"].astype(str).isin(fora)].reset_index(drop=True)
+        resumo["optout_filtrados"] = antes - len(amostra)
 
     if "A" in pedidas:
         f = Frente("A", uf, fila=len(amostra))

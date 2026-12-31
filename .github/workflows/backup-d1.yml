@@ -1,0 +1,43 @@
+name: Backup D1
+
+# Exporta o banco de produção para um artefato (sem contatos de empresa — só contas, compras e opt-out).
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Exportar
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning::Sem CLOUDFLARE_API_TOKEN — backup desligado."
+            exit 0
+          fi
+          npm i -g wrangler@4
+          mkdir -p backup
+          # Só tabelas operacionais (sem PII de leads).
+          for t in conta carteira compra compra_item lista optout cotas_dia controle robo; do
+            npx wrangler d1 execute geomarket-db --remote --json \
+              --command "SELECT * FROM $t" > "backup/$t.json" || true
+          done
+          date -u +%Y-%m-%dT%H:%M:%SZ > backup/quando.txt
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('backup/quando.txt') != ''
+        with:
+          name: geomarket-d1-${{ github.run_id }}
+          path: backup/
+          retention-days: 30
