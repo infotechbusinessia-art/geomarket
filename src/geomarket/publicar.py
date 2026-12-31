@@ -1,9 +1,13 @@
 """Leva os pacotes para uma release do repositório PRIVADO de dados no GitHub e traz de volta na hora do deploy.
 
-  python -m geomarket publicar --mes 2026-11      envia (GEOMARKET_REPO_DADOS e GITHUB_DATA_TOKEN)
-  python -m geomarket trazer --mes 2026-11        baixa o que é público do pacote para montar o site
+  python -m geomarket publicar --mes 2026-11
+      monta a partir de ~/geomarket-dados/pacotes/MES e envia
+  python -m geomarket montar-release --mes 2026-11 --para /tmp/release
+      só grava privado-UF.bin/.indice, publico.tar e manifesto.json (já cifrados)
+  python -m geomarket publicar --de /tmp/release
+      envia arquivos já montados (sem recifrar)
 
-Release `dados-AAAA-MM`: `privado-UF.bin` e `privado-UF.indice` (cifrados), `publico.tar` (o que o site serve) e `manifesto.json`.
+Release `dados-AAAA-MM`: `privado-UF.bin` e `privado-UF.indice` (cifrados), `publico.tar` e `manifesto.json`.
 O manifesto vai por último: release sem ele está incompleta e é ignorada pelo Worker e pelo deploy.
 """
 
@@ -81,31 +85,76 @@ def _blocos(pasta: Path) -> list[Path]:
     return sorted((p for p in pasta.glob("*.bin") if p.stem.isdigit()), key=lambda p: int(p.stem))
 
 
-def publicar(saida: Path, repo: str, token: str) -> None:
-    r = Release(repo, token, f"dados-{saida.name}")
+def _sha(caminho: Path) -> str:
+    with open(caminho, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def montar(saida: Path, destino: Path) -> Path:
+    """Grava em `destino` os assets da release (privado já cifrado no pacote). Não sobe nada."""
+    if not (saida / "privado").is_dir():
+        raise SystemExit(f"Pacote incompleto: falta {saida / 'privado'}")
+    destino.mkdir(parents=True, exist_ok=True)
+    manifesto: dict = {"versao": saida.name, "arquivos": {}}
+    for uf in sorted(p.name for p in (saida / "privado").iterdir() if p.is_dir()):
+        binario = destino / f"privado-{uf}.bin"
+        with open(binario, "wb") as f:
+            for b in _blocos(saida / "privado" / uf):
+                f.write(b.read_bytes())
+        indice = saida / "privado" / uf / "indice.bin"
+        destino_indice = destino / f"privado-{uf}.indice"
+        destino_indice.write_bytes(indice.read_bytes())
+        for nome, caminho in ((f"privado-{uf}.bin", binario), (f"privado-{uf}.indice", destino_indice)):
+            manifesto["arquivos"][nome] = {"bytes": caminho.stat().st_size, "sha256": _sha(caminho)}
+            print(f"  {nome}: {caminho.stat().st_size / 1e6:.1f} MB", flush=True)
+
+    publico = destino / "publico.tar"
+    with tarfile.open(publico, "w") as tar:
+        for p in sorted(saida.rglob("*")):
+            rel = p.relative_to(saida)
+            if p.is_file() and (rel.parts[0] not in ("privado", "ufs.json") or rel.name == "admin.json"):
+                info = tarfile.TarInfo(str(rel))
+                info.size = p.stat().st_size
+                info.mtime = 0
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                with open(p, "rb") as f:
+                    tar.addfile(info, f)
+    manifesto["arquivos"]["publico.tar"] = {"bytes": publico.stat().st_size, "sha256": _sha(publico)}
+    print(f"  publico.tar: {publico.stat().st_size / 1e6:.1f} MB", flush=True)
+    (destino / MANIFESTO).write_text(json.dumps(manifesto, indent=1) + "\n", encoding="utf-8")
+    print(f"Release montada em {destino} (manifesto por último no upload).", flush=True)
+    return destino
+
+
+def publicar_pronto(pasta: Path, repo: str, token: str, etiqueta: str | None = None) -> None:
+    """Sobe assets já cifrados/montados. Exige manifesto.json e os arquivos listados nele."""
+    manifesto_path = pasta / MANIFESTO
+    if not manifesto_path.is_file():
+        raise SystemExit(f"Falta {manifesto_path}")
+    manifesto = json.loads(manifesto_path.read_text(encoding="utf-8"))
+    versao = manifesto.get("versao") or pasta.name.replace("dados-", "")
+    r = Release(repo, token, etiqueta or f"dados-{versao}")
     r.exigir_privado()
     r.abrir(criar=True)
-    manifesto: dict = {"versao": saida.name, "arquivos": {}}
+    # Manifesto por último.
+    ordem = [n for n in manifesto["arquivos"] if n != MANIFESTO] + [MANIFESTO]
+    for nome in ordem:
+        caminho = pasta / nome
+        if not caminho.is_file():
+            raise SystemExit(f"Falta o arquivo cifrado/montado: {caminho}")
+        esperado = manifesto["arquivos"].get(nome, {}).get("sha256")
+        soma = r.enviar(nome, caminho)
+        if esperado and soma != esperado:
+            raise SystemExit(f"{nome}: sha256 local {soma} ≠ manifesto {esperado}")
+
+
+def publicar(saida: Path, repo: str, token: str) -> None:
+    """Monta a partir do pacote local e envia (comportamento antigo)."""
     with tempfile.TemporaryDirectory(dir=saida.parent) as t:
-        tmp = Path(t) / "x"
-        for uf in sorted(p.name for p in (saida / "privado").iterdir() if p.is_dir()):
-            with open(tmp, "wb") as f:
-                for b in _blocos(saida / "privado" / uf):
-                    f.write(b.read_bytes())
-            for nome, caminho in ((f"privado-{uf}.bin", tmp), (f"privado-{uf}.indice", saida / "privado" / uf / "indice.bin")):
-                manifesto["arquivos"][nome] = {"bytes": caminho.stat().st_size, "sha256": r.enviar(nome, caminho)}
-        with tarfile.open(tmp, "w") as tar:
-            # Sem data nem dono, o mesmo conteúdo dá sempre o mesmo arquivo.
-            for p in sorted(saida.rglob("*")):
-                rel = p.relative_to(saida)
-                if p.is_file() and (rel.parts[0] not in ("privado", "ufs.json") or rel.name == "admin.json"):
-                    info = tarfile.TarInfo(str(rel))
-                    info.size = p.stat().st_size
-                    with open(p, "rb") as f:
-                        tar.addfile(info, f)
-        manifesto["arquivos"]["publico.tar"] = {"bytes": tmp.stat().st_size, "sha256": r.enviar("publico.tar", tmp)}
-        tmp.write_text(json.dumps(manifesto, indent=1))
-        r.enviar(MANIFESTO, tmp)
+        destino = Path(t) / "release"
+        montar(saida, destino)
+        publicar_pronto(destino, repo, token, f"dados-{saida.name}")
 
 
 def trazer(saida: Path, repo: str, token: str) -> None:

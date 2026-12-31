@@ -4,6 +4,8 @@
   python -m geomarket baixar | base | consumo | local | malha | pacotes | mapa | conferir
   python -m geomarket pacotes mapa --ufs SP,RJ
   python -m geomarket publicar | trazer        release do repositório privado de dados (ver publicar.py)
+  python -m geomarket montar-release --para DIR   grava assets cifrados sem subir
+  python -m geomarket publicar --de DIR           sobe assets já montados/cifrados
   python -m geomarket mes                      mês mais novo da Receita que ainda não foi publicado, ou nada
 """
 
@@ -22,7 +24,7 @@ from .baixar import baixar_varios
 from .enriquecimento import orquestra as enriq
 
 REF = Path(__file__).resolve().parents[2] / "data" / "ref"
-SOLTOS = ["publicar", "trazer", "mes", "enriquecer"]
+SOLTOS = ["publicar", "trazer", "mes", "enriquecer", "montar-release"]
 PASSOS = ["baixar", "base", "consumo", "local", "malha", "pacotes", "mapa", "conferir"]
 
 
@@ -140,6 +142,8 @@ def main() -> None:
     a.add_argument("--frentes", default="A,B,C,D", help="enriquecer: frentes A–D")
     a.add_argument("--limite-b", type=int, default=40)
     a.add_argument("--limite-d", type=int, default=15)
+    a.add_argument("--para", type=Path, help="montar-release: pasta de saída dos assets")
+    a.add_argument("--de", type=Path, dest="de_pasta", help="publicar: pasta com assets já cifrados/montados")
     x = a.parse_args()
     if not re.fullmatch(r"\d{4}-\d{2}", x.mes):
         a.error("--mes no formato AAAA-MM")
@@ -152,6 +156,15 @@ def main() -> None:
         if meses and not publicar.existe(meses[-1], *acesso):
             print(meses[-1])
         return
+    if x.passos == ["montar-release"]:
+        if not x.para:
+            a.error("montar-release exige --para DIR")
+        publicar.montar(fontes.DADOS / "pacotes" / x.mes, x.para)
+        return
+    if "publicar" in x.passos and x.de_pasta:
+        publicar.publicar_pronto(x.de_pasta, *acesso)
+        if set(x.passos) <= {"publicar"}:
+            return
     if "enriquecer" in x.passos:
         for uf in ufs:
             r = enriq.rodar(
