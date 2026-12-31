@@ -69,10 +69,75 @@ def _chave_groq() -> str:
     return os.environ.get("GROQ_API_KEY", "").strip()
 
 
+_CACHE_MODELOS: dict[str, list[str]] = {}
+
+
+def _versao(nome: str) -> float:
+    m = re.search(r"(\d+(?:\.\d+)?)", nome)
+    return float(m.group(1)) if m else 0.0
+
+
+def modelos_gemini(chave: str = "") -> list[str]:
+    """Descobre modelos Gemini disponíveis para a chave (nomes mudam/aposentam)."""
+    if "gemini" in _CACHE_MODELOS:
+        return _CACHE_MODELOS["gemini"]
+    fixo = os.environ.get("GEMINI_MODEL", "").strip()
+    achados: list[str] = []
+    chave = chave or _chave_gemini()
+    try:
+        r = requests.get(
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+            headers={"x-goog-api-key": chave}, timeout=20,
+        )
+        _log_ia("gemini", "list_models", r.status_code, "" if r.ok else r.text)
+        if r.ok:
+            for m in r.json().get("models", []):
+                nome = str(m.get("name", "")).removeprefix("models/")
+                metodos = m.get("supportedGenerationMethods") or []
+                if "generateContent" not in metodos or "flash" not in nome:
+                    continue
+                if re.search(r"image|tts|audio|live|embedding|thinking|exp", nome):
+                    continue
+                achados.append(nome)
+    except (requests.RequestException, ValueError) as e:
+        _log_ia("gemini", "list_models", None, f"{type(e).__name__}: {e}")
+    # estáveis primeiro, versão maior primeiro, lite por último
+    achados.sort(key=lambda n: ("preview" in n, "lite" in n, -_versao(n), "latest" not in n))
+    out = list(dict.fromkeys(([fixo] if fixo else []) + achados[:4] + GEMINI_MODELOS))
+    _CACHE_MODELOS["gemini"] = out
+    return out
+
+
+GROQ_PREFERIDOS = ["llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b", "llama-3.1-8b-instant"]
+
+
+def modelo_groq(chave: str = "") -> str:
+    if "groq" in _CACHE_MODELOS:
+        return _CACHE_MODELOS["groq"][0]
+    fixo = os.environ.get("GROQ_MODEL", "").strip()
+    ids: list[str] = []
+    try:
+        r = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {chave or _chave_groq()}"}, timeout=20,
+        )
+        _log_ia("groq", "list_models", r.status_code, "" if r.ok else r.text)
+        if r.ok:
+            ids = [str(m.get("id", "")) for m in r.json().get("data", []) if m.get("active", True)]
+    except (requests.RequestException, ValueError) as e:
+        _log_ia("groq", "list_models", None, f"{type(e).__name__}: {e}")
+    escolhido = fixo or next((m for m in GROQ_PREFERIDOS if m in ids), None) or next(
+        (m for m in ids if re.search(r"llama|gpt-oss|qwen|gemma", m) and not re.search(r"guard|whisper|tts|prompt", m)),
+        GROQ_PREFERIDOS[0],
+    )
+    _CACHE_MODELOS["groq"] = [escolhido]
+    return escolhido
+
+
 def _chamar_gemini(s: requests.Session, chave: str, prompt: str, stats: dict[str, Any] | None) -> str:
     """Tenta modelos Gemini; loga cada HTTP. Chave só no header x-goog-api-key."""
     ultimo = "sem tentativa"
-    modelos = list(dict.fromkeys(GEMINI_MODELOS))  # sem duplicata
+    modelos = modelos_gemini(chave)
     for modelo in modelos:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
         http_status: int | None = None
@@ -119,13 +184,14 @@ def _chamar_gemini(s: requests.Session, chave: str, prompt: str, stats: dict[str
 
 
 def _chamar_groq(s: requests.Session, chave: str, prompt: str, stats: dict[str, Any] | None) -> str:
+    modelo = modelo_groq(chave)
     http_status: int | None = None
     try:
         r = s.post(
             GROQ_URL,
             headers={"Authorization": f"Bearer {chave}", "Content-Type": "application/json"},
             json={
-                "model": GROQ_MODELO,
+                "model": modelo,
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0,
             },
@@ -137,18 +203,18 @@ def _chamar_groq(s: requests.Session, chave: str, prompt: str, stats: dict[str, 
             stats["groq_http"] = r.status_code
         if r.status_code >= 400:
             msg = _redagir(r.text, chave)
-            _log_ia("groq", GROQ_MODELO, http_status, msg)
+            _log_ia("groq", modelo, http_status, msg)
             if stats is not None:
                 stats["ultimo_erro_ia"] = f"groq HTTP {r.status_code}: {msg}"
                 stats["erros_ia"] = stats.get("erros_ia", 0) + 1
             r.raise_for_status()
-        _log_ia("groq", GROQ_MODELO, http_status, "")
+        _log_ia("groq", modelo, http_status, "")
         if stats is not None:
-            stats["provedor_usado"] = f"groq:{GROQ_MODELO}"
+            stats["provedor_usado"] = f"groq:{modelo}"
         return r.json()["choices"][0]["message"]["content"]
     except Exception as e:
         msg = _redagir(f"{type(e).__name__}: {e}", chave)
-        _log_ia("groq", GROQ_MODELO, http_status, msg)
+        _log_ia("groq", modelo, http_status, msg)
         if stats is not None:
             stats["ultimo_erro_ia"] = msg
             stats["erros_ia"] = stats.get("erros_ia", 0) + 1

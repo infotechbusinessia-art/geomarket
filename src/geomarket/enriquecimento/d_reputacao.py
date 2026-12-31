@@ -215,7 +215,11 @@ def buscar_nota_gemini_grounding(
     chave = (chave or os.environ.get("GEMINI_API_KEY", "")).strip()
     if not chave:
         return None
-    modelo = GEMINI_MODELO
+    try:
+        from .c_ia import modelos_gemini
+        modelo = modelos_gemini(chave)[0]
+    except Exception:  # noqa: BLE001
+        modelo = GEMINI_MODELO
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
     prompt = (
         "Pesquise a nota agregada no Google (Maps/avaliações) da empresa brasileira "
