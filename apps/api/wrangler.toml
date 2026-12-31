@@ -1,54 +1,34 @@
-# Placeholders — NÃO faz deploy daqui. Ver docs/DEPLOY.md
-# Conta Cloudflare compartilhada (InvestX): TODOS os recursos usam prefixo geomarket-
+# Configuração única do Worker: vale no ambiente local e é copiada para o pacote de deploy,
+# que só troca caminhos e IDs. Conta compartilhada: todo recurso usa o prefixo geomarket-.
 name = "geomarket-api"
 main = "src/index.ts"
-compatibility_date = "2026-12-30"
-compatibility_flags = ["nodejs_compat"]
+compatibility_date = "2025-07-18"
 
-# Somente workers.dev — sem DNS/Zone/Pages/Access/Billing neste projeto
+# Só *.workers.dev: sem rotas, domínios, DNS, Pages ou Access. Nenhum cron.
 workers_dev = true
 
-# Substitua pelos IDs reais após criar os recursos (sempre com prefixo geomarket-)
+# Páginas, mapa e contagens saem direto dos arquivos e não gastam requisições do Worker.
+# Ele só é chamado para /v1, /api, /health e endereços que não existem.
+[assets]
+directory = "../web/dist"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+not_found_handling = "none"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "geomarket-db"
 database_id = "00000000-0000-0000-0000-000000000000"
-preview_database_id = "local-geomarket-db"
-
-[[r2_buckets]]
-binding = "PUBLIC_BUCKET"
-bucket_name = "geomarket-public"
-preview_bucket_name = "geomarket-public-dev"
-
-[[kv_namespaces]]
-binding = "KV"
-id = "00000000000000000000000000000000"
-preview_id = "local-geomarket-kv"
-
-# Filas (quando criar): geomarket-enrichment, geomarket-reputacao
-# [[queues.producers]]
-# binding = "ENRICH_QUEUE"
-# queue = "geomarket-enrichment"
 
 [ai]
 binding = "AI"
 
 [vars]
-ENVIRONMENT = "development"
+ENVIRONMENT = "production"
 PAYMENT_PROVIDER = "mock"
-FEATURE_IA_PRO = "false"
 DATA_VERSION = "2026-11-real"
-PUBLIC_DATA_BASE_URL = "/data"
-# Lista de e-mails admin (separados por vírgula). Em prod: wrangler secret / var.
 ADMIN_EMAILS = "infotech.business.ia@gmail.com"
-# Fração da cota diária de neurons reservada ao Geo Market (default 0.15)
 GEOMARKET_AI_FRAC = "0.15"
+PUBLIC_RATE_LIMIT_PER_MIN = "60"
 
-# Secrets (wrangler secret put) — NUNCA gravar token em arquivo:
-# VERSION_SECRET, MOCK_WEBHOOK_SECRET, CF_API_TOKEN (analytics, escopo mínimo)
-# CF_ACCOUNT_ID pode ser var não-secreta
-# BETTER_AUTH_SECRET (se portal unificado)
-
-# Triggers: nenhum cron com intervalo < 15 minutos
-# [[triggers]]
-# crons = ["0 */6 * * *"]
+# Segredos (nunca em arquivo): MOCK_WEBHOOK_SECRET e ADMIN_BOOTSTRAP_CODE.

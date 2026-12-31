@@ -2,7 +2,7 @@
  * Cotas Free compartilhadas (conta InvestX) — Geo Market nunca pode gerar cobrança.
  *
  * Workers AI:
- *  - teto próprio (sempre): GEOMARKET_AI_FRAC (15%) via contadores D1 (cota_uso_dia)
+ *  - teto próprio (sempre): GEOMARKET_AI_FRAC (15%) via contador próprio no D1 (uso_dia)
  *  - soft 70% da conta: só com analytics; sem CF_API_TOKEN fica inativo e a IA
  *    segue até o cap de 15% pelos contadores próprios
  *

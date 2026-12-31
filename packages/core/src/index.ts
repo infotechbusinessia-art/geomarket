@@ -5,6 +5,8 @@ export {
   PESSOA_NATURAL_CREDITS,
   REPORT_CREDITS,
   EXPORT_CREDITS,
+  CREDITOS_BONUS,
+  MAX_EMPRESAS_POR_COMPRA,
   priceInReais,
 } from "./pricing.js";
 export { deriveLeadKey, encryptSegment, decryptSegment, utf8ToBytes, bytesToUtf8 } from "./crypto.js";
@@ -28,3 +30,17 @@ export type {
   LeadVitrine,
   SimplesMeiFields,
 } from "./types.js";
+export { gerarCsv, gerarXlsx } from "./planilha.js";
+export type { Celula } from "./planilha.js";
+export {
+  atividadesPorCidade,
+  cidadesPorSetor,
+  interpretar,
+  nomeDoSetor,
+  normalizar,
+  opcoesDeSetor,
+  pertenceAoSetor,
+  setoresPorCidade,
+  somar,
+} from "./contagens.js";
+export type { Contagens, LinhaContagem, OpcaoSetor, Posicao, Total } from "./contagens.js";

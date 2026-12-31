@@ -85,3 +85,4 @@ dist/
 *.tsbuildinfo
 data/benchmarks/
 data/benchmarks/
+.ssr/

@@ -4,18 +4,18 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787 --local",
+    "dev:e2e": "wrangler dev --port 8787 --local --var PUBLIC_RATE_LIMIT_PER_MIN:2000",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@infotech/core": "workspace:*",
-    "hono": "^4.7.2",
-    "zod": "^3.24.2"
+    "hono": "^4.7.2"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250224.0",
     "typescript": "^5.7.3",
     "vitest": "^2.1.8",
-    "wrangler": "^3.109.2"
+    "wrangler": "^3.109.2",
+    "@types/node": "^26.6.12"
   }
 }

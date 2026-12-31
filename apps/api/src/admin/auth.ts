@@ -1,178 +1,91 @@
+import { getCookie, setCookie } from "hono/cookie";
+import { ErroDeUso, type Contexto } from "../ambiente.js";
+import { agora, sha256Hex, tokenAleatorio } from "../visitante.js";
+
+const COOKIE = "gm_admin";
+const DURACAO = 7 * 86400;
+
+function emailsAutorizados(bruto: string | undefined): Set<string> {
+  return new Set(
+    (bruto ?? "")
+      .split(/[,;\s]+/)
+      .map((e) => e.trim().toLowerCase())
+      .filter((e) => e.includes("@")),
+  );
+}
+
 /**
- * Login admin por código (mesmo padrão do portal): e-mail allowlist + código de 6 dígitos.
- * Sessão por cookie HttpOnly; verificação em todas as rotas /api/admin.
+ * Entrada com e-mail autorizado + código do deploy. O código vale um único login: ao ser
+ * usado fica registrado no banco, e o próximo só sai de `deploy.sh novo-codigo`.
  */
+export async function entrar(c: Contexto, email: string, codigo: string): Promise<string> {
+  const { ADMIN_BOOTSTRAP_CODE: esperado, ADMIN_EMAILS } = c.env;
+  if (!esperado) throw new ErroDeUso(503, "O acesso ainda não foi configurado no deploy.");
 
-import type { AppDb } from "../db/memory.js";
-
-const CODE_TTL_SEC = 10 * 60;
-const SESSION_TTL_SEC = 12 * 60 * 60;
-
-export function parseAdminEmails(raw: string | undefined): Set<string> {
-  const set = new Set<string>();
-  for (const part of (raw ?? "").split(/[,;\s]+/)) {
-    const e = part.trim().toLowerCase();
-    if (e.includes("@")) set.add(e);
+  const endereco = email.trim().toLowerCase();
+  const hash = await sha256Hex(`admin:${codigo.trim().toUpperCase()}`);
+  // Comparar os hashes não revela, pelo tempo de resposta, quanto do código está certo.
+  const correto = hash === (await sha256Hex(`admin:${esperado.trim().toUpperCase()}`));
+  if (!correto || !emailsAutorizados(ADMIN_EMAILS).has(endereco)) {
+    throw new ErroDeUso(401, "E-mail ou código incorreto.");
   }
-  return set;
-}
 
-export function isAdminEmail(email: string, allowlist: Set<string>): boolean {
-  return allowlist.has(email.trim().toLowerCase());
-}
-
-export function generateAdminCode(): string {
-  const n = crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000;
-  return String(n).padStart(6, "0");
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export async function hashSecret(value: string): Promise<string> {
-  return sha256Hex(value);
-}
-
-export async function requestAdminCode(
-  db: AppDb,
-  email: string,
-  allowlist: Set<string>,
-  opts?: { bootstrapCode?: string; returnCodigoDev?: boolean },
-): Promise<
-  | { ok: true; codigoDev?: string; modo?: "email" | "bootstrap" }
-  | { ok: false; error: string; status: number }
-> {
-  const normalized = email.trim().toLowerCase();
-  if (!isAdminEmail(normalized, allowlist)) {
-    return { ok: false, error: "E-mail não autorizado", status: 403 };
-  }
-  // Sem provedor de e-mail Free: modo bootstrap (código único gerado no deploy)
-  if (opts?.bootstrapCode) {
-    return {
-      ok: true,
-      modo: "bootstrap",
-      codigoDev: opts.returnCodigoDev ? undefined : undefined,
-      // não devolve o bootstrap no JSON — só documenta o modo
-    };
-  }
-  const codigo = generateAdminCode();
-  const codigo_hash = await hashSecret(codigo);
-  const expira_em = Math.floor(Date.now() / 1000) + CODE_TTL_SEC;
-  await db
+  const db = c.get("db");
+  const { results } = await db
     .prepare(
-      "INSERT INTO admin_login_codigo (email, codigo_hash, expira_em, tentativas) VALUES (?, ?, ?, ?)",
+      "INSERT INTO admin_codigo_usado (codigo_hash, usado_em) VALUES (?, ?) ON CONFLICT (codigo_hash) DO NOTHING RETURNING codigo_hash",
     )
-    .bind(normalized, codigo_hash, expira_em, 0)
-    .run();
-  // Em desenvolvimento o código volta no JSON (sem e-mail real).
-  const out: { ok: true; codigoDev?: string; modo: "email" } = { ok: true, modo: "email" };
-  if (opts?.returnCodigoDev !== false) out.codigoDev = codigo;
-  return out;
-}
-
-export async function verifyAdminCode(
-  db: AppDb,
-  email: string,
-  codigo: string,
-  allowlist: Set<string>,
-  opts?: { bootstrapCode?: string },
-): Promise<{ ok: true; token: string } | { ok: false; error: string; status: number }> {
-  const normalized = email.trim().toLowerCase();
-  if (!isAdminEmail(normalized, allowlist)) {
-    return { ok: false, error: "E-mail não autorizado", status: 403 };
-  }
-  const now = Math.floor(Date.now() / 1000);
-  const trimmed = codigo.trim();
-
-  // Aceita secret ADMIN_BOOTSTRAP_CODE (modo teste seguro sem e-mail)
-  if (opts?.bootstrapCode && trimmed === opts.bootstrapCode) {
-    const token = [...crypto.getRandomValues(new Uint8Array(32))]
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-    const token_hash = await hashSecret(token);
-    await db
-      .prepare(
-        "INSERT INTO admin_sessao (token_hash, email, expira_em, criada_em) VALUES (?, ?, ?, ?)",
-      )
-      .bind(token_hash, normalized, now + SESSION_TTL_SEC, now)
-      .run();
-    return { ok: true, token };
+    .bind(hash, agora())
+    .all();
+  if (!results.length) {
+    throw new ErroDeUso(401, "Este código já foi usado. Gere outro com ./deploy.sh novo-codigo.");
   }
 
-  const row = await db
-    .prepare("SELECT codigo_hash, expira_em, tentativas FROM admin_login_codigo WHERE email = ?")
-    .bind(normalized)
-    .first<{ codigo_hash: string; expira_em: number; tentativas: number }>();
-  if (!row) return { ok: false, error: "Código não solicitado (ou use o bootstrap do deploy)", status: 400 };
-  if (Number(row.expira_em) < now) {
-    return { ok: false, error: "Código expirado", status: 401 };
-  }
-  if (Number(row.tentativas) >= 5) {
-    return { ok: false, error: "Muitas tentativas", status: 429 };
-  }
-  const hash = await hashSecret(trimmed);
-  if (hash !== row.codigo_hash) {
-    await db
-      .prepare("UPDATE admin_login_codigo SET tentativas = ? WHERE email = ?")
-      .bind(Number(row.tentativas) + 1, normalized)
-      .run();
-    return { ok: false, error: "Código inválido", status: 401 };
-  }
-  const token = [...crypto.getRandomValues(new Uint8Array(32))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  const token_hash = await hashSecret(token);
-  const expira_em = now + SESSION_TTL_SEC;
+  const token = tokenAleatorio();
   await db
     .prepare(
       "INSERT INTO admin_sessao (token_hash, email, expira_em, criada_em) VALUES (?, ?, ?, ?)",
     )
-    .bind(token_hash, normalized, expira_em, now)
-    .run();
-  return { ok: true, token };
+    .bind(await sha256Hex(token), endereco, agora() + DURACAO, agora())
+    .all();
+  gravarCookie(c, token, DURACAO);
+  return endereco;
 }
 
-export async function resolveAdminSession(
-  db: AppDb,
-  token: string | undefined | null,
-): Promise<{ email: string } | null> {
-  if (!token) return null;
-  const token_hash = await hashSecret(token);
-  const row = await db
-    .prepare("SELECT email, expira_em FROM admin_sessao WHERE token_hash = ?")
-    .bind(token_hash)
-    .first<{ email: string; expira_em: number }>();
-  if (!row) return null;
-  if (Number(row.expira_em) < Math.floor(Date.now() / 1000)) return null;
-  return { email: String(row.email) };
-}
-
-export function readSessionCookie(cookieHeader: string | undefined): string | null {
-  if (!cookieHeader) return null;
-  const parts = cookieHeader.split(";").map((p) => p.trim());
-  for (const p of parts) {
-    if (p.startsWith("gm_admin=")) return decodeURIComponent(p.slice("gm_admin=".length));
+/** E-mail do admin logado; recusa a requisição se não houver sessão válida. */
+export async function exigirAdmin(c: Contexto): Promise<string> {
+  const token = getCookie(c, COOKIE);
+  const sessao = token
+    ? await c
+        .get("db")
+        .prepare("SELECT email FROM admin_sessao WHERE token_hash = ? AND expira_em > ?")
+        .bind(await sha256Hex(token), agora())
+        .first<{ email: string }>()
+    : null;
+  if (!sessao || !emailsAutorizados(c.env.ADMIN_EMAILS).has(sessao.email)) {
+    throw new ErroDeUso(401, "Entre para ver o painel.");
   }
-  return null;
+  return sessao.email;
 }
 
-export function sessionCookieHeader(token: string, secure: boolean): string {
-  const maxAge = SESSION_TTL_SEC;
-  const parts = [
-    `gm_admin=${encodeURIComponent(token)}`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Strict",
-    `Max-Age=${maxAge}`,
-  ];
-  if (secure) parts.push("Secure");
-  return parts.join("; ");
+export async function sair(c: Contexto): Promise<void> {
+  const token = getCookie(c, COOKIE);
+  if (token) {
+    await c
+      .get("db")
+      .prepare("DELETE FROM admin_sessao WHERE token_hash = ?")
+      .bind(await sha256Hex(token))
+      .all();
+  }
+  gravarCookie(c, "", 0);
 }
 
-export function clearSessionCookieHeader(secure: boolean): string {
-  const parts = ["gm_admin=", "Path=/", "HttpOnly", "SameSite=Strict", "Max-Age=0"];
-  if (secure) parts.push("Secure");
-  return parts.join("; ");
+function gravarCookie(c: Contexto, valor: string, maxAge: number): void {
+  setCookie(c, COOKIE, valor, {
+    path: "/api/admin",
+    httpOnly: true,
+    sameSite: "Strict",
+    secure: new URL(c.req.url).protocol === "https:",
+    maxAge,
+  });
 }

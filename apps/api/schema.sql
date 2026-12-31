@@ -1,3 +1,7 @@
+-- Schema único do D1 geomarket-db: usado pelo deploy, pelo ambiente local e pelos testes.
+-- As tabelas da carga (vitrine_lead, entrega_lead) são criadas por scripts/gerar_dados_site.py.
+PRAGMA foreign_keys = ON;
+
 CREATE TABLE IF NOT EXISTS conta (
   id TEXT PRIMARY KEY,
   cnpj TEXT NOT NULL UNIQUE,
@@ -24,7 +28,7 @@ CREATE TABLE IF NOT EXISTS credito_lote (
   pagamento_id TEXT
 );
 
-CREATE INDEX IF NOT EXISTS lote_fifo ON credito_lote (conta_id, expira_em) WHERE restante > 0;
+CREATE INDEX IF NOT EXISTS lote_fifo ON credito_lote (conta_id, expira_em);
 
 CREATE TABLE IF NOT EXISTS ledger (
   id TEXT PRIMARY KEY,
@@ -64,6 +68,14 @@ CREATE TABLE IF NOT EXISTS compra (
   criada_em INTEGER NOT NULL
 );
 
+-- Uma empresa só é cobrada uma vez por conta; a chave impede cobrança dupla em cliques simultâneos.
+CREATE TABLE IF NOT EXISTS compra_item (
+  conta_id TEXT NOT NULL,
+  cnpj TEXT NOT NULL,
+  compra_id TEXT NOT NULL,
+  PRIMARY KEY (conta_id, cnpj)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS optout (
   cnpj TEXT PRIMARY KEY,
   escopo TEXT NOT NULL CHECK (escopo IN ('tudo','contato')),
@@ -85,4 +97,56 @@ CREATE TABLE IF NOT EXISTS assinatura (
   status TEXT NOT NULL CHECK (status IN ('ativa','cancelada')),
   criada_em INTEGER NOT NULL,
   cancelada_em INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS metrica_carga (
+  versao TEXT PRIMARY KEY,
+  competencia TEXT NOT NULL,
+  gerado_em TEXT NOT NULL,
+  payload_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admin_login_codigo (
+  email TEXT PRIMARY KEY,
+  codigo_hash TEXT NOT NULL,
+  expira_em INTEGER NOT NULL,
+  tentativas INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS admin_sessao (
+  token_hash TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  expira_em INTEGER NOT NULL,
+  criada_em INTEGER NOT NULL
+);
+
+-- Consumo do dia medido pelo próprio Geo Market (uma gravação por requisição de API).
+CREATE TABLE IF NOT EXISTS uso_dia (
+  dia TEXT PRIMARY KEY,
+  requisicoes INTEGER NOT NULL DEFAULT 0,
+  d1_lidas INTEGER NOT NULL DEFAULT 0,
+  d1_gravadas INTEGER NOT NULL DEFAULT 0,
+  neurons INTEGER NOT NULL DEFAULT 0
+);
+
+-- Código de acesso do /admin já consumido (cada código vale um único login).
+CREATE TABLE IF NOT EXISTS admin_codigo_usado (
+  codigo_hash TEXT PRIMARY KEY,
+  usado_em INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS carga_aplicada (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  impressao TEXT NOT NULL,
+  versao TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS busca_evento (
+  id TEXT PRIMARY KEY,
+  dia TEXT NOT NULL,
+  query_norm TEXT NOT NULL,
+  uf TEXT,
+  cnae2 TEXT,
+  resultados INTEGER NOT NULL,
+  criado_em INTEGER NOT NULL
 );

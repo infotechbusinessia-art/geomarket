@@ -12,7 +12,6 @@ export interface Charge {
   id: string;
   externoId: string;
   status: PaymentStatus;
-  qrCode: string;
   copiaECola: string;
   expiraEm: number;
   valorCentavos: number;
@@ -37,7 +36,6 @@ export interface NfseProvider {
   emitir(input: {
     pagamentoId: string;
     valorCentavos: number;
-    tomadorCnpj: string;
     descricao: string;
   }): Promise<{ numero: string; status: "mock" | "emitida" }>;
 }

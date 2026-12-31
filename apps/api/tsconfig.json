@@ -5,11 +5,10 @@
     "moduleResolution": "Bundler",
     "strict": true,
     "skipLibCheck": true,
-    "types": ["@cloudflare/workers-types", "vitest/globals"],
-    "lib": ["ES2022"],
+    "types": ["node"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "noEmit": true,
-    "isolatedModules": true,
-    "resolveJsonModule": true
+    "isolatedModules": true
   },
   "include": ["src", "tests"]
 }

@@ -1,0 +1,42 @@
+import type { Context } from "hono";
+import type { BancoMedido } from "./db/medido.js";
+import type { Banco } from "./db/types.js";
+
+/** Variáveis e recursos do Worker. Nenhum segredo daqui pode ir para log ou resposta. */
+export type Env = {
+  DB: Banco;
+  ASSETS: { fetch(url: string): Promise<Response> };
+  AI?: { run(modelo: string, entrada: unknown): Promise<unknown> };
+  ENVIRONMENT?: string;
+  PAYMENT_PROVIDER?: string;
+  DATA_VERSION?: string;
+  MOCK_WEBHOOK_SECRET?: string;
+  ADMIN_EMAILS?: string;
+  /** Código de acesso do /admin gerado no deploy; vale um login. */
+  ADMIN_BOOTSTRAP_CODE?: string;
+  CF_ACCOUNT_ID?: string;
+  /** Opcional, só com Account Analytics Read. Nunca é o token de deploy. */
+  CF_API_TOKEN?: string;
+  /** Testes: neurons usados pela conta no dia, ou "unavailable". */
+  MOCK_ACCOUNT_AI_NEURONS?: string;
+  GEOMARKET_AI_FRAC?: string;
+  PUBLIC_RATE_LIMIT_PER_MIN?: string;
+};
+
+export type Ctx = { Bindings: Env; Variables: { db: BancoMedido } };
+export type Contexto = Context<Ctx>;
+
+export function emProducao(env: Env): boolean {
+  return env.ENVIRONMENT === "production";
+}
+
+/** Erro que pode ser mostrado a quem usa o site, com o texto como está. */
+export class ErroDeUso extends Error {
+  constructor(
+    readonly status: 400 | 401 | 402 | 404 | 409 | 413 | 429 | 503,
+    mensagem: string,
+    readonly detalhes: Record<string, unknown> = {},
+  ) {
+    super(mensagem);
+  }
+}

@@ -1,178 +1,106 @@
-import {
-  CREDIT_PACKAGES,
-  LEVEL_CREDITS,
-  PESSOA_NATURAL_CREDITS,
-  type Nivel,
-  type PacoteId,
-} from "@infotech/core";
-import type { AppDb } from "./db/memory.js";
+import type { BancoMedido, ConsultaMedida } from "./db/medido.js";
 
-function now() {
-  return Math.floor(Date.now() / 1000);
-}
+export type Origem = "compra" | "bonus" | "assinatura";
 
-export async function ensureDemoAccount(db: AppDb, contaId = "conta-demo") {
-  const existing = await db
-    .prepare("SELECT id FROM conta WHERE id = ?")
-    .bind(contaId)
-    .first();
-  if (existing) return contaId;
+const agora = () => Math.floor(Date.now() / 1000);
 
-  const ts = now();
-  await db
-    .prepare(
-      "INSERT INTO conta (id, cnpj, razao, plano, criada_em) VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(contaId, "12ABC34501DE35", "Distribuidora Demo Food SP", "avulso", ts)
-    .run();
-  await db
-    .prepare(
-      "INSERT INTO membro (conta_id, usuario_id, papel, teto_dia_cr) VALUES (?, ?, ?, ?)",
-    )
-    .bind(contaId, "user-demo", "admin", null)
-    .run();
-  // Bônus de cadastro: 25 créditos / 30 dias
-  await creditLote(db, {
-    contaId,
-    origem: "bonus",
-    creditos: 25,
-    diasValidade: 30,
-    pagamentoId: null,
-    idem: `bonus:${contaId}`,
-    usuarioId: "user-demo",
-  });
-  return contaId;
-}
-
-export async function getSaldo(db: AppDb, contaId: string): Promise<number> {
-  const row = await db
-    .prepare("SELECT SUM(restante) as saldo FROM credito_lote WHERE conta_id = ? AND restante > 0")
-    .bind(contaId)
-    .first<{ saldo: number | null }>();
-  return Number(row?.saldo ?? 0);
-}
-
-export async function creditLote(
-  db: AppDb,
-  input: {
+/**
+ * Instruções que creditam um lote. O id do lote é fixo por origem (pagamento ou bônus):
+ * repetir o crédito viola a chave primária e desfaz a transação, então nunca soma duas vezes.
+ */
+export function loteDeCredito(
+  db: BancoMedido,
+  l: {
     contaId: string;
-    origem: "compra" | "bonus" | "assinatura" | "estorno" | "ajuste";
+    loteId: string;
+    origem: Origem;
+    produto: string;
     creditos: number;
     diasValidade: number;
-    pagamentoId: string | null;
-    idem: string;
-    usuarioId?: string;
-    produto?: string;
+    pagamentoId?: string;
   },
-) {
-  const existing = await db
-    .prepare("SELECT id FROM ledger WHERE conta_id = ? AND idem = ?")
-    .bind(input.contaId, input.idem)
-    .first();
-  if (existing) return { duplicated: true as const };
-
-  const loteId = crypto.randomUUID();
-  const ts = now();
-  await db
-    .prepare(
-      "INSERT INTO credito_lote (id, conta_id, origem, inicial, restante, expira_em, pagamento_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(
-      loteId,
-      input.contaId,
-      input.origem,
-      input.creditos,
-      input.creditos,
-      ts + input.diasValidade * 86400,
-      input.pagamentoId,
-    )
-    .run();
-  await db
-    .prepare(
-      "INSERT INTO ledger (id, conta_id, usuario_id, lote_id, delta, tipo, produto, referencia, idem, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(
-      crypto.randomUUID(),
-      input.contaId,
-      input.usuarioId ?? null,
-      loteId,
-      input.creditos,
-      "credito",
-      input.produto ?? input.origem,
-      input.pagamentoId,
-      input.idem,
-      ts,
-    )
-    .run();
-  return { duplicated: false as const, loteId };
-}
-
-export async function debitCredits(
-  db: AppDb,
-  input: {
-    contaId: string;
-    usuarioId: string;
-    creditos: number;
-    produto: string;
-    referencia: string;
-    idem: string;
-  },
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const already = await db
-    .prepare("SELECT id FROM ledger WHERE conta_id = ? AND idem = ?")
-    .bind(input.contaId, input.idem)
-    .first();
-  if (already) return { ok: true };
-
-  const saldo = await getSaldo(db, input.contaId);
-  if (saldo < input.creditos) {
-    return { ok: false, error: "Saldo insuficiente" };
-  }
-
-  const lotes = await db
-    .prepare(
-      "SELECT id, restante FROM credito_lote WHERE conta_id = ? AND restante > 0 ORDER BY expira_em ASC",
-    )
-    .bind(input.contaId)
-    .all<{ id: string; restante: number }>();
-
-  let remaining = input.creditos;
-  const ts = now();
-  for (const lote of lotes.results) {
-    if (remaining <= 0) break;
-    const take = Math.min(Number(lote.restante), remaining);
-    await db
-      .prepare("UPDATE credito_lote SET restante = ? WHERE id = ?")
-      .bind(Number(lote.restante) - take, lote.id)
-      .run();
-    await db
+): ConsultaMedida[] {
+  const ts = agora();
+  return [
+    db
       .prepare(
-        "INSERT INTO ledger (id, conta_id, usuario_id, lote_id, delta, tipo, produto, referencia, idem, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO credito_lote (id, conta_id, origem, inicial, restante, expira_em, pagamento_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        l.loteId,
+        l.contaId,
+        l.origem,
+        l.creditos,
+        l.creditos,
+        ts + l.diasValidade * 86400,
+        l.pagamentoId ?? null,
+      ),
+    db
+      .prepare(
+        "INSERT INTO ledger (id, conta_id, lote_id, delta, tipo, produto, referencia, idem, criado_em) VALUES (?, ?, ?, ?, 'credito', ?, ?, ?, ?)",
       )
       .bind(
         crypto.randomUUID(),
-        input.contaId,
-        input.usuarioId,
-        lote.id,
-        -take,
-        "debito",
-        input.produto,
-        input.referencia,
-        input.idem,
+        l.contaId,
+        l.loteId,
+        l.creditos,
+        l.produto,
+        l.pagamentoId ?? null,
+        l.loteId,
         ts,
-      )
-      .run();
-    remaining -= take;
+      ),
+  ];
+}
+
+export async function saldoDaConta(db: BancoMedido, contaId: string): Promise<number> {
+  const row = await db
+    .prepare(
+      "SELECT COALESCE(SUM(restante), 0) AS saldo FROM credito_lote WHERE conta_id = ? AND restante > 0 AND expira_em > ?",
+    )
+    .bind(contaId, agora())
+    .first<{ saldo: number }>();
+  return Number(row?.saldo ?? 0);
+}
+
+/**
+ * Instruções que debitam a conta, gastando primeiro o que vence antes. Devolve null se o
+ * saldo não cobre. A restrição `restante >= 0` derruba a transação se outra compra
+ * simultânea já tiver usado o mesmo lote.
+ */
+export async function debito(
+  db: BancoMedido,
+  d: { contaId: string; creditos: number; produto: string; referencia: string; idem: string },
+): Promise<ConsultaMedida[] | null> {
+  const { results: lotes } = await db
+    .prepare(
+      "SELECT id, restante FROM credito_lote WHERE conta_id = ? AND restante > 0 AND expira_em > ? ORDER BY expira_em",
+    )
+    .bind(d.contaId, agora())
+    .all<{ id: string; restante: number }>();
+
+  const instrucoes: ConsultaMedida[] = [];
+  let falta = d.creditos;
+  for (const lote of lotes) {
+    if (falta <= 0) break;
+    const usa = Math.min(lote.restante, falta);
+    falta -= usa;
+    instrucoes.push(
+      db.prepare("UPDATE credito_lote SET restante = restante - ? WHERE id = ?").bind(usa, lote.id),
+      db
+        .prepare(
+          "INSERT INTO ledger (id, conta_id, lote_id, delta, tipo, produto, referencia, idem, criado_em) VALUES (?, ?, ?, ?, 'debito', ?, ?, ?, ?)",
+        )
+        .bind(
+          crypto.randomUUID(),
+          d.contaId,
+          lote.id,
+          -usa,
+          d.produto,
+          d.referencia,
+          d.idem,
+          agora(),
+        ),
+    );
   }
-  if (remaining > 0) return { ok: false, error: "Saldo insuficiente" };
-  return { ok: true };
-}
-
-export function creditsForLead(nivel: Nivel, pessoaNatural: boolean): number {
-  if (pessoaNatural) return PESSOA_NATURAL_CREDITS;
-  return LEVEL_CREDITS[nivel];
-}
-
-export function packageMeta(pacoteId: PacoteId) {
-  return CREDIT_PACKAGES[pacoteId];
+  return falta > 0 ? null : instrucoes;
 }

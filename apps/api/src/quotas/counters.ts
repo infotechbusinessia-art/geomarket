@@ -1,123 +1,133 @@
 import {
+  ACCOUNT_AI_SOFT_LIMIT,
   decideAiGate,
   decideServiceGate,
   FREE_DAILY,
   GEOMARKET_AI_FRAC,
-  ACCOUNT_AI_SOFT_LIMIT,
+  geomarketCap,
   SERVICE_FRAC,
-  type QuotaResource,
   type AiGateDecision,
+  type QuotaResource,
 } from "@infotech/core";
-import type { AppDb } from "../db/memory.js";
+import type { BancoMedido } from "../db/medido.js";
+import type { Banco } from "../db/types.js";
 import type { AccountUsageClient } from "./accountUsage.js";
 
-export type ServiceResource = Exclude<QuotaResource, "ai_neurons">;
+export type UsoDia = {
+  requisicoes: number;
+  d1_lidas: number;
+  d1_gravadas: number;
+  neurons: number;
+};
 
-function todayUtc(): string {
+const ZERADO: UsoDia = { requisicoes: 0, d1_lidas: 0, d1_gravadas: 0, neurons: 0 };
+
+export function hojeUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export async function getCounter(db: AppDb, recurso: string, dia = todayUtc()): Promise<number> {
-  const row = await db
-    .prepare("SELECT usado FROM cota_uso_dia WHERE dia = ? AND recurso = ?")
-    .bind(dia, recurso)
-    .first<{ usado: number }>();
-  return Number(row?.usado ?? 0);
+export async function lerUso(db: Banco, dia = hojeUtc()): Promise<UsoDia> {
+  const { results } = await db
+    .prepare("SELECT requisicoes, d1_lidas, d1_gravadas, neurons FROM uso_dia WHERE dia = ?")
+    .bind(dia)
+    .all<UsoDia>();
+  return results[0] ?? ZERADO;
 }
 
-export async function bumpCounter(
-  db: AppDb,
-  recurso: string,
-  delta = 1,
-  dia = todayUtc(),
-): Promise<number> {
-  const atual = await getCounter(db, recurso, dia);
-  const next = atual + delta;
-  if (atual === 0) {
-    await db
-      .prepare("INSERT INTO cota_uso_dia (dia, recurso, usado) VALUES (?, ?, ?)")
-      .bind(dia, recurso, next)
-      .run();
-  } else {
-    await db
-      .prepare("UPDATE cota_uso_dia SET usado = ? WHERE dia = ? AND recurso = ?")
-      .bind(next, dia, recurso)
-      .run();
+/** Fecha a conta de uma requisição, incluindo a linha que esta própria gravação consome. */
+export async function registrarRequisicao(db: BancoMedido, dia = hojeUtc()): Promise<void> {
+  await db.cru
+    .prepare(
+      `INSERT INTO uso_dia (dia, requisicoes, d1_lidas, d1_gravadas) VALUES (?, 1, ?, ?)
+       ON CONFLICT (dia) DO UPDATE SET
+         requisicoes = requisicoes + 1,
+         d1_lidas = d1_lidas + excluded.d1_lidas,
+         d1_gravadas = d1_gravadas + excluded.d1_gravadas`,
+    )
+    .bind(dia, db.lidas + 1, db.gravadas + 1)
+    .all();
+}
+
+export type Trava = { recurso: QuotaResource; usado: number; teto: number };
+
+/** Primeiro recurso que chegou a 20% da cota grátis do dia. */
+export function travaDeServico(uso: UsoDia): Trava | null {
+  const usos = [
+    ["workers_requests", uso.requisicoes],
+    ["d1_reads", uso.d1_lidas],
+    ["d1_writes", uso.d1_gravadas],
+  ] as const;
+  for (const [recurso, usado] of usos) {
+    const gate = decideServiceGate({ resource: recurso, usedToday: usado });
+    if (!gate.allowed) return { recurso, usado, teto: gate.cap };
   }
-  return next;
+  return null;
 }
 
-export async function snapshotCotas(db: AppDb, dia = todayUtc()) {
-  const resources: QuotaResource[] = [
-    "ai_neurons",
-    "workers_requests",
-    "kv_reads",
-    "kv_writes",
-    "d1_reads",
-    "d1_writes",
-    "r2_ops",
-  ];
-  const out: Record<
-    string,
+export async function snapshotCotas(db: Banco, dia = hojeUtc()) {
+  const uso = await lerUso(db, dia);
+  // KV e R2 aparecem zerados porque o Worker não usa nenhum dos dois.
+  const usado: Record<QuotaResource, number> = {
+    ai_neurons: uso.neurons,
+    workers_requests: uso.requisicoes,
+    d1_reads: uso.d1_lidas,
+    d1_writes: uso.d1_gravadas,
+    kv_reads: 0,
+    kv_writes: 0,
+    r2_ops: 0,
+  };
+  const recursos = Object.fromEntries(
+    (Object.keys(usado) as QuotaResource[]).map((r) => {
+      const cap = geomarketCap(r);
+      return [
+        r,
+        {
+          usado: usado[r],
+          cap,
+          frac: r === "ai_neurons" ? GEOMARKET_AI_FRAC : SERVICE_FRAC,
+          free_daily: FREE_DAILY[r],
+          pct_cap: cap ? Math.round((1000 * usado[r]) / cap) / 10 : 0,
+        },
+      ];
+    }),
+  ) as Record<
+    QuotaResource,
     { usado: number; cap: number; frac: number; free_daily: number; pct_cap: number }
-  > = {};
-  for (const r of resources) {
-    const usado = await getCounter(db, r, dia);
-    const frac = r === "ai_neurons" ? GEOMARKET_AI_FRAC : SERVICE_FRAC;
-    const free = FREE_DAILY[r];
-    const cap = Math.floor(free * frac);
-    out[r] = {
-      usado,
-      cap,
-      frac,
-      free_daily: free,
-      pct_cap: cap ? Math.round((1000 * usado) / cap) / 10 : 0,
-    };
-  }
-  return { dia, recursos: out, account_ai_soft_limit: ACCOUNT_AI_SOFT_LIMIT };
-}
-
-export async function checkServiceOr429(
-  db: AppDb,
-  resource: ServiceResource,
-): Promise<{ ok: true } | { ok: false; status: 429; body: Record<string, unknown> }> {
-  const used = await getCounter(db, resource);
-  const gate = decideServiceGate({ resource, usedToday: used });
-  if (!gate.allowed) {
-    return {
-      ok: false,
-      status: 429,
-      body: {
-        error: gate.message,
-        resource,
-        used: gate.used,
-        cap: gate.cap,
-        modo: resource.includes("writes") || resource === "r2_ops" ? "somente_leitura" : "bloqueado",
-        ate: "dia seguinte (UTC)",
-      },
-    };
-  }
-  return { ok: true };
+  >;
+  return { dia, recursos, account_ai_soft_limit: ACCOUNT_AI_SOFT_LIMIT };
 }
 
 export async function gateWorkersAi(opts: {
-  db: AppDb;
+  db: Banco;
   usage: AccountUsageClient;
   accountId?: string;
   apiToken?: string;
   mockAccountNeurons?: number | null;
   geomarketFrac?: number;
 }): Promise<AiGateDecision> {
-  const geoUsed = await getCounter(opts.db, "ai_neurons");
+  const { neurons } = await lerUso(opts.db);
   const account = await opts.usage.getAccountAiUsage({
     accountId: opts.accountId,
     apiToken: opts.apiToken,
     mockNeurons: opts.mockAccountNeurons,
   });
   return decideAiGate({
-    geomarketUsedToday: geoUsed,
+    geomarketUsedToday: neurons,
     accountUsedToday: account.neuronsUsed,
     usageFetchOk: account.ok,
     geomarketFrac: opts.geomarketFrac,
   });
+}
+
+/** Soma (ou devolve, com valor negativo) neurons e informa o total do dia já atualizado. */
+export async function somarNeurons(db: Banco, neurons: number, dia = hojeUtc()): Promise<number> {
+  const { results } = await db
+    .prepare(
+      `INSERT INTO uso_dia (dia, neurons) VALUES (?1, MAX(0, ?2))
+       ON CONFLICT (dia) DO UPDATE SET neurons = MAX(0, neurons + ?2)
+       RETURNING neurons`,
+    )
+    .bind(dia, neurons)
+    .all<{ neurons: number }>();
+  return results[0]?.neurons ?? 0;
 }

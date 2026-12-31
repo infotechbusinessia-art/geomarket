@@ -1,6 +1,6 @@
 /**
  * Consulta uso total de Workers AI da conta (Cloudflare Analytics API)
- * com cache curto. Fail-closed quando a consulta falha.
+ * com cache curto. Sem token de analytics, a trava de 70% da conta fica desligada.
  */
 
 export type AccountAiUsage = {
@@ -130,7 +130,7 @@ export function createAccountUsageClient(opts?: {
           neuronsUsed: null,
           fetchedAt: now(),
           source: "unavailable",
-          error: "CF_ACCOUNT_ID ou CF_API_TOKEN ausente — fail-closed",
+          error: "sem token de analytics",
         };
         cache = { at: now(), value };
         return value;

@@ -23,17 +23,12 @@ export class MockPaymentProvider implements PaymentProvider {
 
   async createPixCharge(input: CreateChargeInput): Promise<Charge> {
     const externoId = `mock_${input.idempotencyKey}`;
-    const copia = `00020126580014BR.GOV.BCB.PIX0136${externoId}520400005303986540${(
-      input.valorCentavos / 100
-    )
-      .toFixed(2)
-      .padStart(4, "0")}5802BR5925INFO TECH BI GEO MARKET6009SAO PAULO62070503***6304ABCD`;
     return {
       id: crypto.randomUUID(),
       externoId,
       status: "pending",
-      qrCode: `data:text/plain,${encodeURIComponent(copia)}`,
-      copiaECola: copia,
+      // De propósito não imita um código Pix de verdade: ninguém consegue pagar isto.
+      copiaECola: `PIX SIMULADO - NÃO PAGUE - ${input.idempotencyKey.slice(-12)}`,
       expiraEm: Math.floor(Date.now() / 1000) + 30 * 60,
       valorCentavos: input.valorCentavos,
       pacoteId: input.pacoteId,
@@ -83,7 +78,6 @@ export class MockNfseProvider implements NfseProvider {
   async emitir(input: {
     pagamentoId: string;
     valorCentavos: number;
-    tomadorCnpj: string;
     descricao: string;
   }): Promise<{ numero: string; status: "mock" | "emitida" }> {
     return {

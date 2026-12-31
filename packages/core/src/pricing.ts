@@ -18,6 +18,11 @@ export const PESSOA_NATURAL_CREDITS = 1;
 export const REPORT_CREDITS = 490;
 export const EXPORT_CREDITS = 50;
 
+/** Créditos de boas-vindas da versão de teste */
+export const CREDITOS_BONUS = 25;
+
+export const MAX_EMPRESAS_POR_COMPRA = 200;
+
 /**
  * Preço em reais para uma quantidade de créditos usando a tarifa do pacote.
  */
