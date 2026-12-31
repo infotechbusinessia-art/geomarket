@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { compactar, validateCnpj } from "@infotech/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { lerRegistros } from "../src/dados/registros.js";
@@ -284,6 +285,23 @@ describe("lote dos robôs", () => {
     expect(r.json.gravadas).toBe(1);
     expect(r.json.recusadas.map((x: { motivo: string }) => x.motivo).sort()).toEqual(["cnpj_invalido", "mei", "pediu_remocao", "pessoa_natural", "pessoa_natural"]);
     expect(m.banco.sql.prepare("SELECT cnpj FROM enriquecimento").all()).toEqual([{ cnpj: letras }]);
+  });
+
+  it("aceita o lote que o robô monta de verdade", async () => {
+    // Gerado por tests/geomarket/test_envio.py, que confere se o robô continua montando igual.
+    const m = await comAdmin([3]);
+    const lote = JSON.parse(readFileSync(new URL("../../../fixtures/robos/lote.json", import.meta.url).pathname, "utf8"));
+    expect((await m.cliente("/api/robos/enriquecimento", lote, robo)).json).toEqual({ gravadas: 2, recusadas: [] });
+    const { json, texto } = await m.admin("/api/admin/empresas/20000036000182");
+    expect(json).toMatchObject({
+      site: "https://bella.com.br/", cardapio: { url: "https://bella.com.br/cardapio", itens: 3, faixa: 2 }, nota: 4.4, sancao: "nao", divida: "nao_verificado",
+      subtipo: { nome: "Pizzaria", origem: "razao" },
+    }); // prettier-ignore
+    expect(json.frentes.map((f: { estado: string }) => f.estado)).toEqual(["nao_achou", "achou", "achou", "achou"]);
+    expect(json.frentes[2].dados).toMatchObject({ cozinha: "italiana", cardapio: { itens: [{ n: "Pizza margherita", p: 49.9 }, {}, { n: "Suco" }] }, preco: { mediana: 47.45 } });
+    expect(texto).not.toContain("98765");
+    const outra = (await m.admin("/api/admin/empresas/12ABC34501DE35")).json;
+    expect(outra).toMatchObject({ sancao: "nao_verificado", frentes: [{ estado: "erro" }, { estado: "nao_achou", motivo: "domínio não existe" }, { estado: "nao_verificada" }, { estado: "nao_verificada" }] });
   });
 
   it("limpa CPF, contato e endereço que não seja http", async () => {

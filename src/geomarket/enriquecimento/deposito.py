@@ -5,6 +5,7 @@
   estado.parquet.aes           o que cada frente já fez
   parte-<execução>-<UF>.zip.aes   resultado de uma UF, apagado depois de juntado
   tavily_mes.json              contador de buscas (só números)
+  admin-fila.parquet.aes       empresas que ainda não foram mandadas ao admin (envio.py)
 
 Só o job `juntar` grava `atual` e `estado`. As UFs, que rodam em paralelo, só criam a parte delas.
 """
@@ -22,13 +23,13 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from . import cardapio, cota_busca, estado, ia
+from . import cardapio, cota_busca, envio, estado, ia
 from .de_privado import chave_de_env, cifrar_bytes, decifrar_bytes
 from .esquema import mesclar_linhas, normalizar, vazio
 
 ETIQUETA = "enriquecimento"
 ATUAL, NOVA, ANTERIOR = "atual.parquet.aes", "atual-nova.parquet.aes", "atual-anterior.parquet.aes"
-ESTADO, TAVILY = "estado.parquet.aes", "tavily_mes.json"
+ESTADO, TAVILY, FILA = "estado.parquet.aes", "tavily_mes.json", "admin-fila.parquet.aes"
 _PARTE = re.compile(r"parte-([\w.]+)-([A-Z]{2})\.zip\.aes")
 
 
@@ -116,7 +117,7 @@ class Deposito:
 
     def enviar_parte(self, pasta: Path, execucao: str, uf: str) -> bool:
         """Sobe o que a UF conseguiu, mesmo incompleto. Sem nada para subir, não é erro."""
-        arquivos = {n: pasta / "partes" / uf / n for n in ("dados.parquet", "estado.parquet", "uso.json")}
+        arquivos = {n: pasta / "partes" / uf / n for n in ("dados.parquet", "estado.parquet", "empresas.parquet", "uso.json")}
         existentes = {n: p for n, p in arquivos.items() if p.is_file()}
         if not existentes:
             print(f"{uf}: nada para enviar")
@@ -136,13 +137,14 @@ class Deposito:
         base, est = self.atual(), self.estado()
         base = vazio() if base is None else base
         lidas, ruins = [], []
-        novos, usos = [], {}
+        novos, usos, empresas = [], {}, []
         for ex, uf, nome in partes:
             try:
                 with zipfile.ZipFile(io.BytesIO(decifrar_bytes(self._ler(nome), self.chave, f"enriquecimento/{nome}"))) as z:
                     tem = set(z.namelist())
                     ler = lambda n, z=z, tem=tem: pd.read_parquet(io.BytesIO(z.read(n))) if n in tem else pd.DataFrame()  # noqa: E731
                     df, marcas = normalizar(ler("dados.parquet")), estado.normalizar(ler("estado.parquet"))
+                    vistas = ler("empresas.parquet")
                     uso = json.loads(z.read("uso.json")) if "uso.json" in tem else {}
             except (SystemExit, requests.RequestException):
                 raise
@@ -153,19 +155,39 @@ class Deposito:
             base = mesclar_linhas(limpar_sancoes(base, marcas), df)
             est = estado.juntar(est, marcas)
             novos.append(df)
+            empresas.append(vistas)
             usos[f"{ex}-{uf}"] = uso
             cota_busca.acertar(cota, ex, uf, int(uso.get("tavily") or 0), esgotada=bool(uso.get("tavily_esgotada")), autoteste=bool(uso.get("autoteste")))
             lidas.append(nome)
         perdidas = cota_busca.fechar(cota, execucao)
-        if lidas:
+        base, corrigidas = envio.aplicar_correcoes(base, envio.pendencias())
+        if lidas or corrigidas:
             base["extra"] = _com_faixas(base["extra"])
             self._trocar_atual(base)
             self._gravar(ESTADO, cifrar_bytes(_parquet(est), self.chave, "enriquecimento/estado.parquet"))
         self.gravar_cota(cota)
         for nome in lidas:
             self.r.apagar(nome)
-        return {"partes": len(lidas), "partes_ruins": ruins, "linhas": len(base), "estado": len(est), "novas": sum(map(len, novos)),
+        painel = self._mandar_ao_admin(empresas, base, est)
+        return {"partes": len(lidas), "corrigidas": corrigidas, "admin": painel, "partes_ruins": ruins, "linhas": len(base), "estado": len(est), "novas": sum(map(len, novos)),
                 "tavily_usadas_mes": cota["usadas"], "tavily_perdidas": perdidas, "usos": usos}  # fmt: skip
+
+
+    def _mandar_ao_admin(self, novas: list[pd.DataFrame], base: pd.DataFrame, est: pd.DataFrame) -> dict:
+        """Depois de tudo gravado. Problema aqui vira aviso: o arquivo cifrado já está completo."""
+        try:
+            antes = pd.read_parquet(io.BytesIO(self._abrir(FILA, "enriquecimento/admin-fila.parquet"))) if FILA in self.r.arquivos else envio.vazio()
+            partes = [df for df in (antes, *novas) if not df.empty]
+            fila = pd.concat(partes, ignore_index=True).drop_duplicates("cnpj", keep="last") if partes else envio.vazio()
+            resto, resumo = envio.enviar(fila, base, est)
+            if len(resto):
+                self._gravar(FILA, cifrar_bytes(_parquet(resto), self.chave, "enriquecimento/admin-fila.parquet"))
+            elif FILA in self.r.arquivos:
+                self.r.apagar(FILA)
+            return resumo
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            print(f"AVISO: envio ao admin falhou ({type(e).__name__}).")
+            return {"parou": type(e).__name__}
 
 
 def _com_faixas(extras: pd.Series) -> pd.Series:

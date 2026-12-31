@@ -1,6 +1,7 @@
 import json
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import duckdb
 import numpy as np
@@ -102,6 +103,19 @@ def test_subtipo_publico_e_reservado(pacote):
     lista = (t / "saida/subtipos.json").read_text()
     assert len(json.loads(lista)["subtipos"]) == 136 and "termos" not in lista
     assert sum(g[0] for g in r["subtipo"]["grupos"].values()) >= achou and r["subtipo"]["sem_tipo"] == []
+
+
+def test_correcao_do_admin_vence_no_pacote():
+    con = duckdb.connect()
+    con.execute("CREATE TABLE ld (linha INTEGER, cnae VARCHAR, fantasia VARCHAR, razao VARCHAR, pn BOOLEAN, extra VARCHAR)")
+    casos = [None, {"id": 3, "c": 100, "o": "admin"}, {"id": 0, "c": 100, "o": "admin"}, {"id": 3, "c": 70, "o": "ia"}, {"id": 134, "c": 100, "o": "admin"}]
+    for i, c in enumerate(casos):
+        con.execute("INSERT INTO ld VALUES (?, '5611201', 'PIZZARIA BELLA', '', false, ?)", [i, json.dumps({"subtipo": c}) if c else None])
+    tipo, _ = pacotes.Montagem._subtipos(SimpleNamespace(con=con), len(casos))
+    # Sem correção vale o nome; a IA com menos confiança não troca; tipo que não cabe na atividade é ignorado.
+    assert list(tipo) == [2, 3, 0, 2, 2]
+    extras = dict(con.execute("SELECT * FROM sx").fetchall())
+    assert json.loads(extras[1])["subtipo"] == {"id": 3, "c": 100, "o": "admin"} and 2 not in extras
 
 
 def test_ordem_das_linhas_nao_depende_do_subtipo(pacote):

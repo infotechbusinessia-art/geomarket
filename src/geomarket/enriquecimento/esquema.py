@@ -126,5 +126,7 @@ def _juntar_extra(a: Any, b: Any) -> str | None:
     if "ficha" in db:
         for k in ("cardapio", "produtos", "preco"):
             da.pop(k, None)
+    if isinstance(da.get("subtipo"), dict) and da["subtipo"].get("o") == "admin" and (db.get("subtipo") or {}).get("o") != "admin":
+        db.pop("subtipo", None)  # correção manual não é trocada pela leitura do robô
     da.update({k: v for k, v in db.items() if v not in (None, "")})
     return json.dumps(da, ensure_ascii=False) if da else None

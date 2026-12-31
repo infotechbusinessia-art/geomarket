@@ -301,7 +301,9 @@ class Montagem:
                 d = json.loads(extra) if extra and not pn else {}
                 visto = d.pop("subtipo", None)
                 x = (r.id, r.confianca, r.origem)
-                if isinstance(visto, dict) and visto.get("id") in {s["id"] for s in cl.permitidos(cnae)}:
+                if isinstance(visto, dict) and visto.get("o") == "admin" and visto.get("id") == 0:
+                    x = (0, 0, "")  # o admin disse que não é nenhum dos tipos
+                elif isinstance(visto, dict) and visto.get("id") in {s["id"] for s in cl.permitidos(cnae)}:
                     if visto.get("o") == "admin" or (visto.get("o") in ("site", "ia") and int(visto.get("c") or 0) > r.confianca):
                         x = (visto["id"], int(visto["c"]), visto["o"])
                 if cnae in do_cnae:

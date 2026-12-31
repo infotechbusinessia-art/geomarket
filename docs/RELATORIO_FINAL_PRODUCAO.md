@@ -8,6 +8,8 @@ Status por item da lista validada em 30/12/2026.
 
 Smoke local (ensaio): **12/12 OK** em `http://127.0.0.1:8791` com a base Brasil (2026-11).  
 Pacote em partes (40 MB): `/opt/cursor/artifacts/deploy-parts/` · tar SHA-256 em `SHA256SUMS`.  
+> Desatualizado desde o schema 5: o `apply` não apaga mais o D1 remoto e `RESET_D1=1` é recusado nele. Ver `docs/PRODUCAO.md`.
+
 Migração D1: `apply` detecta `sql/schema.versao` + colunas críticas; se divergir, `sql/reset.sql` + recreate (`RESET_D1=1` força).
 
 ---

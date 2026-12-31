@@ -1,0 +1,150 @@
+{
+ "versao": "2026-11",
+ "empresas": [
+  {
+   "cnpj": "20000036000182",
+   "linha": 1,
+   "uf": "SP",
+   "municipio": 3509502,
+   "cnae": "5611201",
+   "nome": "PIZZARIA BELLA LTDA",
+   "pn": false,
+   "subtipo": {
+    "id": 2,
+    "conf": 77,
+    "origem": "razao"
+   },
+   "site": "https://bella.com.br",
+   "cardapio_url": "https://bella.com.br/cardapio",
+   "cardapio_itens": 3,
+   "preco_faixa": 2,
+   "nota": 4.4,
+   "avaliacoes": 120,
+   "sancao": false,
+   "divida": null,
+   "frentes": [
+    {
+     "frente": "A",
+     "estado": "nao_achou",
+     "fonte": "ceis+cnep",
+     "url": "https://portaldatransparencia.gov.br/sancoes/consulta",
+     "motivo": "",
+     "em": 1790000000,
+     "dados": {
+      "sancao": false,
+      "listas": "ceis+cnep"
+     }
+    },
+    {
+     "frente": "B",
+     "estado": "achou",
+     "fonte": "site",
+     "url": "https://bella.com.br",
+     "motivo": "",
+     "em": 1790000000,
+     "dados": {
+      "instagram": "https://instagram.com/bella"
+     }
+    },
+    {
+     "frente": "C",
+     "estado": "achou",
+     "fonte": "gemini",
+     "url": "https://bella.com.br/cardapio",
+     "motivo": "",
+     "em": 1790000010,
+     "dados": {
+      "resumo": "Pizzas de forno a lenha.",
+      "diferenciais": [
+       "entrega"
+      ],
+      "cardapio": {
+       "tem": true,
+       "url": "https://bella.com.br/cardapio",
+       "tipo": "html",
+       "qtd": 3,
+       "itens": [
+        {
+         "n": "Pizza margherita",
+         "p": 49.9
+        },
+        {
+         "n": "Pizza calabresa",
+         "p": 45
+        },
+        {
+         "n": "Suco"
+        }
+       ]
+      },
+      "preco": {
+       "min": 45,
+       "mediana": 47.45,
+       "max": 49.9,
+       "faixa": "$$"
+      },
+      "origem": {
+       "cardapio": "html"
+      },
+      "cozinha": "italiana"
+     }
+    },
+    {
+     "frente": "D",
+     "estado": "achou",
+     "fonte": "tavily",
+     "url": "https://exemplo.com/bella",
+     "motivo": "",
+     "em": 1790000020,
+     "dados": {
+      "nota": 4.4,
+      "avaliacoes": 120,
+      "nota_fonte": "tavily"
+     }
+    }
+   ]
+  },
+  {
+   "cnpj": "12ABC34501DE35",
+   "linha": 2,
+   "uf": "SP",
+   "municipio": 3509502,
+   "cnae": "5611201",
+   "nome": "PIZZARIA BELLA LTDA",
+   "pn": false,
+   "subtipo": {
+    "id": 2,
+    "conf": 77,
+    "origem": "razao"
+   },
+   "site": null,
+   "cardapio_url": null,
+   "cardapio_itens": 0,
+   "preco_faixa": 0,
+   "nota": null,
+   "avaliacoes": null,
+   "sancao": null,
+   "divida": null,
+   "frentes": [
+    {
+     "frente": "A",
+     "estado": "erro",
+     "fonte": "",
+     "url": "https://portaldatransparencia.gov.br/sancoes/consulta",
+     "motivo": "lista de sanções fora do ar",
+     "em": 1790000000,
+     "dados": {}
+    },
+    {
+     "frente": "B",
+     "estado": "nao_achou",
+     "fonte": "",
+     "url": null,
+     "motivo": "domínio não existe",
+     "em": 1790000000,
+     "dados": null
+    }
+   ]
+  }
+ ]
+}

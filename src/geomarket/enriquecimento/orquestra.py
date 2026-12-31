@@ -17,8 +17,8 @@ import requests
 from geomarket import cnpj as _cnpj
 from geomarket import subtipo
 
-from . import a_lote, b_sites, c_ia, d_reputacao, estado
-from .deposito import limpar_sancoes
+from . import a_lote, b_sites, c_ia, d_reputacao, envio, estado
+from .deposito import execucao_atual, limpar_sancoes
 from .esquema import mesclar_linhas, normalizar, vazio
 from .estado import prioridade  # noqa: F401  (usada por quem importa daqui)
 from .rede import Rede
@@ -112,6 +112,8 @@ def carregar_amostra(vendaveis: Path, uf: str, cnaes: Iterable[str], limite: int
         df["municipio_nome"] = df["municipio"].map(
             lambda x: (por_ibge.get(int(x)) or por_tom.get(int(x), "")) if pd.notna(x) else ""
         )
+        ibge = {int(x["tom"]): int(x["ibge"]) for x in bruto if x.get("tom") is not None and x.get("ibge") is not None}
+        df["ibge"] = df["municipio"].map(lambda x: 0 if pd.isna(x) else int(x) if int(x) in por_ibge else ibge.get(int(x), 0))
     return df
 
 
@@ -157,7 +159,7 @@ class Parte:
         self.pasta = enriq / "partes" / uf
         shutil.rmtree(self.pasta, ignore_errors=True)
         self.pasta.mkdir(parents=True)
-        self.dados, self.marcas, self.uso = vazio(), estado.vazio(), {}
+        self.dados, self.marcas, self.uso, self.empresas = vazio(), estado.vazio(), {}, envio.vazio()
 
     def somar(self, df: pd.DataFrame, marcas: list[dict]) -> None:
         self.dados = mesclar_linhas(self.dados, df)
@@ -165,7 +167,7 @@ class Parte:
         self.gravar()
 
     def gravar(self) -> None:
-        for nome, df in (("dados", self.dados), ("estado", self.marcas)):
+        for nome, df in (("dados", self.dados), ("estado", self.marcas), ("empresas", self.empresas)):
             tmp = self.pasta / f"{nome}.tmp"
             df.to_parquet(tmp, index=False)
             tmp.replace(self.pasta / f"{nome}.parquet")
@@ -324,9 +326,11 @@ def rodar(
     sites = dict(zip(base["cnpj"], base["site"]))
     candidatos["site"] = [s if isinstance(s, str) and s else sites.get(k) for k, s in zip(candidatos["cnpj"], candidatos["site"])]
 
-    parte = Parte(enriq, uf)
+    parte, inicio, exec_id = Parte(enriq, uf), int(time.time()), execucao_atual()
+    pedidos = set((envio.pendencias() or {}).get("pedidos", ()))
+    envio.execucao(exec_id, uf, "rodando", inicio)
     c = Contexto(uf, enriq, candidatos, {"A": limite_a, "B": limite_b, "C": limite_c, "D": min(limite_d, d_reputacao.LIMITE_CONSULTAS_UF)},
-                 estado.ler(arq_estado), int(agora if agora is not None else time.time()), partes=partes)  # fmt: skip
+                 estado.ler(arq_estado), int(agora if agora is not None else time.time()), pedidos=pedidos, partes=partes)  # fmt: skip
     tavily_antes = d_reputacao.tavily_sessao()["tavily"]
     for nome in pedidas:
         f, c.marcas, t0 = Frente(nome, uf), [], time.time()
@@ -346,6 +350,9 @@ def rodar(
         parte.uso = {**parte.uso, "tavily": uso["tavily"] - tavily_antes, "tavily_esgotada": uso["tavily_esgotada"],
                      "autoteste": bool(parte.uso.get("autoteste") or extra.get("autoteste"))}  # fmt: skip
         parte.somar(df, c.marcas)
+        if "ibge" in candidatos:
+            parte.empresas = envio.vistas(candidatos, parte.marcas, mes, uf, pedidos)
+            parte.gravar()
         avisar(f)
         resumo[nome] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe, "fila": f.fila, **extra}
 
@@ -353,5 +360,7 @@ def rodar(
     atual.parent.mkdir(parents=True, exist_ok=True)
     final.to_parquet(atual, index=False)
     estado.juntar(c.estado, parte.marcas).to_parquet(arq_estado, index=False)
+    ruim = any(resumo[n]["estado"] in ("erro", "quebrada") for n in pedidas)
+    envio.execucao(exec_id, uf, "parcial" if ruim else "ok", inicio, {"uso": parte.uso, **{n: {k: v for k, v in resumo[n].items() if k != "autoteste"} for n in pedidas}})
     resumo.update(linhas=len(final), arquivo=str(atual), parte=str(parte.pasta), uso=parte.uso)
     return resumo

@@ -38,10 +38,17 @@ Vars: `ADMIN_EMAILS=infotech.business.ia@gmail.com`, `PAYMENT_PROVIDER=mock`, `G
 
 - Form público em `/privacidade` → `POST /v1/optout`.
 - Admin e `GET /api/robos/optout` (Bearer `ROBO_TOKEN`) para o pipeline excluir na próxima carga.
+- O pedido também apaga na hora tudo o que os robôs acharam sobre a empresa no D1.
+
+## Enriquecimento no admin
+
+- `/api/admin/empresas*`, `/api/admin/execucoes` e `/api/admin/auditoria`: só com sessão de admin (401 sem sessão, 403 para comprador), com limite por minuto por IP e por sessão.
+- Toda consulta e mudança vai para `admin_auditoria`. Nas rotas de empresa, se o registro falhar, a resposta é 503 e o dado não sai. Exceção: `GET /api/admin/cotas`, que só lê percentuais.
+- O D1 guarda até 150 mil empresas; acima disso saem as mais antigas. A fonte completa é a release cifrada.
 
 ## Backup e monitoramento
 
-- `.github/workflows/backup-d1.yml` — export diário das tabelas operacionais.
+- `.github/workflows/backup-d1.yml` — export diário. **Incompleto:** não inclui `pedido` (as compras), `credito_lote` nem as tabelas do schema 5, e o arquivo vira artefato de um repositório público. Rever antes de vender de verdade.
 - `.github/workflows/monitor.yml` — `POST /api/robos/resumo`.
 
 ## Cotas (fail-closed)
@@ -49,5 +56,7 @@ Vars: `ADMIN_EMAILS=infotech.business.ia@gmail.com`, `PAYMENT_PROVIDER=mock`, `G
 Contadores próprios: tetos em KV `config:cotas` (default temporário 60/60, máx. próprio 80; InvestX ≥ 20%). Corte da **conta inteira** em `corte_conta_pct` (default 95%) com `CF_ANALYTICS_TOKEN`; sem token → fail-safe 60% + alerta no admin.
 
 ## Deploy
+
+O `apply` nunca apaga o D1 remoto: banco vazio é criado, versão 4 recebe a migração aditiva e versão desconhecida faz parar.
 
 Ver `scripts/deploy-package/README.md` e fase 5. Token só inline: `CLOUDFLARE_API_TOKEN='…' ./deploy.sh plan|apply`.

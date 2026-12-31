@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import cempre, fontes, geo, mapa, pacotes, pof, publicar, receita, setores
 from .baixar import baixar_varios
-from .enriquecimento import deposito
+from .enriquecimento import deposito, envio
 from .enriquecimento import orquestra as enriq
 from .enriquecimento.d_reputacao import ufs_rodizio
 
@@ -163,7 +163,10 @@ def robo(passo: str, mes: str, ufs: list[str], acesso: tuple[str, str]) -> None:
         for uf in ufs:
             d.enviar_parte(pasta, execucao, uf)
     else:
-        print(json.dumps(d.juntar(execucao), ensure_ascii=False))
+        inicio = int(time.time())
+        r = d.juntar(execucao)
+        print(json.dumps(r, ensure_ascii=False))
+        envio.execucao(execucao, "", "parcial" if r["partes_ruins"] or r["admin"].get("parou") else "ok", inicio, r)
 
 
 def main() -> None:
@@ -193,7 +196,7 @@ def main() -> None:
         return
     if len(x.passos) == 1 and x.passos[0] in ROBO:
         if x.passos == ["robo-planejar"] and not x.ufs_pedidas:
-            ufs = ufs_rodizio(3)
+            ufs = envio.ufs_com_pedidos(ufs_rodizio(3), envio.pendencias())
         return robo(x.passos[0], x.mes, ufs, acesso)
     if x.passos == ["trazer-enriquecimento"]:
         deposito.trazer_para_carga(deposito.abrir_deposito(*acesso), fontes.DADOS / "enriquecimento" / "atual.parquet")
