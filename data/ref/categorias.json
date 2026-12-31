@@ -1,0 +1,1424 @@
+[
+ {
+  "id": "carnes",
+  "nome": "Carnes bovinas e suínas",
+  "grupo": "Alimentos",
+  "palavras": [
+   "carne",
+   "boi",
+   "porco",
+   "suíno",
+   "picanha",
+   "acém",
+   "costela",
+   "frigorífico",
+   "bife",
+   "churrasco"
+  ],
+  "pof": {
+   "alimentacao": [
+    1071,
+    1072,
+    1073,
+    1076
+   ]
+  },
+  "fora": null,
+  "ipca": "1107",
+  "kg": [
+   "Carnes bovinas de primeira",
+   "Carnes bovinas de segunda",
+   "Carnes suínas com osso e sem osso"
+  ],
+  "compradores": [
+   "4722901",
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611201",
+   "5611203",
+   "5611204",
+   "5611205",
+   "5620101",
+   "5620102",
+   "5620104",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4634601",
+   "4634699"
+  ]
+ },
+ {
+  "id": "frango",
+  "nome": "Frango e aves",
+  "grupo": "Alimentos",
+  "palavras": [
+   "frango",
+   "ave",
+   "galinha",
+   "peito",
+   "coxa",
+   "asa",
+   "peru"
+  ],
+  "pof": {
+   "alimentacao": [
+    1081,
+    1084
+   ]
+  },
+  "fora": null,
+  "ipca": "1110",
+  "kg": [
+   "Aves"
+  ],
+  "compradores": [
+   "4722901",
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611201",
+   "5611203",
+   "5611204",
+   "5620101",
+   "5620102",
+   "5620104"
+  ],
+  "concorrentes": [
+   "4634602"
+  ]
+ },
+ {
+  "id": "ovos",
+  "nome": "Ovos",
+  "grupo": "Alimentos",
+  "palavras": [
+   "ovo",
+   "ovos",
+   "granja",
+   "caipira"
+  ],
+  "pof": {
+   "alimentacao": [
+    1082
+   ]
+  },
+  "fora": null,
+  "ipca": "1110044",
+  "kg": [
+   "Ovos"
+  ],
+  "compradores": [
+   "4711301",
+   "4711302",
+   "4712100",
+   "4721102",
+   "1091102",
+   "4724500",
+   "5611201",
+   "5611203",
+   "5620101",
+   "5620104"
+  ],
+  "concorrentes": [
+   "4633802"
+  ]
+ },
+ {
+  "id": "pescados",
+  "nome": "Peixes e frutos do mar",
+  "grupo": "Alimentos",
+  "palavras": [
+   "peixe",
+   "pescado",
+   "camarão",
+   "tilápia",
+   "salmão",
+   "sushi",
+   "bacalhau"
+  ],
+  "pof": {
+   "alimentacao": [
+    1075
+   ]
+  },
+  "fora": null,
+  "ipca": "1108",
+  "kg": [
+   "Pescados"
+  ],
+  "compradores": [
+   "4722902",
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611201",
+   "5611204",
+   "5620102",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4634603"
+  ]
+ },
+ {
+  "id": "embutidos",
+  "nome": "Embutidos e frios",
+  "grupo": "Alimentos",
+  "palavras": [
+   "linguiça",
+   "salsicha",
+   "presunto",
+   "mortadela",
+   "bacon",
+   "frios",
+   "embutido",
+   "salame"
+  ],
+  "pof": {
+   "alimentacao": [
+    1074
+   ]
+  },
+  "fora": null,
+  "ipca": "1109",
+  "kg": [
+   "Carnes suínas outras",
+   "Carnes de outros animais"
+  ],
+  "compradores": [
+   "4721103",
+   "4721102",
+   "1091102",
+   "4711301",
+   "4711302",
+   "4712100",
+   "4722901",
+   "5611201",
+   "5611203",
+   "5612100",
+   "5620104"
+  ],
+  "concorrentes": [
+   "4634601",
+   "4634699",
+   "4631100"
+  ]
+ },
+ {
+  "id": "queijos",
+  "nome": "Queijos",
+  "grupo": "Alimentos",
+  "palavras": [
+   "queijo",
+   "mussarela",
+   "mozzarella",
+   "parmesão",
+   "requeijão",
+   "muçarela"
+  ],
+  "pof": {
+   "alimentacao": [
+    1093
+   ]
+  },
+  "fora": null,
+  "ipca": "1111011",
+  "kg": [
+   "Queijos e requeijão"
+  ],
+  "compradores": [
+   "4721103",
+   "4721102",
+   "1091102",
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611201",
+   "5611203",
+   "5620104",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4631100"
+  ]
+ },
+ {
+  "id": "laticinios",
+  "nome": "Leite, iogurte e derivados",
+  "grupo": "Alimentos",
+  "palavras": [
+   "leite",
+   "iogurte",
+   "manteiga",
+   "creme de leite",
+   "laticínio",
+   "leite condensado"
+  ],
+  "pof": {
+   "alimentacao": [
+    1091,
+    1092,
+    1094,
+    1095,
+    1096
+   ]
+  },
+  "fora": null,
+  "ipca": "1111",
+  "kg": [
+   "Leite e creme de leite",
+   "Outros laticínios"
+  ],
+  "compradores": [
+   "4721103",
+   "4721102",
+   "1091102",
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611203",
+   "5620101",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4631100"
+  ]
+ },
+ {
+  "id": "hortifruti",
+  "nome": "Frutas, legumes e verduras",
+  "grupo": "Alimentos",
+  "palavras": [
+   "fruta",
+   "verdura",
+   "legume",
+   "hortifruti",
+   "banana",
+   "tomate",
+   "alface",
+   "batata",
+   "cebola",
+   "laranja",
+   "salada"
+  ],
+  "pof": {
+   "alimentacao2": [
+    103,
+    105,
+    106
+   ]
+  },
+  "fora": null,
+  "ipca": "1105 1106 1103",
+  "kg": [
+   "Hortaliças",
+   "Frutas"
+  ],
+  "compradores": [
+   "4724500",
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611201",
+   "5611203",
+   "5620101",
+   "5620102",
+   "5620104",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4633801"
+  ]
+ },
+ {
+  "id": "arroz-feijao",
+  "nome": "Arroz, feijão e grãos",
+  "grupo": "Alimentos",
+  "palavras": [
+   "arroz",
+   "feijão",
+   "grão",
+   "cereal",
+   "lentilha",
+   "grão-de-bico",
+   "milho"
+  ],
+  "pof": {
+   "alimentacao2": [
+    101
+   ]
+  },
+  "fora": null,
+  "ipca": "1101",
+  "kg": [
+   "Cereais e leguminosas"
+  ],
+  "compradores": [
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611201",
+   "5620101",
+   "5620103",
+   "5620104"
+  ],
+  "concorrentes": [
+   "4632001",
+   "4632003"
+  ]
+ },
+ {
+  "id": "massas",
+  "nome": "Massas, farinhas e féculas",
+  "grupo": "Alimentos",
+  "palavras": [
+   "macarrão",
+   "massa",
+   "farinha",
+   "trigo",
+   "tapioca",
+   "fubá",
+   "polvilho",
+   "amido",
+   "lasanha"
+  ],
+  "pof": {
+   "alimentacao2": [
+    102
+   ]
+  },
+  "fora": null,
+  "ipca": "1102",
+  "kg": [
+   "Farinhas, féculas e massas"
+  ],
+  "compradores": [
+   "4711301",
+   "4711302",
+   "4712100",
+   "4721102",
+   "1091102",
+   "5611201",
+   "5611203",
+   "5620104"
+  ],
+  "concorrentes": [
+   "4632002",
+   "4637105"
+  ]
+ },
+ {
+  "id": "paes",
+  "nome": "Pães, bolos e biscoitos",
+  "grupo": "Alimentos",
+  "palavras": [
+   "pão",
+   "bolo",
+   "biscoito",
+   "bolacha",
+   "panificação",
+   "confeitaria",
+   "torrada",
+   "pão de queijo"
+  ],
+  "pof": {
+   "alimentacao2": [
+    110
+   ]
+  },
+  "fora": null,
+  "ipca": "1112",
+  "kg": [
+   "Panificados"
+  ],
+  "compradores": [
+   "4721102",
+   "1091102",
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611203",
+   "5620103",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4637104"
+  ]
+ },
+ {
+  "id": "doces",
+  "nome": "Doces, chocolates e açúcar",
+  "grupo": "Alimentos",
+  "palavras": [
+   "doce",
+   "chocolate",
+   "açúcar",
+   "bala",
+   "bombom",
+   "mel",
+   "rapadura",
+   "brigadeiro",
+   "confeito"
+  ],
+  "pof": {
+   "alimentacao2": [
+    104
+   ],
+   "menos_itens": [
+    369005,
+    369096,
+    369097,
+    369148,
+    369152
+   ]
+  },
+  "fora": null,
+  "ipca": "1104",
+  "kg": [
+   "Açúcares, doces e produtos de confeitaria"
+  ],
+  "compradores": [
+   "4721104",
+   "4711301",
+   "4711302",
+   "4712100",
+   "4721102",
+   "1091102",
+   "5611203",
+   "4729602"
+  ],
+  "concorrentes": [
+   "4637102",
+   "4637107"
+  ]
+ },
+ {
+  "id": "sorvetes",
+  "nome": "Sorvetes e açaí",
+  "grupo": "Alimentos",
+  "palavras": [
+   "sorvete",
+   "açaí",
+   "picolé",
+   "gelato",
+   "casquinha"
+  ],
+  "pof": {
+   "itens": [
+    369005,
+    369096,
+    369097,
+    369148,
+    369152,
+    366017,
+    385078,
+    402017,
+    402018,
+    402078,
+    402027
+   ]
+  },
+  "fora": null,
+  "ipca": "1104032 1201088",
+  "kg": [
+   "Sorvete",
+   "Açaí (emulsão)"
+  ],
+  "compradores": [
+   "5611203",
+   "4721104",
+   "4711301",
+   "4711302",
+   "4712100",
+   "4729602",
+   "5612100"
+  ],
+  "concorrentes": [
+   "4637106"
+  ]
+ },
+ {
+  "id": "oleos",
+  "nome": "Óleos, azeite e gorduras",
+  "grupo": "Alimentos",
+  "palavras": [
+   "óleo",
+   "azeite",
+   "margarina",
+   "gordura",
+   "banha"
+  ],
+  "pof": {
+   "alimentacao2": [
+    111
+   ]
+  },
+  "fora": null,
+  "ipca": "1113",
+  "kg": [
+   "Óleos e gorduras"
+  ],
+  "compradores": [
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611201",
+   "5611203",
+   "5611204",
+   "5612100",
+   "5620101",
+   "5620104"
+  ],
+  "concorrentes": [
+   "4637103"
+  ]
+ },
+ {
+  "id": "temperos",
+  "nome": "Temperos, molhos e conservas",
+  "grupo": "Alimentos",
+  "palavras": [
+   "tempero",
+   "molho",
+   "ketchup",
+   "maionese",
+   "sal",
+   "vinagre",
+   "conserva",
+   "azeitona",
+   "condimento",
+   "enlatado",
+   "pimenta"
+  ],
+  "pof": {
+   "alimentacao2": [
+    113,
+    114
+   ]
+  },
+  "fora": null,
+  "ipca": "1115 1116",
+  "kg": [
+   "Sais e condimentos"
+  ],
+  "compradores": [
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611201",
+   "5611203",
+   "5611204",
+   "5612100",
+   "5620101",
+   "5620104",
+   "4729699"
+  ],
+  "concorrentes": [
+   "4637199",
+   "4639701"
+  ]
+ },
+ {
+  "id": "congelados",
+  "nome": "Pratos prontos e congelados",
+  "grupo": "Alimentos",
+  "palavras": [
+   "congelado",
+   "prato pronto",
+   "marmita",
+   "delivery",
+   "comida pronta",
+   "salgadinho"
+  ],
+  "pof": {
+   "alimentacao2": [
+    115
+   ]
+  },
+  "fora": null,
+  "ipca": "1201001",
+  "kg": null,
+  "compradores": [
+   "4711301",
+   "4711302",
+   "4712100",
+   "4729602",
+   "4729699",
+   "5611203",
+   "5620104"
+  ],
+  "concorrentes": [
+   "4639701",
+   "4637199"
+  ]
+ },
+ {
+  "id": "cafe",
+  "nome": "Café",
+  "grupo": "Bebidas",
+  "palavras": [
+   "café",
+   "cafeteria",
+   "espresso",
+   "cápsula",
+   "grão torrado"
+  ],
+  "pof": {
+   "itens": [
+    382025,
+    382106,
+    382026,
+    382107,
+    382037,
+    382050
+   ]
+  },
+  "fora": null,
+  "ipca": "1114022 1114023",
+  "kg": null,
+  "compradores": [
+   "4711301",
+   "4711302",
+   "4712100",
+   "4721102",
+   "1091102",
+   "5611201",
+   "5611203",
+   "5620103",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4637101"
+  ]
+ },
+ {
+  "id": "refrigerantes",
+  "nome": "Refrigerantes, sucos e água",
+  "grupo": "Bebidas",
+  "palavras": [
+   "refrigerante",
+   "suco",
+   "água mineral",
+   "energético",
+   "chá",
+   "guaraná",
+   "bebida não alcoólica"
+  ],
+  "pof": {
+   "alimentacao": [
+    1122,
+    1123,
+    1126
+   ],
+   "menos_itens": [
+    382026,
+    382107,
+    382037,
+    382050
+   ],
+   "alimentacao2": [
+    204
+   ]
+  },
+  "fora": null,
+  "ipca": "1114083 1114001",
+  "kg": null,
+  "compradores": [
+   "4723700",
+   "4711301",
+   "4711302",
+   "4712100",
+   "5611201",
+   "5611203",
+   "5611204",
+   "5611205",
+   "5612100",
+   "4729602",
+   "5620102",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4635401",
+   "4635402",
+   "4635403",
+   "4635499"
+  ]
+ },
+ {
+  "id": "cerveja",
+  "nome": "Cervejas e chope",
+  "grupo": "Bebidas",
+  "palavras": [
+   "cerveja",
+   "chope",
+   "cervejaria",
+   "long neck",
+   "barril"
+  ],
+  "pof": {
+   "alimentacao": [
+    1124
+   ],
+   "itens": [
+    402033
+   ]
+  },
+  "fora": null,
+  "ipca": "1114084 1201048",
+  "kg": null,
+  "compradores": [
+   "5611204",
+   "5611205",
+   "5611201",
+   "4723700",
+   "4711301",
+   "4711302",
+   "4712100",
+   "4729602",
+   "5620102",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4635402",
+   "4635403"
+  ]
+ },
+ {
+  "id": "vinhos",
+  "nome": "Vinhos e destilados",
+  "grupo": "Bebidas",
+  "palavras": [
+   "vinho",
+   "cachaça",
+   "vodka",
+   "whisky",
+   "gin",
+   "destilado",
+   "espumante"
+  ],
+  "pof": {
+   "alimentacao": [
+    1125
+   ],
+   "itens": [
+    402035,
+    402075
+   ]
+  },
+  "fora": null,
+  "ipca": "1114085 1114087",
+  "kg": null,
+  "compradores": [
+   "4723700",
+   "5611204",
+   "5611205",
+   "5611201",
+   "4711301",
+   "4711302",
+   "4712100",
+   "5620102",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4635499",
+   "4635403"
+  ]
+ },
+ {
+  "id": "refeicao-fora",
+  "nome": "Refeições fora de casa",
+  "grupo": "Fora de casa",
+  "palavras": [
+   "restaurante",
+   "almoço",
+   "jantar",
+   "refeição",
+   "self-service",
+   "comida a quilo",
+   "bistrô"
+  ],
+  "pof": {
+   "alimentacao2": [
+    201
+   ]
+  },
+  "fora": null,
+  "ipca": "1201001",
+  "kg": null,
+  "compradores": [],
+  "concorrentes": [
+   "5611201",
+   "5620104",
+   "5620103"
+  ]
+ },
+ {
+  "id": "lanches-fora",
+  "nome": "Lanches e salgados fora de casa",
+  "grupo": "Fora de casa",
+  "palavras": [
+   "lanche",
+   "salgado",
+   "hambúrguer",
+   "pastel",
+   "coxinha",
+   "lanchonete",
+   "sanduíche",
+   "pizza",
+   "cafeteria"
+  ],
+  "pof": {
+   "alimentacao2": [
+    202,
+    203,
+    205,
+    207,
+    208
+   ],
+   "menos_itens": [
+    402017,
+    402018,
+    402078,
+    402027
+   ]
+  },
+  "fora": null,
+  "ipca": "1201003",
+  "kg": null,
+  "compradores": [],
+  "concorrentes": [
+   "5611203",
+   "5612100",
+   "4721102",
+   "1091102"
+  ]
+ },
+ {
+  "id": "bar",
+  "nome": "Bebidas em bares e restaurantes",
+  "grupo": "Fora de casa",
+  "palavras": [
+   "bar",
+   "boteco",
+   "choperia",
+   "balada",
+   "drink"
+  ],
+  "pof": {
+   "alimentacao2": [
+    206
+   ]
+  },
+  "fora": null,
+  "ipca": "1201048 1201051",
+  "kg": null,
+  "compradores": [],
+  "concorrentes": [
+   "5611204",
+   "5611205"
+  ]
+ },
+ {
+  "id": "limpeza",
+  "nome": "Produtos de limpeza",
+  "grupo": "Casa e limpeza",
+  "palavras": [
+   "limpeza",
+   "detergente",
+   "desinfetante",
+   "sabão",
+   "água sanitária",
+   "amaciante",
+   "saco de lixo"
+  ],
+  "pof": {
+   "geral": [
+    "Artigos de limpeza"
+   ]
+  },
+  "fora": null,
+  "ipca": "2104",
+  "kg": null,
+  "compradores": [
+   "4711301",
+   "4711302",
+   "4712100",
+   "4789005",
+   "8121400",
+   "8122200",
+   "5611201",
+   "5611203",
+   "8511200",
+   "8513900",
+   "9601701",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4649408",
+   "4649409",
+   "4646002"
+  ]
+ },
+ {
+  "id": "construcao",
+  "nome": "Material de construção e reforma",
+  "grupo": "Casa e limpeza",
+  "palavras": [
+   "construção",
+   "cimento",
+   "tinta",
+   "reforma",
+   "piso",
+   "tijolo",
+   "elétrica",
+   "hidráulica",
+   "ferragem",
+   "telha"
+  ],
+  "pof": {
+   "geral": [
+    "Manutencao do lar"
+   ],
+   "itens_faixa": [
+    [
+     205001,
+     205999
+    ]
+   ]
+  },
+  "fora": null,
+  "ipca": "2103",
+  "kg": null,
+  "compradores": [
+   "4744099",
+   "4744005",
+   "4744001",
+   "4744003",
+   "4744004",
+   "4741500",
+   "4742300",
+   "4743100",
+   "4120400",
+   "4330499",
+   "4330404",
+   "4321500",
+   "4322301"
+  ],
+  "concorrentes": [
+   "4679699",
+   "4679604",
+   "4679601",
+   "4672900",
+   "4673700",
+   "4674500"
+  ]
+ },
+ {
+  "id": "moveis",
+  "nome": "Móveis e artigos do lar",
+  "grupo": "Casa e limpeza",
+  "palavras": [
+   "móvel",
+   "sofá",
+   "colchão",
+   "decoração",
+   "cama",
+   "mesa",
+   "utilidades",
+   "louça",
+   "panela"
+  ],
+  "pof": {
+   "geral": [
+    "Mobiliario e artigos do  lar"
+   ]
+  },
+  "fora": null,
+  "ipca": "3101 3102 3103",
+  "kg": null,
+  "compradores": [
+   "4754701",
+   "4754702",
+   "4754703",
+   "4755503",
+   "4759801",
+   "4759899",
+   "4713002",
+   "4713004",
+   "5510801",
+   "5510802"
+  ],
+  "concorrentes": [
+   "4649404",
+   "4649405",
+   "4649499",
+   "4641902"
+  ]
+ },
+ {
+  "id": "eletro",
+  "nome": "Eletrodomésticos",
+  "grupo": "Casa e limpeza",
+  "palavras": [
+   "eletrodoméstico",
+   "geladeira",
+   "fogão",
+   "micro-ondas",
+   "máquina de lavar",
+   "ventilador",
+   "ar-condicionado"
+  ],
+  "pof": {
+   "geral": [
+    "Eletrodomesticos"
+   ]
+  },
+  "fora": null,
+  "ipca": "3201",
+  "kg": null,
+  "compradores": [
+   "4753900",
+   "4713004",
+   "4711301",
+   "4754701",
+   "4757100"
+  ],
+  "concorrentes": [
+   "4649401",
+   "4649402"
+  ]
+ },
+ {
+  "id": "gas",
+  "nome": "Gás de cozinha",
+  "grupo": "Casa e limpeza",
+  "palavras": [
+   "gás",
+   "botijão",
+   "glp"
+  ],
+  "pof": {
+   "itens": [
+    202002
+   ]
+  },
+  "fora": null,
+  "ipca": "2201004",
+  "kg": null,
+  "compradores": [
+   "4784900",
+   "4712100",
+   "5611201",
+   "5611203",
+   "5620104",
+   "1091102"
+  ],
+  "concorrentes": [
+   "4682600"
+  ]
+ },
+ {
+  "id": "farmacia",
+  "nome": "Medicamentos",
+  "grupo": "Saúde e beleza",
+  "palavras": [
+   "remédio",
+   "medicamento",
+   "farmácia",
+   "drogaria",
+   "vitamina",
+   "suplemento"
+  ],
+  "pof": {
+   "geral": [
+    "Remedios"
+   ]
+  },
+  "fora": null,
+  "ipca": "6101",
+  "kg": null,
+  "compradores": [
+   "4771701",
+   "4771702",
+   "4771703",
+   "8610101",
+   "8610102",
+   "8630503"
+  ],
+  "concorrentes": [
+   "4644301"
+  ]
+ },
+ {
+  "id": "higiene",
+  "nome": "Higiene e cosméticos",
+  "grupo": "Saúde e beleza",
+  "palavras": [
+   "higiene",
+   "cosmético",
+   "shampoo",
+   "perfume",
+   "maquiagem",
+   "sabonete",
+   "desodorante",
+   "fralda",
+   "creme"
+  ],
+  "pof": {
+   "geral": [
+    "Instrumentos e produtos de uso pessoal",
+    "Sabonete",
+    "Perfume",
+    "Produtos para cabelo"
+   ]
+  },
+  "fora": null,
+  "ipca": "6301",
+  "kg": null,
+  "compradores": [
+   "4772500",
+   "4771701",
+   "4771702",
+   "4711301",
+   "4711302",
+   "4712100",
+   "9602501",
+   "9602502"
+  ],
+  "concorrentes": [
+   "4646001",
+   "4646002"
+  ]
+ },
+ {
+  "id": "salao",
+  "nome": "Salão e barbearia",
+  "grupo": "Saúde e beleza",
+  "palavras": [
+   "salão",
+   "cabeleireiro",
+   "barbearia",
+   "manicure",
+   "estética",
+   "unha"
+  ],
+  "pof": {
+   "geral": [
+    "Cabeleireiro",
+    "Manicure e pedicure"
+   ]
+  },
+  "fora": null,
+  "ipca": "7101011 7101005",
+  "kg": null,
+  "compradores": [],
+  "concorrentes": [
+   "9602501",
+   "9602502"
+  ]
+ },
+ {
+  "id": "pet",
+  "nome": "Ração e produtos para pets",
+  "grupo": "Outros setores",
+  "palavras": [
+   "pet",
+   "ração",
+   "cachorro",
+   "gato",
+   "animal",
+   "petshop",
+   "veterinário",
+   "petisco"
+  ],
+  "pof": {
+   "itens": [
+    203003,
+    203004,
+    203006
+   ],
+   "itens_faixa": [
+    [
+     387001,
+     387021
+    ],
+    [
+     389040,
+     389040
+    ]
+   ]
+  },
+  "fora": null,
+  "ipca": "7201020",
+  "kg": null,
+  "compradores": [
+   "4789004",
+   "7500100",
+   "9609208",
+   "9609207",
+   "4771704",
+   "4711302",
+   "4712100"
+  ],
+  "concorrentes": [
+   "4623109",
+   "4644302"
+  ]
+ },
+ {
+  "id": "vestuario",
+  "nome": "Roupas",
+  "grupo": "Outros setores",
+  "palavras": [
+   "roupa",
+   "moda",
+   "vestuário",
+   "camiseta",
+   "vestido",
+   "uniforme",
+   "jeans",
+   "confecção"
+  ],
+  "pof": {
+   "geral": [
+    "Roupa de homem",
+    "Roupa de mulher",
+    "Roupa de crianca"
+   ]
+  },
+  "fora": null,
+  "ipca": "4101 4102 4103",
+  "kg": null,
+  "compradores": [
+   "4781400",
+   "4713004",
+   "4713002",
+   "4785799"
+  ],
+  "concorrentes": [
+   "4642701",
+   "4642702"
+  ]
+ },
+ {
+  "id": "calcados",
+  "nome": "Calçados e acessórios",
+  "grupo": "Outros setores",
+  "palavras": [
+   "calçado",
+   "sapato",
+   "tênis",
+   "bolsa",
+   "sandália",
+   "chinelo"
+  ],
+  "pof": {
+   "geral": [
+    "Calcados e apetrechos"
+   ]
+  },
+  "fora": null,
+  "ipca": "4201",
+  "kg": null,
+  "compradores": [
+   "4782201",
+   "4781400",
+   "4782202",
+   "4713004",
+   "4763602"
+  ],
+  "concorrentes": [
+   "4643501",
+   "4643502"
+  ]
+ },
+ {
+  "id": "autopecas",
+  "nome": "Peças, pneus e manutenção de veículos",
+  "grupo": "Outros setores",
+  "palavras": [
+   "pneu",
+   "autopeça",
+   "óleo lubrificante",
+   "oficina",
+   "bateria",
+   "freio",
+   "carro",
+   "mecânica"
+  ],
+  "pof": {
+   "geral": [
+    "Manutencao e acessorios"
+   ]
+  },
+  "fora": null,
+  "ipca": "5102009 5102010 5102011",
+  "kg": null,
+  "compradores": [
+   "4520001",
+   "4520003",
+   "4520005",
+   "4520006",
+   "4530703",
+   "4530705",
+   "4732600",
+   "4541206",
+   "4543900",
+   "4731800"
+  ],
+  "concorrentes": [
+   "4530701",
+   "4530702",
+   "4681805"
+  ]
+ },
+ {
+  "id": "papelaria",
+  "nome": "Papelaria e material escolar",
+  "grupo": "Outros setores",
+  "palavras": [
+   "papelaria",
+   "caderno",
+   "escola",
+   "livro",
+   "caneta",
+   "material escolar",
+   "escritório"
+  ],
+  "pof": {
+   "geral": [
+    "Artigos escolares",
+    "Livros didaticos e revistas tecnicas"
+   ]
+  },
+  "fora": null,
+  "ipca": "8102 8103",
+  "kg": null,
+  "compradores": [
+   "4761003",
+   "4761001",
+   "8511200",
+   "8512100",
+   "8513900",
+   "8520100",
+   "4713002"
+  ],
+  "concorrentes": [
+   "4647801",
+   "4647802"
+  ]
+ }
+]

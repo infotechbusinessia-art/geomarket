@@ -1,0 +1,128 @@
+"""Carga completa, passo a passo. Cada passo pronto é reaproveitado; repetir o comando continua de onde parou.
+
+  python -m geomarket tudo                     baixa, processa e monta os pacotes do Brasil
+  python -m geomarket baixar | base | consumo | local | malha | pacotes | mapa | conferir
+  python -m geomarket pacotes mapa --ufs SP,RJ
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+
+from . import cempre, fontes, geo, mapa, pacotes, pof, receita, setores
+from .baixar import baixar_varios
+
+REF = Path(__file__).resolve().parents[2] / "data" / "ref"
+PASSOS = ["baixar", "base", "consumo", "local", "malha", "pacotes", "mapa", "conferir"]
+
+
+def chave_dos_dados(pasta: Path) -> bytes:
+    """32 bytes da variável GEOMARKET_DATA_KEY (hex). Sem ela, cria uma chave local fora do repositório."""
+    if texto := os.environ.get("GEOMARKET_DATA_KEY", "").strip():
+        return bytes.fromhex(texto)
+    alvo = pasta / "chave-dos-dados.txt"
+    if not alvo.exists():
+        alvo.write_text(secrets.token_hex(32))
+        alvo.chmod(0o600)
+    return bytes.fromhex(alvo.read_text().strip())
+
+
+class Carga:
+    def __init__(self, dados: Path, mes: str, ufs: list[str], memoria: str, economizar_disco: bool):
+        self.d, self.mes, self.ufs, self.memoria, self.economizar = dados, mes, ufs, memoria, economizar_disco
+        self.base, self.geo, self.ind = dados / "base" / mes, dados / "geo", dados / "indicadores"
+        self.mapa, self.saida = dados / "mapa", dados / "pacotes" / mes
+        self.categorias = json.loads((REF / "categorias.json").read_text())
+
+    def baixar(self) -> None:
+        baixar_varios(fontes.ibge(), arquivos=3)
+        if not (self.base / "vendaveis.parquet").exists():
+            baixar_varios(fontes.receita(self.mes), arquivos=3)
+
+    def base_(self) -> None:
+        self.geo.mkdir(parents=True, exist_ok=True)
+        r = receita.processar(self.d / "receita" / self.mes, self.base, self.mes, self.memoria, manter_zips=not self.economizar)
+        p = receita.portas(receita.conectar(self.memoria), str(self.base / "vendaveis.parquet"), str(self.base / "classificados.parquet"))
+        if any(p.values()):
+            raise SystemExit(f"Regras de dados violadas, nada será publicado: {p}")
+        print(json.dumps(r["brasil"]))
+
+    def consumo(self) -> None:
+        self.ind.mkdir(parents=True, exist_ok=True)
+        if not (self.ind / "pof.json").exists():
+            pof.gerar(self.d / "ibge", self.categorias, self.d / "tmp", self.ind / "pof.json")
+        if not (self.ind / "setores.parquet").exists():
+            setores.processar(self.d / "ibge", self.d / "tmp", self.ind / "pof.json", self.ind)
+        cempre.comparar(self.categorias, self.base / "vendaveis.parquet", self.ind / "cempre.json")
+
+    def local(self) -> None:
+        geo.processar(self.base, self.d / "ibge", self.geo, REF / "municipios.json", self.memoria, self.ufs)
+
+    def malha(self) -> None:
+        mapa.malha(self.d / "ibge", self.ind, self.mapa, self.memoria)
+        for uf in self.ufs:
+            mapa.areas_uf(uf, self.mapa)
+
+    def pacotes(self) -> None:
+        m = pacotes.Montagem(self.base, self.geo, self.ind, REF, self.saida, self.mes, chave_dos_dados(self.d),
+                             self.d / "enriquecimento" / "atual.parquet", self.memoria, self.mapa)  # fmt: skip
+        estado = self.saida / "ufs.json"
+        feitas = json.loads(estado.read_text()) if estado.exists() else {}
+        for uf in self.ufs:
+            feitas[uf] = m.uf(uf)
+            estado.write_text(json.dumps(feitas))
+            print(uf, {k: v for k, v in feitas[uf].items() if k != "uf"}, flush=True)
+        coef = json.loads((self.ind / "pof.json").read_text())
+        prova = json.loads((self.ind / "setores.json").read_text())["validacao"]
+        m.br({u: feitas[u] for u in fontes.UFS if u in feitas}, {"margem_renda": prova["erro_80pct_das_areas"]})
+        pacotes._json(self.saida / "consumo.json", {
+            "precos_de": coef["precos_de"], "corrigido_ate": coef["corrigido_ate"], "limites": coef["limites"], "classes": coef["classes"],
+            "ipca": coef["ipca"], "kg": coef["kg"], "ufs": {u: {k: v[k] for k in ("coef", "cv", "moradores")} for u, v in coef["ufs"].items()},
+            "atividade": json.loads((self.ind / "cempre.json").read_text()),
+        })  # fmt: skip
+
+    def mapa_(self) -> None:
+        for uf in self.ufs:
+            mapa.pontos_uf(uf, self.mapa)
+        tam = {"pontos": mapa.juntar("pontos", self.mapa, self.saida), "areas": mapa.juntar("areas", self.mapa, self.saida)}
+        print(tam)
+
+    def conferir(self) -> None:
+        achados = pacotes.verificar_publico(self.saida)
+        if achados:
+            raise SystemExit(f"Arquivo público com cara de dado identificável: {achados}")
+        tam = {p.name: sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) for p in sorted(self.saida.iterdir()) if p.is_dir()}
+        n = {p.name: sum(1 for f in p.rglob("*") if f.is_file()) for p in sorted(self.saida.iterdir()) if p.is_dir()}
+        r = {"bytes": tam, "arquivos": n, "total_mb": round(sum(tam.values()) / 1e6), "total_arquivos": sum(n.values())}
+        (self.saida.parent / f"tamanhos-{self.mes}.json").write_text(json.dumps(r, indent=1))
+        print(json.dumps(r, indent=1))
+
+
+def main() -> None:
+    a = argparse.ArgumentParser(prog="geomarket", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("passos", nargs="+", choices=["tudo", *PASSOS])
+    a.add_argument("--mes", default=fontes.MES)
+    a.add_argument("--ufs", default=",".join(fontes.UFS))
+    a.add_argument("--memoria", default="10GB")
+    a.add_argument("--economizar-disco", action="store_true", help="apaga cada ZIP da Receita depois de usar")
+    x = a.parse_args()
+    if not re.fullmatch(r"\d{4}-\d{2}", x.mes):
+        a.error("--mes no formato AAAA-MM")
+    ufs = [u for u in x.ufs.upper().split(",") if u]
+    if set(ufs) - set(fontes.UFS):
+        a.error(f"UF desconhecida: {set(ufs) - set(fontes.UFS)}")
+    carga = Carga(fontes.DADOS, x.mes, ufs, x.memoria, x.economizar_disco)
+    for passo in PASSOS if "tudo" in x.passos else [p for p in PASSOS if p in x.passos]:
+        t = time.time()
+        getattr(carga, {"base": "base_", "mapa": "mapa_"}.get(passo, passo))()
+        print(f"== {passo}: {time.time() - t:.0f}s", flush=True)
+
+
+if __name__ == "__main__":
+    main()
