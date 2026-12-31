@@ -201,13 +201,18 @@ def _parse_nota_grounding(texto: str) -> dict | None:
     return out
 
 
-def buscar_nota_gemini_grounding(
+class _CotaModelo(Exception):
+    pass
+
+
+def _grounding_modelo(
     nome: str,
     cidade: str,
     guarda: GuardaFonte,
     s: requests.Session,
     *,
     chave: str | None = None,
+    modelo: str = GEMINI_MODELO,
 ) -> dict | None:
     """Gemini free tier + ferramenta google_search. Só nota agregada + URL citada."""
     if not guarda.ok("google_gemini"):
@@ -215,11 +220,6 @@ def buscar_nota_gemini_grounding(
     chave = (chave or os.environ.get("GEMINI_API_KEY", "")).strip()
     if not chave:
         return None
-    try:
-        from .c_ia import modelos_gemini
-        modelo = modelos_gemini(chave)[0]
-    except Exception:  # noqa: BLE001
-        modelo = GEMINI_MODELO
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
     prompt = (
         "Pesquise a nota agregada no Google (Maps/avaliações) da empresa brasileira "
@@ -252,8 +252,8 @@ def buscar_nota_gemini_grounding(
                 achou=False,
                 erro=erro[:120],
             )
-            if r.status_code in (429, 403):
-                guarda.parar("google_gemini", f"HTTP {r.status_code}")
+            if r.status_code in (429, 403, 404):
+                raise _CotaModelo(str(r.status_code))
             return None
         data = r.json()
         partes = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
@@ -288,6 +288,41 @@ def buscar_nota_gemini_grounding(
         )
         return None
 
+
+
+def buscar_nota_gemini_grounding(
+    nome: str,
+    cidade: str,
+    guarda: GuardaFonte,
+    s: requests.Session,
+    *,
+    chave: str | None = None,
+) -> dict | None:
+    """Tenta modelos Gemini disponíveis; 429/403/404 num modelo passa para o próximo."""
+    if not guarda.ok("google_gemini"):
+        return None
+    chave = (chave or os.environ.get("GEMINI_API_KEY", "")).strip()
+    if not chave:
+        return None
+    try:
+        from .c_ia import modelos_gemini
+
+        modelos = [m for m in modelos_gemini(chave) if m not in _MODELOS_SEM_COTA]
+    except Exception:  # noqa: BLE001
+        modelos = [GEMINI_MODELO]
+    ultimo = ""
+    for modelo in modelos[:6]:
+        try:
+            return _grounding_modelo(nome, cidade, guarda, s, chave=chave, modelo=modelo)
+        except _CotaModelo as e:
+            _MODELOS_SEM_COTA.add(modelo)
+            ultimo = str(e)
+            continue
+    guarda.parar("google_gemini", f"HTTP {ultimo or 'sem modelo'} em todos os modelos")
+    return None
+
+
+_MODELOS_SEM_COTA: set[str] = set()
 
 def buscar_maps_agregado(nome: str, cidade: str, guarda: GuardaFonte, s: requests.Session) -> dict | None:
     """Consulta pública leve; se bloquear, a fonte para. Loga cada tentativa."""
