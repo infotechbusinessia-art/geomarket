@@ -25,7 +25,7 @@ Atualizado continuamente. Status: **feito** / **parcial** / **falta**.
 
 | Item | Status | Nota |
 |------|--------|------|
-| A–E + workflows + passada real limitada | falta | Próxima após fechar fase 2 |
+| A–E + workflows + passada real limitada | feito | `docs/FASE-3-ENRIQUECIMENTO.md`; B 7/15 sites SP; C/D off sem chave |
 
 ## Fase 4 — Admin + produção
 

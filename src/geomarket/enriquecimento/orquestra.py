@@ -1,0 +1,195 @@
+"""Frente E: fila, merge e aviso de progresso ao Worker (/api/robos/progresso)."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+import pandas as pd
+import requests
+
+from . import a_lote, b_sites, c_ia, d_reputacao
+from .esquema import mesclar_linhas, normalizar, vazio
+
+
+@dataclass
+class Frente:
+    nome: str
+    uf: str = ""
+    estado: str = "rodando"
+    fila: int = 0
+    feitos: int = 0
+    achados: int = 0
+    erros: int = 0
+    bloqueios: int = 0
+    por_minuto: float = 0
+    detalhe: str = ""
+
+
+def avisar(frente: Frente, base: str | None = None, token: str | None = None) -> None:
+    """POST opcional ao Worker. Sem ROBO_TOKEN, só imprime."""
+    payload = {
+        "frente": frente.nome,
+        "uf": frente.uf,
+        "estado": frente.estado,
+        "fila": frente.fila,
+        "feitos": frente.feitos,
+        "achados": frente.achados,
+        "erros": frente.erros,
+        "bloqueios": frente.bloqueios,
+        "por_minuto": frente.por_minuto,
+        "detalhe": frente.detalhe[:200],
+        "ultimo_sucesso": int(time.time()) if frente.estado == "ok" else None,
+    }
+    print(json.dumps({"progresso": payload}, ensure_ascii=False))
+    url = (base or os.environ.get("GEOMARKET_API_URL", "")).rstrip("/")
+    tok = token or os.environ.get("ROBO_TOKEN", "")
+    if not url or not tok:
+        return
+    try:
+        requests.post(f"{url}/api/robos/progresso", json=payload, headers={"Authorization": f"Bearer {tok}"}, timeout=20).raise_for_status()
+    except requests.RequestException as e:
+        print(f"aviso progresso falhou: {e}")
+
+
+def prioridade(segmento_demanda: float, idade_dias: float) -> float:
+    """Demanda do segmento × idade do dado (mais velho = mais urgente)."""
+    return max(0.0, segmento_demanda) * (1.0 + max(0.0, idade_dias) / 30.0)
+
+
+def mesclar(atual: Path, *partes: pd.DataFrame) -> pd.DataFrame:
+    base = normalizar(pd.read_parquet(atual)) if atual.exists() else vazio()
+    for p in partes:
+        base = mesclar_linhas(base, p)
+    atual.parent.mkdir(parents=True, exist_ok=True)
+    base.to_parquet(atual, index=False)
+    return base
+
+
+def carregar_amostra(vendaveis: Path, uf: str, cnaes: Iterable[str], limite: int, municipios: Path | None = None) -> pd.DataFrame:
+    import duckdb
+
+    lista = ", ".join(f"'{c}'" for c in cnaes)
+    # Preferir e-mail com domínio próprio: frente B acha site. `tom` = código IBGE do município.
+    sql = f"""
+        SELECT cnpj, razao, fantasia, email, email_tipo, tom AS municipio, cnae,
+               NULL::VARCHAR AS site
+        FROM read_parquet('{vendaveis}')
+        WHERE uf = '{uf}' AND cnae IN ({lista}) AND NOT pn
+        ORDER BY (email_tipo = 'proprio') DESC, (email IS NOT NULL) DESC
+        LIMIT {int(limite)}
+    """
+    df = duckdb.execute(sql).df()
+    ref = municipios or Path(__file__).resolve().parents[3] / "data" / "ref" / "municipios.json"
+    if ref.exists() and not df.empty:
+        import json
+
+        bruto = json.loads(ref.read_text())
+        # Na base, `tom` é o código de município da Receita; no JSON de ref também há `ibge`.
+        por_tom = {int(x["tom"]): x["nome"] for x in bruto if x.get("tom") is not None}
+        df["municipio_nome"] = df["municipio"].map(lambda x: por_tom.get(int(x), "") if pd.notna(x) else "")
+    return df
+
+
+# Food service (CNAEs da lista de produção / categorias).
+FOOD = ["5611201", "5611203", "5611204", "5611205", "5620101", "5620102", "5620104"]
+
+
+def rodar(
+    dados: Path,
+    *,
+    uf: str = "SP",
+    frentes: str = "A,B,C,D",
+    limite_a: int = 5000,
+    limite_b: int = 40,
+    limite_c: int = 15,
+    limite_d: int = 15,
+    vendaveis: Path | None = None,
+) -> dict:
+    """Passada local. A usa listas públicas; B/C/D respeitam limite e pausa."""
+    enriq = dados / "enriquecimento"
+    atual = enriq / "atual.parquet"
+    vendaveis = vendaveis or dados / "base" / os.environ.get("GEOMARKET_MES", "2026-11") / "vendaveis.parquet"
+    pedidas = {f.strip().upper() for f in frentes.split(",") if f.strip()}
+    resumo: dict = {"uf": uf, "frentes": sorted(pedidas), "linhas": 0}
+    partes: list[pd.DataFrame] = []
+
+    amostra = carregar_amostra(vendaveis, uf, FOOD, max(limite_a, limite_b, limite_c, limite_d)) if vendaveis.exists() else pd.DataFrame()
+
+    if "A" in pedidas:
+        f = Frente("A", uf, fila=len(amostra))
+        avisar(f)
+        t0 = time.time()
+        try:
+            # Sanções sobre a amostra (e, se existir, PGFN em disco).
+            df = a_lote.sancao_e_divida(enriq / "cache", amostra["cnpj"] if not amostra.empty else pd.Series(dtype=str))
+            partes.append(df)
+            f.feitos, f.achados, f.estado = len(amostra), len(df), "ok"
+            f.por_minuto = f.feitos / max(0.01, (time.time() - t0) / 60)
+            f.detalhe = f"{len(df)} com sanção/dívida na amostra"
+        except Exception as e:
+            f.estado, f.erros, f.detalhe = "erro", 1, str(e)[:180]
+        avisar(f)
+        resumo["A"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe}
+
+    if "B" in pedidas and not amostra.empty:
+        f = Frente("B", uf, fila=min(limite_b, len(amostra)))
+        avisar(f)
+        t0 = time.time()
+        try:
+            df = b_sites.enriquecer_por_email(amostra.head(limite_b), limite=limite_b)
+            partes.append(df)
+            f.feitos, f.achados, f.estado = f.fila, len(df), "ok"
+            f.por_minuto = f.feitos / max(0.01, (time.time() - t0) / 60)
+            f.detalhe = f"{len(df)} sites no ar"
+        except Exception as e:
+            f.estado, f.erros, f.detalhe = "erro", 1, str(e)[:180]
+        avisar(f)
+        resumo["B"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe}
+
+    if "C" in pedidas:
+        f = Frente("C", uf, fila=limite_c)
+        if not c_ia.provedor():
+            f.estado, f.detalhe = "desligada", "sem GEMINI_API_KEY nem GROQ_API_KEY"
+            avisar(f)
+            resumo["C"] = {"achados": 0, "estado": f.estado, "detalhe": f.detalhe}
+        elif not amostra.empty:
+            avisar(f)
+            # Reusa HTML só se B já tiver site; senão C não baixa de novo em massa.
+            htmls: dict[str, str] = {}
+            df = c_ia.enriquecer_sites(amostra.head(limite_c), htmls, limite=limite_c)
+            partes.append(df)
+            f.feitos, f.achados, f.estado = limite_c, len(df), "ok"
+            f.detalhe = f"{len(df)} extrações"
+            avisar(f)
+            resumo["C"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe}
+
+    if "D" in pedidas:
+        f = Frente("D", uf, fila=limite_d)
+        ligadas = d_reputacao.fontes_ligadas()
+        if not any(ligadas.values()) or (not ligadas["google_maps"] and not ligadas["reclame_aqui"] and not ligadas["instagram"]):
+            # consumidor.gov sozinho não gera nota sem CSV local — marca desligada se scraping off
+            if not ligadas["google_maps"] and not ligadas["reclame_aqui"] and not ligadas["instagram"]:
+                f.estado, f.detalhe = "desligada", "SCRAPE_* off (respeitoso por padrão)"
+                avisar(f)
+                resumo["D"] = {"achados": 0, "estado": f.estado, "detalhe": f.detalhe}
+            else:
+                avisar(f)
+        elif not amostra.empty:
+            avisar(f)
+            # Sem SCRAPE_GOOGLE_MAPS=true não chama a rede.
+            df = d_reputacao.enriquecer(amostra.head(limite_d), limite=limite_d)
+            partes.append(df)
+            f.feitos, f.achados, f.estado = limite_d, len(df), "ok"
+            f.detalhe = f"{len(df)} com nota"
+            avisar(f)
+            resumo["D"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe}
+
+    final = mesclar(atual, *partes)
+    resumo["linhas"] = len(final)
+    resumo["arquivo"] = str(atual)
+    return resumo

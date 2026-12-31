@@ -19,9 +19,10 @@ from pathlib import Path
 
 from . import cempre, fontes, geo, mapa, pacotes, pof, publicar, receita, setores
 from .baixar import baixar_varios
+from .enriquecimento import orquestra as enriq
 
 REF = Path(__file__).resolve().parents[2] / "data" / "ref"
-SOLTOS = ["publicar", "trazer", "mes"]
+SOLTOS = ["publicar", "trazer", "mes", "enriquecer"]
 PASSOS = ["baixar", "base", "consumo", "local", "malha", "pacotes", "mapa", "conferir"]
 
 
@@ -136,6 +137,9 @@ def main() -> None:
     a.add_argument("--ufs", default=",".join(fontes.UFS))
     a.add_argument("--memoria", default="10GB")
     a.add_argument("--economizar-disco", action="store_true", help="apaga cada ZIP da Receita depois de usar")
+    a.add_argument("--frentes", default="A,B,C,D", help="enriquecer: frentes A–D")
+    a.add_argument("--limite-b", type=int, default=40)
+    a.add_argument("--limite-d", type=int, default=15)
     x = a.parse_args()
     if not re.fullmatch(r"\d{4}-\d{2}", x.mes):
         a.error("--mes no formato AAAA-MM")
@@ -148,6 +152,19 @@ def main() -> None:
         if meses and not publicar.existe(meses[-1], *acesso):
             print(meses[-1])
         return
+    if "enriquecer" in x.passos:
+        for uf in ufs:
+            r = enriq.rodar(
+                fontes.DADOS,
+                uf=uf,
+                frentes=x.frentes,
+                limite_b=x.limite_b,
+                limite_d=x.limite_d,
+                vendaveis=fontes.DADOS / "base" / x.mes / "vendaveis.parquet",
+            )
+            print(json.dumps(r, ensure_ascii=False, indent=1), flush=True)
+        if set(x.passos) <= {"enriquecer"}:
+            return
     carga = Carga(fontes.DADOS, x.mes, ufs, x.memoria, x.economizar_disco)
     for passo in PASSOS if "tudo" in x.passos else [p for p in PASSOS if p in x.passos]:
         t = time.time()

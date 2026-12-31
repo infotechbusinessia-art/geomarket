@@ -1,60 +1,49 @@
 # Info Tech BI Geo Market
 
-Portal de empresas (CNPJ) por setor e cidade: pesquisa grátis no mapa, compra em créditos e download em Excel
-ou CSV. Esta é uma **versão de teste**, com uma amostra real da Receita Federal de São Paulo e Pix simulado.
+Portal de leads de CNPJ e inteligência de mercado para o Brasil. Pesquisa grátis no mapa; compra por créditos (Pix simulado na versão de teste).
 
 ## Rodar
 
-Precisa de Node 20 ou mais novo, pnpm e Chrome (só para o teste ponta a ponta).
+Node 20+, pnpm 9. O build usa o pacote em `~/geomarket-dados/pacotes/AAAA-MM` (ou `GEOMARKET_PACOTE`). Sem ele, cai em `fixtures/pacote`.
 
 ```bash
 pnpm install
-pnpm build:web     # site em apps/web/dist
-pnpm preparar      # banco local com a carga e código do admin (aparece no terminal)
-pnpm dev:api       # tudo em http://127.0.0.1:8787, igual à produção
+pnpm build:web
+pnpm preparar      # banco local + código do admin (um login, no terminal)
+cd apps/api && npx wrangler dev --local --ip 127.0.0.1 --port 8791 \
+  --var PUBLIC_RATE_LIMIT_PER_MIN:2000
 ```
 
-`pnpm preparar` usa `data/private/2026-11-real/carga.sql`, que não vai para o git porque tem os contatos das
-empresas. Para gerar o arquivo a partir do banco DuckDB do pipeline:
-
-```bash
-PYTHONPATH=. python3 scripts/gerar_dados_site.py
-```
-
-Para mexer na interface com recarga automática, deixe `pnpm dev:api` aberto e rode `pnpm dev:web`.
+A chave AES dos contatos vem de `~/geomarket-dados/chave-dos-dados.txt` (nunca no git).
 
 ## Testar
 
 ```bash
-pnpm test                                    # regras de negócio, API e deploy
+pnpm test
 pnpm typecheck
-pnpm --filter @infotech/api dev:e2e          # servidor com limite por minuto maior
-FOTOS=/tmp/fotos pnpm e2e                    # fluxo completo no celular e no computador
+SITE=http://127.0.0.1:8791 FOTOS=/tmp/fotos pnpm e2e
 ```
 
-O teste ponta a ponta gasta o código do admin e faz compras no banco local: rode `pnpm preparar` antes de
-repetir.
+O e2e gasta o código do admin: rode `pnpm preparar` (e reinicie o Worker) antes de repetir.
 
-## Como está organizado
+## Organização
 
 | Caminho | O que é |
 | --- | --- |
-| `apps/web` | Site em React. O build gera uma página HTML por rota e por cidade |
-| `apps/api` | Worker (Hono): busca, créditos, compras, comparação de base, consultor e admin |
-| `packages/core` | Preços, CNPJ, cotas, contagens e geração de planilhas |
-| `packages/mercado`, `packages/reputacao` | Módulos de mercado e reputação, ainda fora do site |
-| `src/cnpj_etl` | Pipeline Python + DuckDB que lê os arquivos da Receita |
-| `scripts` | Geração dos dados do site, das métricas e do pacote de deploy |
+| `apps/web` | Site React + Leaflet; build gera HTML por rota e por cidade |
+| `apps/api` | Worker Hono: compra, créditos, listas, consultor, admin, robôs |
+| `packages/core` | Preços, CNPJ, cotas, planilhas, formato do pacote |
+| `packages/mercado` | Consumo POF e share |
+| `packages/reputacao` | Extratores e guards de reputação (frente D) |
+| `src/geomarket` | Pipeline Receita/IBGE/POF e enriquecimento |
 
-## Regras de dados
+## Dados e docs
 
-- MEI nunca é vendido nem listado: entra só em contagens.
-- Empresário individual sai sem telefone, sem e-mail e com CNPJ parcial.
-- Nenhum dado de sócio pessoa física.
-- Empresa que pede remoção sai da busca e dos arquivos, inclusive nas próximas cargas.
+- Pipeline: `PYTHONPATH=src python3 -m geomarket tudo --mes 2026-11`
+- `docs/FASE-1-DADOS.md`, `docs/FASE-2-MAPA-PORTAL.md`, `docs/PROGRESSO_PRODUCAO.md`
+- Deploy: `pnpm pack:deploy` → `deploy.sh plan|apply|smoke` com `CLOUDFLARE_API_TOKEN` inline
 
-## Documentação
+## Regras
 
-- [`docs/DEPLOY.md`](docs/DEPLOY.md): publicar na Cloudflare e os limites de uso
-- [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md): como as partes se encaixam
-- [`legal/`](legal): rascunhos jurídicos
+- MEI só em contagem; EI sem contato; sem sócio PF; opt-out sai da venda.
+- Só recursos `geomarket-*` em `*.workers.dev`; cotas próprias ≤ 20% (IA ≤ 15%).
