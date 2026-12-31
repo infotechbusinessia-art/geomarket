@@ -1,0 +1,18 @@
+{
+ "sobre": "O que os robôs podem abrir. Domínio de terceiros sem registro aqui é proibido. permitido = abrir (com robots.txt); so_link = guardar o endereço sem abrir; proibido = nem abrir nem guardar conteúdo.",
+ "verificado_em": "2026-12-31",
+ "fontes": [
+  {"nome": "Instagram", "tipo": "rede", "dominios": ["instagram.com", "instagr.am"], "acesso": "so_link", "motivo": "robots.txt bloqueia robôs e exige permissão escrita"},
+  {"nome": "Facebook", "tipo": "rede", "dominios": ["facebook.com", "fb.com", "fb.me"], "acesso": "so_link", "motivo": "termos não liberam coleta automática"},
+  {"nome": "WhatsApp", "tipo": "contato", "dominios": ["wa.me", "whatsapp.com"], "acesso": "so_link", "motivo": "canal de contato, sem conteúdo público"},
+  {"nome": "Linktree", "tipo": "bio", "dominios": ["linktr.ee"], "acesso": "so_link", "motivo": "termos proíbem coleta de perfis"},
+  {"nome": "Beacons", "tipo": "bio", "dominios": ["beacons.ai"], "acesso": "so_link", "motivo": "termos não localizados"},
+  {"nome": "Bio.site", "tipo": "bio", "dominios": ["bio.site"], "acesso": "so_link", "motivo": "termos não localizados"},
+  {"nome": "Anota AI", "tipo": "cardapio", "dominios": ["anota.ai"], "acesso": "so_link", "motivo": "termos vedam copiar conteúdo da plataforma"},
+  {"nome": "Goomer", "tipo": "cardapio", "dominios": ["goomer.app", "goomer.com.br"], "acesso": "so_link", "motivo": "termos lidos em parte"},
+  {"nome": "Cardápio Web", "tipo": "cardapio", "dominios": ["cardapioweb.com"], "acesso": "so_link", "motivo": "termos não confirmados"},
+  {"nome": "MenuDino", "tipo": "cardapio", "dominios": ["menudino.com"], "acesso": "so_link", "motivo": "termos não confirmados"},
+  {"nome": "iFood", "tipo": "cardapio", "dominios": ["ifood.com.br"], "acesso": "so_link", "motivo": "termos não lidos; a página recusou acesso"},
+  {"nome": "Google", "tipo": "busca", "dominios": ["google.com", "google.com.br", "goo.gl", "maps.app.goo.gl"], "acesso": "proibido", "motivo": "termos proíbem extração e armazenamento"}
+ ]
+}

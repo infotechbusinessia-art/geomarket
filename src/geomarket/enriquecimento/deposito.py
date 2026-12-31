@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from . import cota_busca, estado, ia
+from . import cardapio, cota_busca, estado, ia
 from .de_privado import chave_de_env, cifrar_bytes, decifrar_bytes
 from .esquema import mesclar_linhas, normalizar, vazio
 
@@ -158,6 +158,7 @@ class Deposito:
             lidas.append(nome)
         perdidas = cota_busca.fechar(cota, execucao)
         if lidas:
+            base["extra"] = _com_faixas(base["extra"])
             self._trocar_atual(base)
             self._gravar(ESTADO, cifrar_bytes(_parquet(est), self.chave, "enriquecimento/estado.parquet"))
         self.gravar_cota(cota)
@@ -165,6 +166,15 @@ class Deposito:
             self.r.apagar(nome)
         return {"partes": len(lidas), "partes_ruins": ruins, "linhas": len(base), "estado": len(est), "novas": sum(map(len, novos)),
                 "tavily_usadas_mes": cota["usadas"], "tavily_perdidas": perdidas, "usos": usos}  # fmt: skip
+
+
+def _com_faixas(extras: pd.Series) -> pd.Series:
+    """Os cifrões comparam empresas do mesmo subtipo, então só dá para calcular com todas as UFs juntas."""
+    com = extras[extras.map(lambda v: isinstance(v, str) and '"mediana"' in v)]
+    novas = cardapio.faixas_de_preco(com.map(json.loads))
+    out = extras.copy()
+    out.loc[com.index] = novas.map(lambda d: json.dumps(d, ensure_ascii=False))
+    return out
 
 
 def limpar_sancoes(base: pd.DataFrame, marcas: pd.DataFrame) -> pd.DataFrame:

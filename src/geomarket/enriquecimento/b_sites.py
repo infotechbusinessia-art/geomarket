@@ -5,17 +5,17 @@ from __future__ import annotations
 import json
 import re
 import time
-from urllib.parse import urlparse
 
 import pandas as pd
-import requests
 
 from geomarket import cnpj as _limpo
 
-from . import estado
+from . import cardapio, estado, pagina
 from .esquema import normalizar
+from .ia import numero
+from .rede import Pagina, Recusa, Rede, dominio
 
-UA = "InfoTechBI-GeoMarketBot/0.1 (+https://geomarket; sites@infotech)"
+ORCAMENTO_S = numero("B_ORCAMENTO_S", 1800)
 GRATUITOS = {
     "gmail.com", "googlemail.com", "hotmail.com", "outlook.com", "live.com", "yahoo.com", "yahoo.com.br",
     "uol.com.br", "bol.com.br", "ig.com.br", "terra.com.br", "icloud.com", "me.com", "proton.me", "protonmail.com",
@@ -35,64 +35,41 @@ def candidatos_site(dominio: str) -> list[str]:
     return [f"https://www.{dominio}", f"https://{dominio}", f"http://www.{dominio}", f"http://{dominio}"]
 
 
-def site_no_ar(urls: list[str], sessao: requests.Session | None = None, timeout: float = 8) -> str | None:
-    s = sessao or requests.Session()
-    s.headers.setdefault("User-Agent", UA)
-    for url in urls:
-        try:
-            r = s.head(url, timeout=timeout, allow_redirects=True)
-            if r.status_code >= 400:
-                r = s.get(url, timeout=timeout, allow_redirects=True, stream=True)
-            if 200 <= r.status_code < 400:
-                return str(r.url)
-        except requests.RequestException:
-            continue
-    return None
+def ler_schema(html: str, url: str = "https://site.invalid/") -> dict:
+    """Campos curtos da página: horário, preço, cozinha, redes e links. Nada de pessoa."""
+    d, a = pagina.ler(html), cardapio.Achados()
+    cardapio.ler_estruturado(d.jsonld, a, url)
+    for href, _ in d.links:
+        cardapio._link_externo(href, a)
+    out = {"horario": a.horario, "preco": a.preco_texto, "cozinha": a.cozinha, **a.redes}
+    if a.links_menu or a.plataforma:
+        out["cardapio"] = (a.links_menu or [a.plataforma])[0]
+    if "wp-content" in html:
+        out["tecnologia"] = "WordPress"
+    if m := re.search(r"wa\.me/(\d{8,15})|whatsapp\.com/send/?\?phone=(\d{8,15})", html, re.I):
+        out["whatsapp"] = m.group(1) or m.group(2)
+    return {k: v for k, v in out.items() if v}
 
 
-def ler_schema(html: str) -> dict:
-    """Extrai campos úteis de JSON-LD (horário, preço, redes, cardápio) sem PII de pessoa."""
-    out: dict = {}
-    for bloco in re.findall(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html, flags=re.I | re.S):
+def achar_site(dom: str, r: Rede) -> tuple[Pagina | None, str]:
+    """Página inicial do domínio do e-mail, ou o motivo de não ter aberto."""
+    motivo = ""
+    for url in candidatos_site(dom):
         try:
-            dados = json.loads(bloco.strip())
-        except json.JSONDecodeError:
-            continue
-        itens = dados if isinstance(dados, list) else [dados]
-        for item in itens:
-            if not isinstance(item, dict):
-                continue
-            if item.get("openingHours") or item.get("openingHoursSpecification"):
-                out["horario"] = str(item.get("openingHours") or "spec")[:200]
-            if item.get("priceRange"):
-                out["preco"] = str(item["priceRange"])[:40]
-            if item.get("servesCuisine"):
-                c = item["servesCuisine"]
-                out["cozinha"] = ", ".join(c) if isinstance(c, list) else str(c)
-            if item.get("hasMenu") or item.get("menu"):
-                out["cardapio"] = str(item.get("hasMenu") or item.get("menu"))[:300]
-            same = item.get("sameAs")
-            if isinstance(same, list):
-                for u in same:
-                    if "instagram.com" in u:
-                        out["instagram"] = u
-                    if "facebook.com" in u:
-                        out["facebook"] = u
-            if "WordPress" in html or "wp-content" in html:
-                out["tecnologia"] = "WordPress"
-    if "whatsapp" not in out:
-        m = re.search(r"wa\.me/(\d+)|whatsapp\.com/send\?phone=(\d+)", html, re.I)
-        if m:
-            out["whatsapp"] = next(g for g in m.groups() if g)
-    return out
+            return r.abrir(url, dom, pode_mudar=True), ""
+        except Recusa as e:
+            # O motivo mais informativo fica: "não existe" só vale se nenhum endereço respondeu.
+            motivo = str(e) if not motivo or motivo == "domínio não existe" else motivo
+            if "robots" in motivo or "política" in motivo:
+                break
+    return None, motivo
 
 
 def enriquecer_por_email(
     empresas: pd.DataFrame,
     *,
     limite: int = 50,
-    pausa: float = 0.8,
-    sessao: requests.Session | None = None,
+    rede: Rede | None = None,
     htmls: dict[str, str] | None = None,
     marcas: list[dict] | None = None,
 ) -> pd.DataFrame:
@@ -101,39 +78,39 @@ def enriquecer_por_email(
     Se `htmls` for passado, guarda o HTML baixado (cnpj → texto) para a frente C reusar.
     `marcas` recebe a situação de cada empresa vista, inclusive das que não têm site.
     """
-    anotar = (lambda *a, **k: marcas.append(estado.marca(*a, **k))) if marcas is not None else (lambda *a, **k: None)
-    s = sessao or requests.Session()
-    s.headers.setdefault("User-Agent", UA)
+    r = rede or Rede()
+    marcas = marcas if marcas is not None else []
+    fim = time.monotonic() + ORCAMENTO_S
     linhas = []
-    feitos = 0
-    for row in empresas.itertuples(index=False):
-        if feitos >= limite:
-            break
+    for row in empresas.head(limite).itertuples(index=False):
+        if time.monotonic() > fim:
+            break  # quem ficou de fora não ganha marca e volta na próxima execução
         cnpj = _limpo.limpar(row.cnpj)
-        if not cnpj:
-            continue
         site = getattr(row, "site", None) or None
-        if not site:
-            dom = dominio_do_email(getattr(row, "email", None))
-            if not dom:
-                continue
-            site = site_no_ar(candidatos_site(dom), s)
-            if not site:
-                anotar(cnpj, "B", "nao_achou", "domínio sem site no ar")
-                continue
+        dom = dominio(site) if site else dominio_do_email(getattr(row, "email", None))
+        if not cnpj or not dom:
+            continue
+        p, motivo = None, ""
+        if site:
+            try:
+                p = r.abrir(site, dom, pode_mudar=True)
+            except Recusa as e:
+                motivo = str(e)
+        else:
+            p, motivo = achar_site(dom, r)
+        if p is None and "robots" not in motivo:
+            some = motivo == "domínio não existe" or "política" in motivo or "interna" in motivo or motivo in ("HTTP 404", "HTTP 410")
+            marcas.append(estado.marca(cnpj, "B", "nao_achou" if some else "erro", motivo))
+            continue
         extra: dict = {}
-        redes = cardapio = False
-        try:
-            r = s.get(site, timeout=12)
-            if r.ok and "text/html" in r.headers.get("content-type", ""):
-                html = r.text[:500_000]
-                if htmls is not None:
-                    htmls[cnpj] = html
-                extra = ler_schema(html)
-                redes = bool(extra.get("instagram") or extra.get("facebook"))
-                cardapio = bool(extra.get("cardapio"))
-        except requests.RequestException:
-            pass
+        if p is None:  # o site existe, mas pede para robôs não entrarem: fica só o endereço
+            site = site or f"https://{dom}"
+        else:
+            site, html = p.url.split("#")[0].split("?")[0], p.texto
+            if htmls is not None:
+                htmls[cnpj] = html
+            # Cozinha, preço e cardápio saem da frente C, que confere antes de gravar.
+            extra = {k: v for k, v in ler_schema(html, site).items() if k not in ("cardapio", "preco", "cozinha")}
         linhas.append(
             {
                 "cnpj": cnpj,
@@ -141,20 +118,10 @@ def enriquecer_por_email(
                 "sancao": False,
                 "divida": False,
                 "nota_faixa": 0,
-                "redes": redes,
-                "cardapio": cardapio,
+                "redes": bool(extra.get("instagram") or extra.get("facebook")),
+                "cardapio": False,
                 "extra": json.dumps(extra, ensure_ascii=False) if extra else None,
             }
         )
-        anotar(cnpj, "B", "achou", "", "site")
-        feitos += 1
-        time.sleep(pausa)
+        marcas.append(estado.marca(cnpj, "B", "achou", motivo, "site"))
     return normalizar(pd.DataFrame(linhas))
-
-
-def host_ok(url: str) -> bool:
-    try:
-        h = urlparse(url).hostname or ""
-    except ValueError:
-        return False
-    return bool(h) and "." in h and h not in GRATUITOS

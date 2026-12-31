@@ -15,11 +15,13 @@ import pandas as pd
 import requests
 
 from geomarket import cnpj as _cnpj
+from geomarket import subtipo
 
 from . import a_lote, b_sites, c_ia, d_reputacao, estado
 from .deposito import limpar_sancoes
 from .esquema import mesclar_linhas, normalizar, vazio
 from .estado import prioridade  # noqa: F401  (usada por quem importa daqui)
+from .rede import Rede
 
 
 @dataclass
@@ -113,8 +115,16 @@ def carregar_amostra(vendaveis: Path, uf: str, cnaes: Iterable[str], limite: int
     return df
 
 
-# Food service (CNAEs da lista de produção / categorias).
-FOOD = ["5611201", "5611203", "5611204", "5611205", "5620101", "5620102", "5620104"]
+PRINCIPAL = "alimentacao"  # fica com metade de cada fila; os outros grupos dividem o resto
+
+
+def atividades() -> dict[str, str]:
+    """CNAE → grupo do classificador. Atividade que está em dois grupos conta no primeiro."""
+    out: dict[str, str] = {}
+    for g in subtipo.padrao().grupos:
+        for c in g["cnaes"]:
+            out.setdefault(c, g["chave"])
+    return out
 
 
 def garantir_vendaveis(dados: Path, uf: str, mes: str | None = None) -> tuple[Path, int]:
@@ -173,10 +183,12 @@ class Contexto:
     pedidos: set[str] = field(default_factory=set)
     htmls: dict[str, str] = field(default_factory=dict)
     marcas: list[dict] = field(default_factory=list)
+    rede: Rede = field(default_factory=lambda: Rede())  # uma só: o robots.txt lido em B serve a C
     partes: int = 1  # UFs que dividem o orçamento de IA neste processo
 
     def fila(self, frente: str, de: pd.DataFrame | None = None) -> pd.DataFrame:
-        return estado.fila(self.candidatos if de is None else de, self.estado, frente, self.limites[frente], agora=self.agora, pedidos=self.pedidos)
+        de = self.candidatos if de is None else de
+        return estado.repartir(de, self.estado, frente, self.limites[frente], de["cnae"].map(atividades()), PRINCIPAL, agora=self.agora, pedidos=self.pedidos)
 
 
 class Desligada(Exception):
@@ -213,7 +225,7 @@ def _frente_b(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
     fila = c.fila("B", cand[proprio | cand["site"].notna()])
     f.fila = len(fila)
     avisar(f)
-    df = b_sites.enriquecer_por_email(fila, limite=len(fila), htmls=c.htmls, marcas=c.marcas)
+    df = b_sites.enriquecer_por_email(fila, limite=len(fila), rede=c.rede, htmls=c.htmls, marcas=c.marcas)
     f.feitos, f.achados = len(fila), len(df)
     f.detalhe = f"{len(df)} sites no ar; html={len(c.htmls)}"
     sites = dict(zip(df["cnpj"], df["site"]))
@@ -222,21 +234,19 @@ def _frente_b(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
 
 
 def _frente_c(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
-    if not c_ia.provedor():
-        raise Desligada("sem GEMINI_API_KEY nem GROQ_API_KEY")
     cand = c.candidatos[c.candidatos["site"].notna() | c.candidatos["cnpj"].isin(c.htmls)]
     # Quem já tem a página baixada pela frente B vai primeiro.
     fila = c.fila("C", cand.assign(_t=~cand["cnpj"].isin(c.htmls)).sort_values("_t", kind="stable").drop(columns="_t"))
     f.fila = len(fila)
     avisar(f)
-    df, st = c_ia.enriquecer_sites(fila, c.htmls, limite=len(fila), marcas=c.marcas, ia=c_ia.nova_ia(partes=c.partes))
+    df, st = c_ia.enriquecer_sites(fila, c.htmls, limite=len(fila), marcas=c.marcas, ia=c_ia.nova_ia(partes=c.partes), rede=c.rede)
     f.feitos, f.achados, f.erros = st.get("vistos", 0), len(df), st.get("erros_ia", 0)
     f.detalhe = (
-        f"{len(df)} extrações; ia={st.get('provedor_usado') or st.get('provedor')} chamadas={st.get('chamadas_ia', 0)}"
+        f"{st.get('com_cardapio', 0)} cardápios em {len(df)} sites; ia={st.get('provedor_usado') or st.get('provedor')} chamadas={st.get('chamadas_ia', 0)}"
         f" ok={st.get('respostas_ok', 0)} sem_html={st.get('sem_html', 0)} html_reusado={st.get('html_reusado', 0)}"
         f" html_baixado={st.get('html_baixado', 0)} gemini_http={st.get('gemini_http')} groq_http={st.get('groq_http')}"
     )
-    guardar = ("provedor", "provedor_usado", "chamadas_ia", "respostas_ok", "erros_ia", "sem_html", "html_baixado", "com_extra",
+    guardar = ("provedor", "provedor_usado", "chamadas_ia", "respostas_ok", "erros_ia", "sem_html", "html_baixado", "com_extra", "com_cardapio",
                "ultimo_erro_ia", "gemini_http", "gemini_modelo", "groq_http")  # fmt: skip
     return df, {k: st[k] for k in guardar if k in st}
 
@@ -300,12 +310,12 @@ def rodar(
     pedidas = [x for x in FRENTES if x in {f.strip().upper() for f in frentes.split(",")}]
     resumo: dict[str, Any] = {"uf": uf, "frentes": pedidas, "linhas": 0, "empresas": empresas}
 
-    candidatos = carregar_amostra(vendaveis, uf, FOOD)
+    candidatos = carregar_amostra(vendaveis, uf, atividades())
     resumo["amostra"] = len(candidatos)
     if candidatos.empty and empresas == 0:
         raise SystemExit(f"{uf}: privado sem empresas (arquivo vazio ou UF inexistente).")
     if candidatos.empty and empresas > 0:
-        raise SystemExit(f"{uf}: {empresas} empresas no privado e nenhuma nas atividades {FOOD}. Confira o filtro ou a decifragem.")
+        raise SystemExit(f"{uf}: {empresas} empresas no privado e nenhuma nas {len(atividades())} atividades do classificador. Confira o filtro ou a decifragem.")
     if fora := optouts():
         antes = len(candidatos)
         candidatos = candidatos[~candidatos["cnpj"].isin(fora)].reset_index(drop=True)

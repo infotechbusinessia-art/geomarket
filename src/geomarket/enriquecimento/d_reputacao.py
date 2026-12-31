@@ -19,10 +19,13 @@ import pandas as pd
 import requests
 
 from geomarket import cnpj as _limpo
+from geomarket import subtipo
 
 from . import cota_busca, estado
+from .cardapio import chave_texto
 from .esquema import normalizar
 from .ia import numero, primeiro_objeto_json
+from .rede import fonte
 
 UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -287,8 +290,9 @@ def buscar_nota_tavily(
     s: requests.Session,
     *,
     chave: str | None = None,
+    links: dict[str, str] | None = None,
 ) -> dict | None:
-    """Tavily Search (grátis). Primeira fonte da frente D."""
+    """Tavily Search (grátis). Uma busca serve à nota e ao cardápio: `links` recebe os endereços achados, sem abrir nenhum."""
     if not guarda.ok("tavily"):
         return None
     chave = (chave or os.environ.get("TAVILY_API_KEY", "")).strip()
@@ -297,7 +301,7 @@ def buscar_nota_tavily(
     if not tavily_budget_ok():
         guarda.parar("tavily", f"budget mensal esgotado (>{TAVILY_BUDGET_MES})")
         return None
-    q = f"{nome} {cidade} avaliações Google nota".strip()
+    q = f"{nome} {cidade} {'cardápio ' if links is not None else ''}avaliações Google nota".strip()
     http_status: int | None = None
     try:
         r = s.post(
@@ -332,6 +336,8 @@ def buscar_nota_tavily(
         data = r.json()
         answer = str(data.get("answer") or "")
         results = data.get("results") or []
+        if links is not None:
+            links.update(links_da_busca(results, nome))
         candidatos: list[tuple[str, str]] = [(answer, "")]
         for item in results:
             if not isinstance(item, dict):
@@ -375,6 +381,21 @@ def buscar_nota_tavily(
             erro=_redagir(str(e), chave)[:120],
         )
         return None
+
+
+def links_da_busca(resultados: list, nome: str) -> dict[str, str]:
+    """Cardápio em plataforma, link da bio ou Instagram que citam a empresa. Só o endereço; a página não é aberta."""
+    alvo = [p.lower() for p in subtipo.padrao().normalizar(nome) if len(p) >= 4][:3]  # sem LTDA, "comércio" e CPF
+    out: dict[str, str] = {}
+    for r in resultados:
+        url = str(r.get("url") or "") if isinstance(r, dict) else ""
+        reg = fonte(url)
+        if not reg or not alvo or not all(p in chave_texto(f"{url} {r.get('title') or ''}").replace(" ", "") for p in alvo):
+            continue
+        campo = {"cardapio": "cardapio_link", "bio": "link_bio"}.get(reg["tipo"]) or ("instagram" if reg["nome"] == "Instagram" else "")
+        if campo and reg["acesso"] != "proibido" and not re.search(r"/(?:p|reel|explore|stories)/", url):
+            out.setdefault(campo, url[:200])
+    return out
 
 
 def extrair_nota_maps(html: str) -> dict | None:
@@ -800,10 +821,11 @@ def _buscar_nota_ordem(
     guarda: GuardaFonte,
     s: requests.Session,
     ligadas: dict[str, bool],
+    links: dict[str, str] | None = None,
 ) -> dict | None:
     """Ordem: tavily → groq compound → gemini grounding."""
     if ligadas.get("tavily") and guarda.ok("tavily"):
-        ag = buscar_nota_tavily(nome, cidade, guarda, s)
+        ag = buscar_nota_tavily(nome, cidade, guarda, s, links=links)
         if ag:
             return ag
     if ligadas.get("groq_compound") and guarda.ok("groq_compound"):
@@ -1019,6 +1041,7 @@ def enriquecer(
         nome = getattr(row, "fantasia", None) or getattr(row, "razao", None) or ""
         cidade = getattr(row, "municipio_nome", None) or getattr(row, "cidade", None) or ""
         extra: dict = {}
+        achados_link: dict[str, str] = {}
         faixa = 0
         tem_busca = ligadas.get("tavily") or ligadas.get("groq_compound") or ligadas.get("google_gemini")
         if nome and tem_busca:
@@ -1030,7 +1053,8 @@ def enriquecer(
                 fonte_key = "google_gemini"
             stats["buscas"][fonte_key] = stats["buscas"].get(fonte_key, 0) + 1
             consultas += 1
-            ag = _buscar_nota_ordem(str(nome), str(cidade), guarda, s, ligadas)
+            links: dict[str, str] | None = {} if str(getattr(row, "cnae", "") or "")[:3] == "561" else None
+            ag = _buscar_nota_ordem(str(nome), str(cidade), guarda, s, ligadas, links)
             if ag:
                 extra["nota"] = ag["nota"]
                 if ag.get("avaliacoes") is not None:
@@ -1041,6 +1065,8 @@ def enriquecer(
                 faixa = nota_faixa(ag["nota"])
                 fk = ag.get("fonte") or fonte_key
                 stats["achados_por_fonte"][fk] = stats["achados_por_fonte"].get(fk, 0) + 1
+            if links:
+                achados_link = links
             time.sleep(pausa_g)
         if not extra and ligadas["google_maps"] and nome and guarda.ok("google_maps"):
             stats["buscas"]["google_maps"] = stats["buscas"].get("google_maps", 0) + 1
@@ -1069,6 +1095,7 @@ def enriquecer(
             parou = bool(guarda.paradas) and not extra
             marcas.append(estado.marca(cnpj, "D", "achou" if extra else "pendente" if parou else "nao_achou",
                                        "fonte parada: " + ", ".join(sorted(guarda.paradas)) if parou else "", str(extra.get("nota_fonte") or "")))  # fmt: skip
+        extra.update(achados_link)
         if not extra:
             continue
         linhas.append(
@@ -1078,7 +1105,7 @@ def enriquecer(
                 "sancao": False,
                 "divida": False,
                 "nota_faixa": faixa,
-                "redes": False,
+                "redes": "instagram" in extra,
                 "cardapio": False,
                 "extra": json.dumps(extra, ensure_ascii=False),
             }

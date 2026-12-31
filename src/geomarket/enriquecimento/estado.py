@@ -89,3 +89,32 @@ def fila(
     peso = [prioridade(1000.0 if p else 1.0, 3650.0 if d != d else d) for p, d in zip(pedido, dias)]
     ordem = pd.Series(peso, index=candidatos.index)[pode].sort_values(ascending=False, kind="stable")
     return candidatos.loc[ordem.index[:limite]].reset_index(drop=True)
+
+
+def repartir(
+    candidatos: pd.DataFrame, estado: pd.DataFrame, frente: str, limite: int, grupos: pd.Series, principal: str, *, agora: int, pedidos: frozenset[str] | set[str] = frozenset()
+) -> pd.DataFrame:
+    """Metade da fila para o grupo `principal`; o resto em rodízio, uma empresa de cada grupo por vez.
+
+    Quem começa o rodízio muda a cada 6 horas. Vaga que um grupo não usa passa para os outros.
+    """
+    if candidatos.empty or limite <= 0:
+        return candidatos.head(0)
+    k = {"agora": agora, "pedidos": pedidos}
+    pedidas = fila(candidatos[candidatos["cnpj"].isin(pedidos)], estado, frente, limite, **k) if pedidos else candidatos.head(0)
+    livres = candidatos[~candidatos["cnpj"].isin(pedidas["cnpj"])] if len(pedidas) else candidatos
+    filas = {g: fila(d, estado, frente, limite, **k) for g, d in livres.groupby(grupos.reindex(livres.index), sort=True)}
+    vagas = limite - len(pedidas)
+    dele = filas.pop(principal, candidatos.head(0))
+    nomes = sorted(filas)
+    giro = agora // 21600 % len(nomes) if nomes else 0
+    nomes = nomes[giro:] + nomes[:giro]
+    outros = [(i, n) for i in range(max((len(f) for f in filas.values()), default=0)) for n in nomes if i < len(filas[n])]
+    cota = max(vagas - vagas // 2, vagas - len(outros))
+    escolha = [dele.head(cota)]
+    outros = outros[: vagas - len(escolha[0])]
+    linhas = [filas[n].iloc[[i]] for i, n in outros]
+    # Intercala: se o tempo acabar no meio, os dois lados já andaram.
+    pares = [x for a, b in zip([escolha[0].iloc[[i]] for i in range(len(escolha[0]))], linhas) for x in (a, b)] if limite <= 500 else []
+    resto = [escolha[0], *linhas] if not pares else [*pares, escolha[0].iloc[len(linhas):], *linhas[len(escolha[0]):]]
+    return pd.concat([pedidas, *resto]).reset_index(drop=True)

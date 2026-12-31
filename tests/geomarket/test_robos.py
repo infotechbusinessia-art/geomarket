@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from geomarket import cnpj
-from geomarket.enriquecimento import a_lote, b_sites, cota_busca, d_reputacao, deposito, esquema, estado, orquestra
+from geomarket.enriquecimento import a_lote, b_sites, cota_busca, d_reputacao, deposito, esquema, estado, orquestra, rede
 
 CHAVE = bytes(range(32))
 DIA = 86400
@@ -69,6 +69,7 @@ def sem_rede(monkeypatch):
         return esquema.normalizar(pd.DataFrame([linha(c, site=f"https://{c.lower()}.com.br") for c in emp["cnpj"]]))
 
     monkeypatch.setattr(b_sites, "enriquecer_por_email", b)
+    monkeypatch.setattr(orquestra, "Rede", lambda: rede.Rede(resolver=lambda *a: []))
     AGORA[0] = 1_800_000_000
 
 

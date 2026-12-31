@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from geomarket.enriquecimento import b_sites, c_ia, d_reputacao, esquema, orquestra
+from geomarket.enriquecimento import b_sites, c_ia, d_reputacao, esquema, orquestra, rede
 
 
 def test_mesclar_preserva_e_une_extra(tmp_path: Path):
@@ -73,8 +73,8 @@ def test_ia_heuristica_sem_chave(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     assert c_ia.provedor() is None
-    d = c_ia.extrair_do_html("<html>Restaurante de comida italiana com cardápio digital</html>")
-    assert "cozinha" in d or "cardapio" in d
+    d = c_ia.ler_pagina("<html>Restaurante de comida italiana com cardápio digital</html>", "https://exemplo.com.br/")
+    assert d["cozinha"] == "italiana" and "cardapio" not in d
 
 
 def test_enriquecer_sites_baixa_html_e_conta_stats(monkeypatch):
@@ -82,20 +82,23 @@ def test_enriquecer_sites_baixa_html_e_conta_stats(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
 
     class R:
-        ok = True
-        headers = {"content-type": "text/html"}
-        text = "<html>pizzaria italiana cardapio</html>"
+        def __init__(self, url):
+            self.status_code = 404 if url.endswith("robots.txt") else 200
+            self.headers = {"content-type": "text/html"}
+
+        def iter_content(self, n):
+            yield b"<html><title>Pizzaria Sol</title>pizzaria com culin&aacute;ria italiana e cardapio</html>"
 
     class S:
-        def get(self, *a, **k):
-            return R()
+        def get(self, url, **k):
+            return R(url)
 
-        headers: dict = {}
-
-    df = pd.DataFrame([{"cnpj": "11222333000181", "site": "https://exemplo.test"}])
-    out, stats = c_ia.enriquecer_sites(df, {}, limite=5, sessao=S())  # type: ignore[arg-type]
+    df = pd.DataFrame([{"cnpj": "11222333000181", "site": "https://exemplo.test", "cnae": "5611201"}])
+    r = rede.Rede(S(), resolver=lambda h, p: ["93.184.216.34"], dormir=lambda s: None)
+    out, stats = c_ia.enriquecer_sites(df, {}, limite=5, rede=r)
     assert stats["html_baixado"] == 1 and stats["chamadas_ia"] == 0
-    assert len(out) >= 1 or stats["com_extra"] >= 0
+    extra = json.loads(out.iloc[0]["extra"])
+    assert extra["cozinha"] == "italiana" and extra["subtipo"]["id"] == 2 and not out.iloc[0]["cardapio"]
 
 
 def test_c_reusa_html_de_b_e_cai_no_groq(monkeypatch):
@@ -327,5 +330,5 @@ def test_ler_privado_ac_se_houver_pacote_local():
         (t / "privado-AC.indice").write_bytes((root / "indice.bin").read_bytes())
         df = de_privado.ler_uf(t / "privado-AC.bin", t / "privado-AC.indice", versao="2026-11", uf="AC", chave=chave)
         assert len(df) > 1000 and "cnpj" in df.columns and "cnae" in df.columns
-        food = df[(~df["pn"]) & df["cnae"].isin(orquestra.FOOD)]
+        food = df[(~df["pn"]) & df["cnae"].isin(orquestra.atividades())]
         assert len(food) >= 1

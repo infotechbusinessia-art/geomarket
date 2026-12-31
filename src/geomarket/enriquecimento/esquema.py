@@ -27,8 +27,17 @@ def normalizar(df: pd.DataFrame) -> pd.DataFrame:
         out[c] = out[c].fillna(False).astype(bool)
     out["nota_faixa"] = pd.to_numeric(out.get("nota_faixa", 0), errors="coerce").fillna(0).clip(0, 7).astype("int8")
     out["site"] = out["site"].where(out["site"].notna(), None)
+    out["cardapio"] &= ~out["extra"].map(lambda v: _cardapio_falso(_como_dict_extra(v))).astype(bool)
     out["extra"] = out["extra"].map(_extra_json)
     return out[COLUNAS].reset_index(drop=True)
+
+
+def _cardapio_falso(d: Any) -> bool:
+    """Registros antigos: a palavra "menu" na página ou um objeto inteiro virado texto contavam como cardápio."""
+    if not isinstance(d, dict) or "cardapio" not in d or "ficha" in d:
+        return False
+    v = d["cardapio"]
+    return not isinstance(v, str) or v.strip().lower() in ("", "mencionado", "sim", "não", "nao", "true", "false", "spec") or v.lstrip()[:1] in "{["
 
 
 def _extra_json(v: Any) -> str | None:
@@ -38,10 +47,13 @@ def _extra_json(v: Any) -> str | None:
         if not v.strip():
             return None
         try:
-            json.loads(v)
-            return v
+            d = json.loads(v)
         except json.JSONDecodeError:
             return json.dumps({"alerta": v[:200]}, ensure_ascii=False)
+        if not _cardapio_falso(d):
+            return v
+        d.pop("cardapio")
+        return json.dumps(d, ensure_ascii=False) if d else None
     if isinstance(v, dict):
         limpo = {k: x for k, x in v.items() if x not in (None, "", [])}
         return json.dumps(limpo, ensure_ascii=False) if limpo else None
@@ -69,6 +81,8 @@ def mesclar_linhas(base: pd.DataFrame, novo: pd.DataFrame) -> pd.DataFrame:
                 idx.at[c, col] = val
             elif col != "site" and col != "nota_faixa" and bool(val):
                 idx.at[c, col] = True
+        if "ficha" in _como_dict_extra(row["extra"]):  # o site foi relido: vale o que ele diz agora
+            idx.at[c, "cardapio"] = bool(row["cardapio"])
         idx.at[c, "extra"] = _juntar_extra(idx.at[c, "extra"], row["extra"])
     return normalizar(idx.reset_index())
 
@@ -109,5 +123,8 @@ def _como_dict_extra(v: Any) -> dict:
 
 def _juntar_extra(a: Any, b: Any) -> str | None:
     da, db = _como_dict_extra(a), _como_dict_extra(b)
+    if "ficha" in db:
+        for k in ("cardapio", "produtos", "preco"):
+            da.pop(k, None)
     da.update({k: v for k, v in db.items() if v not in (None, "")})
     return json.dumps(da, ensure_ascii=False) if da else None

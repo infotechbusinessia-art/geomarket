@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 import requests
 
-from geomarket.enriquecimento import a_lote, b_sites, c_ia, d_reputacao, esquema, estado, ia, orquestra
+from geomarket.enriquecimento import a_lote, b_sites, c_ia, d_reputacao, esquema, estado, ia, orquestra, rede
 
 GEM, GROQ = "googleapis.com", "api.groq.com"
 OK = {"cozinha": "brasileira"}
@@ -229,6 +229,7 @@ def test_a_e_b_ficam_salvos_em_qualquer_pane(tmp_path, monkeypatch, nome):
         return esquema.normalizar(pd.DataFrame([{"cnpj": c, "site": "https://a.com.br", "sancao": False, "divida": False, "nota_faixa": 0, "redes": False, "cardapio": False, "extra": None} for c in emp["cnpj"]]))  # fmt: skip
 
     monkeypatch.setattr(b_sites, "enriquecer_por_email", b)
+    monkeypatch.setattr(orquestra, "Rede", lambda: rede.Rede(resolver=lambda *a: []))
     monkeypatch.setattr(a_lote, "_cnpjs_transparencia", lambda *a: set())
     monkeypatch.setattr(c_ia, "nova_ia", lambda sessao=None, partes=1: m.ia(partes=partes))
     # Frente D: as mesmas panes na busca com IA.
