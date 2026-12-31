@@ -67,7 +67,7 @@ Linhas é o que o navegador lê (anônimo); reservado é o arquivo cifrado com o
 | Bairros e setores por município (`m/`) | 440 | 61 |
 | Etiquetas para reconhecer clientes (`t/`) | 44 | 59 |
 | Índices, estados e listas | 2.350 | 17 |
-| **Total** | **7.868** | **1.441** |
+| **Total** | **7.890** | **1.441** |
 
 O maior arquivo tem 2 MB (limite do Workers grátis: 25 MiB por arquivo e 20 mil arquivos por versão). Ou seja: o Brasil
 inteiro cabe nos arquivos do próprio deploy. Mesmo assim, em produção os contatos ficam melhor no repositório privado do

@@ -625,7 +625,7 @@ main > * > .abertura-dentro,
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 4px 10px;
   color: var(--texto);
 }
 .pagina {
@@ -1170,6 +1170,11 @@ main > * > .abertura-dentro,
   min-width: 0;
   font-size: 0.9375rem;
   line-height: 1.4;
+}
+.itens a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 .itens + .acoes {
   margin-top: 16px;

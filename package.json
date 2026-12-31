@@ -10,7 +10,6 @@
     "dev:api": "pnpm --filter @infotech/api dev",
     "dev:web": "pnpm --filter @infotech/web dev",
     "e2e": "pnpm --filter @infotech/web e2e",
-    "metrics": "PYTHONPATH=. python3 scripts/gerar_metricas_admin.py --version 2026-11-real",
     "pack:deploy": "python3 scripts/build_deploy_package.py"
   },
   "engines": {

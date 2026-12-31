@@ -16,9 +16,10 @@ Atualizado continuamente. Status: **feito** / **parcial** / **falta**.
 | Item | Status | Nota |
 |------|--------|------|
 | Worker: prévia, compra, dedupe, listas, login, admin API | feito | Commit `b86ca35` |
-| 3.1–3.13 Leaflet + PMTiles Brasil | parcial | Pintura de áreas corrigida; e2e e screenshots em andamento |
-| 4.1–4.16 Portal mobile-first sobre dados BR | parcial | Páginas e SEO estático gerados; e2e antigo ainda a reescrever |
-| Relatório fase 2 + screenshots | falta | `docs/FASE-2-…` |
+| 3.1–3.13 Leaflet + PMTiles Brasil | feito | Pintura de áreas, bolhas, pontos; e2e 28/28 |
+| 4.1–4.16 Portal mobile-first sobre dados BR | feito | SEO 8.547 páginas; relatório `docs/FASE-2-MAPA-PORTAL.md` |
+| Relatório fase 2 + screenshots | feito | `/opt/cursor/artifacts/fase2-e2e/` |
+| 3.14 Valhalla | falta | Marcado “depois” |
 
 ## Fase 3 — Enriquecimento
 
