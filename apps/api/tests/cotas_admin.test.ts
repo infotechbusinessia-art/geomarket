@@ -1,7 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { soCitaNumerosDe } from "../src/consultor.js";
-import { parseNeuronsFromAnalytics } from "../src/quotas/accountUsage.js";
-import { CODIGO_ADMIN, EMAIL_ADMIN, item, montar, pedido } from "./apoio.js";
+import { contaAcimaDoCorte, parseNeuronsFromAnalytics } from "../src/quotas/accountUsage.js";
+import {
+  COTAS_DEFAULT,
+  limparCacheCotas,
+  validarCotasConfig,
+} from "../src/quotas/config.js";
+import { CODIGO_ADMIN, EMAIL_ADMIN, criarKv, item, montar, pedido } from "./apoio.js";
+
+beforeEach(() => limparCacheCotas());
 
 const PERGUNTA = {
   mensagem: "Quantos restaurantes tem em Campinas?",
@@ -58,14 +65,17 @@ describe("consultor", () => {
     expect(AI.run).toHaveBeenCalledTimes(5);
   });
 
-  it("para no teto de 15% e, com analytics, nos 70% da conta", async () => {
+  it("para no teto próprio (default 60%) e, com analytics, no corte da conta (95%)", async () => {
     const AI = ia("Resposta.");
     const a = montar({ AI });
-    a.banco.sql.exec("INSERT INTO uso_dia (dia, neurons) VALUES (date('now'), 1490)");
+    // 60% de 10_000 = 6000
+    a.banco.sql.exec("INSERT INTO uso_dia (dia, neurons) VALUES (date('now'), 5990)");
     expect((await a.cliente("/v1/ia/mensagens", PERGUNTA)).json.motivo).toBe("geomarket_cap");
-    expect(a.banco.sql.prepare("SELECT neurons FROM uso_dia").get()).toEqual({ neurons: 1490 });
-    const b = montar({ AI, MOCK_ACCOUNT_AI_NEURONS: "7000" });
-    expect((await b.cliente("/v1/ia/mensagens", PERGUNTA)).json.motivo).toBe("account_soft_limit");
+    expect(a.banco.sql.prepare("SELECT neurons FROM uso_dia").get()).toEqual({ neurons: 5990 });
+    const b = montar({ AI, MOCK_ACCOUNT_AI_NEURONS: "9500" });
+    const r = await b.cliente("/v1/ia/mensagens", PERGUNTA);
+    expect(r.status).toBe(503);
+    expect(r.json.motivo).toBe("corte_conta");
     expect(AI.run).not.toHaveBeenCalled();
   });
 
@@ -81,10 +91,11 @@ describe("consultor", () => {
 
 describe("travas de cota e de abuso", () => {
   it.each([
-    ["requisicoes", 20_000],
-    ["d1_lidas", 1_000_000],
-    ["d1_gravadas", 20_000],
-  ])("%s no teto de 20%% responde 429", async (coluna, teto) => {
+    // default servicos_pct=60 → 60% das cotas Free
+    ["requisicoes", 60_000],
+    ["d1_lidas", 3_000_000],
+    ["d1_gravadas", 60_000],
+  ])("%s no teto de 60%% (default) responde 429", async (coluna, teto) => {
     const { cliente, banco } = montar();
     banco.sql.exec(`INSERT INTO uso_dia (dia, ${coluna}) VALUES (date('now'), ${teto - 1})`);
     expect((await cliente("/v1/pacotes")).status).toBe(200);
@@ -213,7 +224,8 @@ describe("robôs", () => {
     await cliente("/api/robos/progresso", { ...p, estado: "erro", detalhe: "sem rede" }, cabecalho);
     const { json } = await cliente("/api/admin/painel");
     expect(json.robos).toMatchObject([{ frente: "B", uf: "SP", estado: "erro", feitos: 40 }]);
-    expect(json.robos[0].ultimo_sucesso).toBeNull();
+    // COALESCE: erro com ultimo_sucesso null preserva o sucesso anterior (rodando com feitos).
+    expect(json.robos[0].ultimo_sucesso).toBeGreaterThan(0);
     const resumo = await cliente("/api/robos/resumo", {}, cabecalho);
     expect(resumo.json.enviado).toBe(false);
     expect(resumo.json.texto).toContain("B SP (sem rede)");
@@ -245,5 +257,92 @@ describe("robôs", () => {
     expect(json.robos).toEqual(
       expect.arrayContaining([expect.objectContaining({ frente: "D", uf: "AC", estado: "quebrada", ultimo_sucesso: null })]),
     );
+  });
+});
+
+describe("config de cotas (KV + corte da conta)", () => {
+  it("default seguro é 60/60/95", () => {
+    expect(validarCotasConfig(null)).toMatchObject({ ...COTAS_DEFAULT, fonte: "default" });
+    expect(validarCotasConfig({})).toMatchObject({ ...COTAS_DEFAULT, fonte: "default" });
+  });
+
+  it("KV 80% é aceito; 95% no teto próprio é clampado a 80", () => {
+    const ok = validarCotasConfig({ workers_ai_pct: 80, servicos_pct: 80, corte_conta_pct: 95 });
+    expect(ok).toMatchObject({ workers_ai_pct: 80, servicos_pct: 80, corte_conta_pct: 95, fonte: "kv", clamped: false });
+    const alto = validarCotasConfig({ workers_ai_pct: 95, servicos_pct: 90, corte_conta_pct: 95 });
+    expect(alto.workers_ai_pct).toBe(80);
+    expect(alto.servicos_pct).toBe(80);
+    expect(alto.clamped).toBe(true);
+    expect(alto.fonte).toBe("kv");
+  });
+
+  it("GET/PUT /api/admin/cotas grava no KV e audita", async () => {
+    // Analytics mock ok (baixo uso) para o teto KV 80% valer sem fail-safe.
+    const { cliente, banco, kv } = montar({ MOCK_ACCOUNT_AI_NEURONS: "100" });
+    expect((await cliente("/api/admin/cotas")).status).toBe(401);
+    await cliente("/api/admin/entrar", { email: EMAIL_ADMIN, codigo: CODIGO_ADMIN });
+    const get = await cliente("/api/admin/cotas");
+    expect(get.json).toMatchObject({ workers_ai_pct: 60, servicos_pct: 60, corte_conta_pct: 95 });
+    const put = await cliente.put("/api/admin/cotas", {
+      workers_ai_pct: 80,
+      servicos_pct: 70,
+      corte_conta_pct: 95,
+    });
+    expect(put.status).toBe(200);
+    expect(put.json).toMatchObject({ workers_ai_pct: 80, servicos_pct: 70, fonte: "kv" });
+    expect(JSON.parse((await kv!.get("config:cotas")) as string)).toEqual({
+      workers_ai_pct: 80,
+      servicos_pct: 70,
+      corte_conta_pct: 95,
+    });
+    const aud = banco.sql.prepare("SELECT acao, de, para, por FROM admin_auditoria").get() as {
+      acao: string;
+      de: string;
+      para: string;
+      por: string;
+    };
+    expect(aud.acao).toBe("cotas");
+    expect(aud.por).toBe(EMAIL_ADMIN);
+    expect(JSON.parse(aud.para).workers_ai_pct).toBe(80);
+    limparCacheCotas();
+    const painel = await cliente("/api/admin/painel");
+    expect(painel.json.cotas_config.workers_ai_pct).toBe(80);
+    expect(painel.json.cotas.find((c: { recurso: string }) => c.recurso === "ai_neurons").teto).toBe(8000);
+  });
+
+  it("corte 95% da conta dispara 503; analytics indisponível → fail-safe e alerta", async () => {
+    expect(
+      contaAcimaDoCorte(
+        {
+          ok: true,
+          fetchedAt: 1,
+          source: "mock",
+          recursos: { ai_neurons: 9500 },
+        },
+        95,
+      ).ativo,
+    ).toBe(true);
+
+    const AI = ia("Resposta.");
+    const semAnalytics = montar({ AI, MOCK_ACCOUNT_AI_NEURONS: "unavailable" });
+    await semAnalytics.cliente("/api/admin/entrar", { email: EMAIL_ADMIN, codigo: CODIGO_ADMIN });
+    // Com fail-safe, teto próprio efetivo ≤ 60% mesmo se KV pedir 80
+    await semAnalytics.cliente.put("/api/admin/cotas", {
+      workers_ai_pct: 80,
+      servicos_pct: 80,
+      corte_conta_pct: 95,
+    });
+    limparCacheCotas();
+    const painel = await semAnalytics.cliente("/api/admin/painel");
+    expect(painel.json.corte_conta.disponivel).toBe(false);
+    expect(painel.json.corte_conta.alerta).toBe("corte da conta indisponível");
+    expect(painel.json.ia.alerta).toBe("corte da conta indisponível");
+    // Cap efetivo no snapshot com fail-safe: 60% → 6000 (não 8000)
+    expect(painel.json.cotas.find((c: { recurso: string }) => c.recurso === "ai_neurons").teto).toBe(6000);
+
+    const comCorte = montar({ AI, MOCK_ACCOUNT_AI_NEURONS: "9600" });
+    const r = await comCorte.cliente("/v1/ia/mensagens", PERGUNTA);
+    expect(r.status).toBe(503);
+    expect(r.json.motivo).toBe("corte_conta");
   });
 });

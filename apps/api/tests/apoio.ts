@@ -67,11 +67,36 @@ export function criarBanco(): Banco & { sql: DatabaseSync } {
 export const CODIGO_ADMIN = "ABCDE-FGHJK-MNPQR-STUVW";
 export const EMAIL_ADMIN = "infotech.business.ia@gmail.com";
 
+/** KV em memória para testes (binding geomarket-kv). */
+export function criarKv(inicial: Record<string, string> = {}) {
+  const map = new Map<string, string>(Object.entries(inicial));
+  return {
+    map,
+    async get(key: string, type?: "text" | "json") {
+      const v = map.get(key) ?? null;
+      if (v == null) return null;
+      if (type === "json") {
+        try {
+          return JSON.parse(v);
+        } catch {
+          return null;
+        }
+      }
+      return v;
+    },
+    async put(key: string, value: string) {
+      map.set(key, value);
+    },
+  };
+}
+
 export function montar(extra: Partial<Env> = {}) {
   const banco = criarBanco();
+  const kv = criarKv();
   const env: Env = {
     DB: banco,
     ASSETS: arquivos,
+    KV: kv,
     ENVIRONMENT: "production",
     MOCK_WEBHOOK_SECRET: "segredo-de-teste",
     GEOMARKET_DATA_KEY: CHAVE,
@@ -80,19 +105,27 @@ export function montar(extra: Partial<Env> = {}) {
     PUBLIC_RATE_LIMIT_PER_MIN: "1000",
     ...extra,
   };
+  if (extra.KV === undefined) env.KV = kv;
   const app = criarApp({ limite: new LimitePorMinuto() });
 
   /** Um navegador: guarda os cookies que recebe. */
   const navegador = () => {
     const cookies = new Map<string, string>();
-    return async (caminho: string, corpo?: unknown, headers: Record<string, string> = {}) => {
+    const pedir = async (
+      caminho: string,
+      corpo?: unknown,
+      headers: Record<string, string> = {},
+      metodo?: string,
+    ) => {
+      const method = metodo ?? (corpo === undefined ? "GET" : "POST");
       const r = await app.request(
         `https://geomarket.teste${caminho}`,
         {
-          method: corpo === undefined ? "GET" : "POST",
+          method,
           headers: {
             cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join("; "),
             "sec-fetch-site": "same-origin",
+            ...(corpo !== undefined ? { "content-type": "application/json" } : {}),
             ...headers,
           },
           body: corpo === undefined ? undefined : JSON.stringify(corpo),
@@ -107,8 +140,12 @@ export function montar(extra: Partial<Env> = {}) {
       const json = r.headers.get("content-type")?.includes("json") ? JSON.parse(texto) : null;
       return { status: r.status, json, texto, resposta: r };
     };
+    return Object.assign(pedir, {
+      put: (caminho: string, corpo: unknown, headers: Record<string, string> = {}) =>
+        pedir(caminho, corpo, headers, "PUT"),
+    });
   };
-  return { banco, env, app, navegador, cliente: navegador() };
+  return { banco, env, app, navegador, cliente: navegador(), kv };
 }
 
 /** Um item do carrinho: linhas de uma UF em um nível. */

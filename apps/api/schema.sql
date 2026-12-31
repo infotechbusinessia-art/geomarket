@@ -237,3 +237,13 @@ CREATE TABLE IF NOT EXISTS controle (
   por TEXT NOT NULL,
   em INTEGER NOT NULL
 );
+
+-- Auditoria de mudanças sensíveis (ex.: PUT /api/admin/cotas).
+CREATE TABLE IF NOT EXISTS admin_auditoria (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  em INTEGER NOT NULL,
+  por TEXT NOT NULL,
+  acao TEXT NOT NULL,
+  de TEXT,
+  para TEXT
+);

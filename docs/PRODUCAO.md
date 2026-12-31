@@ -46,7 +46,7 @@ Vars: `ADMIN_EMAILS=infotech.business.ia@gmail.com`, `PAYMENT_PROVIDER=mock`, `G
 
 ## Cotas (fail-closed)
 
-Contadores próprios: ≤ 20% da cota grátis (IA ≤ 15%). Trava de 70% da **conta inteira** fica desligada sem token de Account Analytics — documentado no admin.
+Contadores próprios: tetos em KV `config:cotas` (default temporário 60/60, máx. próprio 80; InvestX ≥ 20%). Corte da **conta inteira** em `corte_conta_pct` (default 95%) com `CF_ANALYTICS_TOKEN`; sem token → fail-safe 60% + alerta no admin.
 
 ## Deploy
 

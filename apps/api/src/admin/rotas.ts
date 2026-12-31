@@ -6,6 +6,15 @@ import { temEmail } from "../conta/email.js";
 import { chaveValida, gravarControle } from "../controle.js";
 import { brasil } from "../dados/pacote.js";
 import type { AccountUsageClient } from "../quotas/accountUsage.js";
+import { credenciaisAnalytics } from "../quotas/accountUsage.js";
+import {
+  COTAS_DEFAULT,
+  gravarCotasConfig,
+  lerCotasConfig,
+  limparCacheCotas,
+  validarCotasConfig,
+  type CotasConfig,
+} from "../quotas/config.js";
 import { neuronsSimulados } from "../rotas/consultor.js";
 import { agora } from "../visitante.js";
 import { entrar, exigirAdmin, pedirCodigo, sair } from "./auth.js";
@@ -17,12 +26,30 @@ export async function painelDe(c: Contexto, usage: AccountUsageClient): Promise<
   const uf = c.req.query("uf") || null;
   if (setor && !/^\d{2}$/.test(setor)) throw new ErroDeUso(400, "Setor não encontrado.");
   if (uf && !(await brasil(c.env)).ufs[uf]) throw new ErroDeUso(400, "Estado não encontrado.");
+  const cred = credenciaisAnalytics(c.env);
   const conta = await usage.getAccountAiUsage({
-    accountId: c.env.CF_ACCOUNT_ID,
-    apiToken: c.env.CF_API_TOKEN,
+    accountId: cred.accountId,
+    apiToken: cred.apiToken,
     mockNeurons: neuronsSimulados(c.env),
   });
-  return montarPainel(c.env, c.get("db"), conta, { dias: [7, 30, 90].includes(dias) ? dias : 30, setor, uf });
+  return montarPainel(c.env, c.get("db"), conta, usage, { dias: [7, 30, 90].includes(dias) ? dias : 30, setor, uf });
+}
+
+async function registrarAuditoria(
+  db: ReturnType<Contexto["get"]>,
+  por: string,
+  acao: string,
+  de: unknown,
+  para: unknown,
+) {
+  try {
+    await db
+      .prepare("INSERT INTO admin_auditoria (em, por, acao, de, para) VALUES (?, ?, ?, ?, ?)")
+      .bind(agora(), por, acao, JSON.stringify(de), JSON.stringify(para))
+      .all();
+  } catch {
+    // Schema antigo sem a tabela: não bloqueia a mudança de cotas.
+  }
 }
 
 export function criarAdmin(usage: AccountUsageClient) {
@@ -47,6 +74,48 @@ export function criarAdmin(usage: AccountUsageClient) {
     })
     .get("/api/admin/painel", async (c) => c.json(await painelDe(c, usage)))
     .get("/api/admin/resumo", async (c) => c.json({ texto: resumoDoDia(await painelDe(c, usage)) }))
+    .get("/api/admin/cotas", async (c) => {
+      const cfg = await lerCotasConfig(c.env.KV, { force: true });
+      return c.json({
+        ...cfg,
+        defaults: COTAS_DEFAULT,
+        max_proprio_pct: 80,
+        nota: "Temporário: default 60% até a InvestX publicar o próprio limite de 20%. Teto permanente do Geo Market: 80%.",
+      });
+    })
+    .put("/api/admin/cotas", async (c) => {
+      if (!c.env.KV) throw new ErroDeUso(503, "KV geomarket-kv não configurado neste Worker.");
+      const body = await c.req.json<Partial<CotasConfig>>();
+      const antes = await lerCotasConfig(c.env.KV, { force: true });
+      const candidato = validarCotasConfig({
+        workers_ai_pct: body.workers_ai_pct ?? antes.workers_ai_pct,
+        servicos_pct: body.servicos_pct ?? antes.servicos_pct,
+        corte_conta_pct: body.corte_conta_pct ?? antes.corte_conta_pct,
+      });
+      const por = await exigirAdmin(c);
+      const depois = await gravarCotasConfig(c.env.KV, candidato);
+      limparCacheCotas();
+      await registrarAuditoria(
+        c.get("db"),
+        por,
+        "cotas",
+        {
+          workers_ai_pct: antes.workers_ai_pct,
+          servicos_pct: antes.servicos_pct,
+          corte_conta_pct: antes.corte_conta_pct,
+        },
+        {
+          workers_ai_pct: depois.workers_ai_pct,
+          servicos_pct: depois.servicos_pct,
+          corte_conta_pct: depois.corte_conta_pct,
+        },
+      );
+      return c.json({
+        ...depois,
+        defaults: COTAS_DEFAULT,
+        max_proprio_pct: 80,
+      });
+    })
     /** Botões: nenhum apaga dado. Pausar vale no próximo lote do robô; reprocessar é atendido na próxima execução. */
     .post("/api/admin/controle", async (c) => {
       const { chave, valor } = await c.req.json<{ chave?: unknown; valor?: unknown }>();

@@ -18,6 +18,11 @@ binding = "DB"
 database_name = "geomarket-db-staging"
 database_id = "00000000-0000-0000-0000-000000000000"
 
+[[kv_namespaces]]
+binding = "KV"
+id = "00000000-0000-0000-0000-000000000001"
+preview_id = "00000000-0000-0000-0000-000000000001"
+
 [ai]
 binding = "AI"
 
@@ -25,5 +30,4 @@ binding = "AI"
 ENVIRONMENT = "staging"
 PAYMENT_PROVIDER = "mock"
 ADMIN_EMAILS = "infotech.business.ia@gmail.com"
-GEOMARKET_AI_FRAC = "0.15"
 PUBLIC_RATE_LIMIT_PER_MIN = "60"

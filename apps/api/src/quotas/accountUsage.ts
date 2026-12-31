@@ -1,7 +1,10 @@
 /**
- * Consulta uso total de Workers AI da conta (Cloudflare Analytics API)
- * com cache curto. Sem token de analytics, a trava de 70% da conta fica desligada.
+ * Uso total da conta Cloudflare (Account Analytics) — cache 5 min.
+ * Secret: CF_ANALYTICS_TOKEN (Account Analytics Read) + CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID.
+ * Sem token ou com falha: ok=false → fail-safe no teto próprio (não ignora silenciosamente).
  */
+
+import { FREE_DAILY, type QuotaResource } from "@infotech/core";
 
 export type AccountAiUsage = {
   ok: boolean;
@@ -11,11 +14,26 @@ export type AccountAiUsage = {
   error?: string;
 };
 
-type CacheEntry = { at: number; value: AccountAiUsage };
+/** Uso agregado da conta no dia (UTC), por recurso Free de referência. */
+export type AccountDayUsage = {
+  ok: boolean;
+  fetchedAt: number;
+  source: "api" | "cache" | "unavailable" | "mock";
+  error?: string;
+  /** null = não medido */
+  recursos: Partial<Record<QuotaResource, number | null>>;
+};
 
-const DEFAULT_CACHE_MS = 60_000;
+type CacheEntry = { at: number; value: AccountDayUsage };
 
-export type UsageFetcher = (accountId: string, token: string) => Promise<AccountAiUsage>;
+/** 5 min — sem polling mais frequente que 15 min via cron (não há cron). */
+const DEFAULT_CACHE_MS = 5 * 60_000;
+
+export type AccountUsageFetcher = (accountId: string, token: string) => Promise<AccountDayUsage>;
+
+function agoraIsoDia(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 /** Extrai neurons do payload GraphQL/REST da Cloudflare (formato resiliente). */
 export function parseNeuronsFromAnalytics(payload: unknown): number | null {
@@ -42,17 +60,96 @@ export function parseNeuronsFromAnalytics(payload: unknown): number | null {
   return null;
 }
 
+function somarGrupos(
+  groups: Array<Record<string, unknown>> | undefined,
+  campos: string[],
+): number | null {
+  if (!Array.isArray(groups) || !groups.length) return null;
+  let sum = 0;
+  let ok = false;
+  for (const g of groups) {
+    const s = (g.sum as Record<string, unknown> | undefined) ?? g;
+    for (const c of campos) {
+      const n = Number(s?.[c] ?? 0);
+      if (Number.isFinite(n) && n > 0) {
+        sum += n;
+        ok = true;
+      }
+    }
+  }
+  return ok ? sum : groups.length ? 0 : null;
+}
+
+/** Interpreta o JSON GraphQL em contagens por recurso. */
+export function parseAccountDayFromAnalytics(payload: unknown): Partial<Record<QuotaResource, number | null>> {
+  const out: Partial<Record<QuotaResource, number | null>> = {
+    ai_neurons: parseNeuronsFromAnalytics(payload),
+  };
+  if (payload == null || typeof payload !== "object") return out;
+  const data = (payload as Record<string, unknown>).data as Record<string, unknown> | undefined;
+  const viewer = data?.viewer as Record<string, unknown> | undefined;
+  const accounts = viewer?.accounts as Array<Record<string, unknown>> | undefined;
+  const a = accounts?.[0];
+  if (!a) return out;
+
+  out.workers_requests = somarGrupos(
+    a.workersInvocationsAdaptive as Array<Record<string, unknown>> | undefined,
+    ["requests", "sum"],
+  );
+  // Algumas contas expõem requests em sum.requests
+  if (out.workers_requests == null) {
+    out.workers_requests = somarGrupos(
+      a.workersInvocationsAdaptive as Array<Record<string, unknown>> | undefined,
+      ["requests"],
+    );
+  }
+
+  const kv = somarGrupos(a.kvOperationsAdaptiveGroups as Array<Record<string, unknown>> | undefined, [
+    "requests",
+    "readRequests",
+    "writeRequests",
+  ]);
+  out.kv_reads = kv;
+  out.kv_writes = kv;
+
+  const d1 = a.d1AnalyticsAdaptiveGroups as Array<Record<string, unknown>> | undefined;
+  out.d1_reads = somarGrupos(d1, ["rowsRead", "readQueries"]);
+  out.d1_writes = somarGrupos(d1, ["rowsWritten", "writeQueries"]);
+
+  return out;
+}
+
+/**
+ * true se algum recurso medido da conta ≥ corte_pct da cota Free diária.
+ * Recursos não medidos (null) são ignorados.
+ */
+export function contaAcimaDoCorte(
+  uso: AccountDayUsage,
+  cortePct: number,
+): { ativo: boolean; recurso?: QuotaResource; usado?: number; teto?: number } {
+  if (!uso.ok) return { ativo: false };
+  const frac = Math.min(99, Math.max(50, cortePct)) / 100;
+  for (const [recurso, usado] of Object.entries(uso.recursos) as Array<[QuotaResource, number | null | undefined]>) {
+    if (usado == null || !Number.isFinite(usado)) continue;
+    const free = FREE_DAILY[recurso];
+    if (!free) continue;
+    const teto = Math.floor(free * frac);
+    if (usado >= teto) return { ativo: true, recurso, usado, teto };
+  }
+  return { ativo: false };
+}
+
 export function createAccountUsageClient(opts?: {
   cacheMs?: number;
-  fetcher?: UsageFetcher;
+  fetcher?: AccountUsageFetcher;
   now?: () => number;
 }) {
   const cacheMs = opts?.cacheMs ?? DEFAULT_CACHE_MS;
   const now = opts?.now ?? (() => Date.now());
   let cache: CacheEntry | null = null;
 
-  const defaultFetcher: UsageFetcher = async (accountId, token) => {
-    const today = new Date().toISOString().slice(0, 10);
+  const defaultFetcher: AccountUsageFetcher = async (accountId, token) => {
+    const today = agoraIsoDia();
     const query = `query {
       viewer {
         accounts(filter: { accountTag: "${accountId}" }) {
@@ -60,6 +157,18 @@ export function createAccountUsageClient(opts?: {
             limit: 1000
             filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z" }
           ) { sum { neurons } }
+          workersInvocationsAdaptive(
+            limit: 1000
+            filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z" }
+          ) { sum { requests } }
+          kvOperationsAdaptiveGroups(
+            limit: 1000
+            filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z" }
+          ) { sum { requests } }
+          d1AnalyticsAdaptiveGroups(
+            limit: 1000
+            filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z" }
+          ) { sum { rowsRead rowsWritten } }
         }
       }
     }`;
@@ -74,63 +183,90 @@ export function createAccountUsageClient(opts?: {
     if (!res.ok) {
       return {
         ok: false,
-        neuronsUsed: null,
         fetchedAt: now(),
         source: "unavailable",
         error: `HTTP ${res.status}`,
+        recursos: {},
       };
     }
     const json = await res.json();
-    const neurons = parseNeuronsFromAnalytics(json);
-    if (neurons === null) {
+    const recursos = parseAccountDayFromAnalytics(json);
+    // Exige pelo menos neurons ou requests para considerar ok.
+    const temSinal =
+      recursos.ai_neurons != null ||
+      recursos.workers_requests != null ||
+      recursos.d1_reads != null ||
+      recursos.kv_reads != null;
+    if (!temSinal) {
       return {
         ok: false,
-        neuronsUsed: null,
         fetchedAt: now(),
         source: "unavailable",
-        error: "payload sem neurons",
+        error: "payload sem métricas de conta",
+        recursos,
       };
     }
-    return { ok: true, neuronsUsed: neurons, fetchedAt: now(), source: "api" };
+    return { ok: true, fetchedAt: now(), source: "api", recursos };
   };
 
   const fetcher = opts?.fetcher ?? defaultFetcher;
 
+  function paraAi(u: AccountDayUsage): AccountAiUsage {
+    return {
+      ok: u.ok,
+      neuronsUsed: u.recursos.ai_neurons ?? null,
+      fetchedAt: u.fetchedAt,
+      source: u.source,
+      error: u.error,
+    };
+  }
+
   return {
-    async getAccountAiUsage(input: {
+    async getAccountDayUsage(input: {
       accountId?: string;
       apiToken?: string;
-      /** Em testes / local sem token: força mock com valor conhecido */
+      mock?: AccountDayUsage | null;
       mockNeurons?: number | null;
       forceRefresh?: boolean;
-    }): Promise<AccountAiUsage> {
+    }): Promise<AccountDayUsage> {
+      if (input.mock !== undefined) {
+        const value: AccountDayUsage =
+          input.mock === null
+            ? {
+                ok: false,
+                fetchedAt: now(),
+                source: "unavailable",
+                error: "mock unavailable",
+                recursos: {},
+              }
+            : input.mock;
+        cache = { at: now(), value };
+        return value;
+      }
+
       if (input.mockNeurons !== undefined) {
-        const value: AccountAiUsage = {
+        const value: AccountDayUsage = {
           ok: input.mockNeurons !== null,
-          neuronsUsed: input.mockNeurons,
           fetchedAt: now(),
           source: input.mockNeurons === null ? "unavailable" : "mock",
           error: input.mockNeurons === null ? "mock unavailable" : undefined,
+          recursos: { ai_neurons: input.mockNeurons },
         };
         cache = { at: now(), value };
         return value;
       }
 
-      if (
-        !input.forceRefresh &&
-        cache &&
-        now() - cache.at < cacheMs
-      ) {
+      if (!input.forceRefresh && cache && now() - cache.at < cacheMs) {
         return { ...cache.value, source: cache.value.ok ? "cache" : cache.value.source };
       }
 
       if (!input.accountId || !input.apiToken) {
-        const value: AccountAiUsage = {
+        const value: AccountDayUsage = {
           ok: false,
-          neuronsUsed: null,
           fetchedAt: now(),
           source: "unavailable",
-          error: "sem token de analytics",
+          error: "corte da conta indisponível",
+          recursos: {},
         };
         cache = { at: now(), value };
         return value;
@@ -138,20 +274,34 @@ export function createAccountUsageClient(opts?: {
 
       try {
         const value = await fetcher(input.accountId, input.apiToken);
+        if (!value.ok && !value.error) value.error = "corte da conta indisponível";
         cache = { at: now(), value };
         return value;
       } catch (err) {
-        const value: AccountAiUsage = {
+        const value: AccountDayUsage = {
           ok: false,
-          neuronsUsed: null,
           fetchedAt: now(),
           source: "unavailable",
-          error: (err as Error).message,
+          error: "corte da conta indisponível",
+          recursos: {},
         };
+        // Não logar token nem corpo; só tipo do erro em fonte interna.
+        void err;
         cache = { at: now(), value };
         return value;
       }
     },
+
+    async getAccountAiUsage(input: {
+      accountId?: string;
+      apiToken?: string;
+      mockNeurons?: number | null;
+      forceRefresh?: boolean;
+    }): Promise<AccountAiUsage> {
+      const day = await this.getAccountDayUsage(input);
+      return paraAi(day);
+    },
+
     clearCache() {
       cache = null;
     },
@@ -159,3 +309,17 @@ export function createAccountUsageClient(opts?: {
 }
 
 export type AccountUsageClient = ReturnType<typeof createAccountUsageClient>;
+
+/** Resolve account id / token a partir do Env (novos nomes + legado). */
+export function credenciaisAnalytics(env: {
+  CF_ANALYTICS_TOKEN?: string;
+  CF_API_TOKEN?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CF_ACCOUNT_ID?: string;
+}): { accountId?: string; apiToken?: string } {
+  return {
+    accountId: env.CLOUDFLARE_ACCOUNT_ID || env.CF_ACCOUNT_ID,
+    // Preferir token só de Analytics Read; CF_API_TOKEN legado ainda aceito.
+    apiToken: env.CF_ANALYTICS_TOKEN || env.CF_API_TOKEN,
+  };
+}

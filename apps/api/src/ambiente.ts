@@ -2,10 +2,18 @@ import type { Context } from "hono";
 import type { BancoMedido } from "./db/medido.js";
 import type { Banco } from "./db/types.js";
 
+/** KV opcional (geomarket-kv) para config:cotas em runtime. */
+export type KvBinding = {
+  get(key: string, type?: "text" | "json"): Promise<string | null | unknown>;
+  put(key: string, value: string): Promise<void>;
+};
+
 /** Variáveis e recursos do Worker. Nenhum segredo daqui pode ir para log ou resposta. */
 export type Env = {
   DB: Banco;
   ASSETS: { fetch(url: string): Promise<Response> };
+  /** Binding KV `geomarket-kv` — chave `config:cotas`. */
+  KV?: KvBinding;
   AI?: { run(modelo: string, entrada: unknown): Promise<unknown> };
   ENVIRONMENT?: string;
   PAYMENT_PROVIDER?: string;
@@ -14,10 +22,18 @@ export type Env = {
   /** Código de acesso do /admin gerado no deploy; vale um login. */
   ADMIN_BOOTSTRAP_CODE?: string;
   CF_ACCOUNT_ID?: string;
-  /** Opcional, só com Account Analytics Read. Nunca é o token de deploy. */
+  /** Preferido: mesmo valor que CF_ACCOUNT_ID. */
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  /**
+   * Token separado só Account Analytics Read (corte da conta).
+   * Nunca é o token de deploy. Sem ele, fail-safe no teto próprio 60%.
+   */
+  CF_ANALYTICS_TOKEN?: string;
+  /** Legado: ainda aceito se CF_ANALYTICS_TOKEN faltar. */
   CF_API_TOKEN?: string;
   /** Testes: neurons usados pela conta no dia, ou "unavailable". */
   MOCK_ACCOUNT_AI_NEURONS?: string;
+  /** Legado (ignorado se KV config:cotas existir). */
   GEOMARKET_AI_FRAC?: string;
   PUBLIC_RATE_LIMIT_PER_MIN?: string;
 

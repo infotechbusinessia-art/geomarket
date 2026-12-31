@@ -3,6 +3,7 @@
 PRAGMA foreign_keys = OFF;
 
 DROP TABLE IF EXISTS schema_meta;
+DROP TABLE IF EXISTS admin_auditoria;
 DROP TABLE IF EXISTS controle;
 DROP TABLE IF EXISTS robo;
 DROP TABLE IF EXISTS lista;

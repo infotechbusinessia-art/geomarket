@@ -3,7 +3,7 @@ import type { Env } from "../ambiente.js";
 import { FONTES, lerControles } from "../controle.js";
 import { atual, lerJson } from "../dados/pacote.js";
 import type { BancoMedido } from "../db/medido.js";
-import type { AccountAiUsage } from "../quotas/accountUsage.js";
+import type { AccountAiUsage, AccountUsageClient } from "../quotas/accountUsage.js";
 import { snapshotCotas } from "../quotas/counters.js";
 import { agora } from "../visitante.js";
 import { temEmail } from "../conta/email.js";
@@ -128,12 +128,18 @@ function base(d: DadosDaCarga, nomes: Record<string, string>, f: FiltrosPainel) 
 }
 
 /** Só agregados: nenhuma linha daqui identifica empresa ou pessoa. MEI aparece em contagem. */
-export async function montarPainel(env: Env, db: BancoMedido, conta: AccountAiUsage, f: FiltrosPainel) {
+export async function montarPainel(
+  env: Env,
+  db: BancoMedido,
+  conta: AccountAiUsage,
+  usage: AccountUsageClient,
+  f: FiltrosPainel,
+) {
   const [dados, { divisoes }] = await Promise.all([
     dadosDaCarga(env),
     lerJson<{ divisoes: Record<string, string> }>(env, "cnae"),
   ]);
-  const cotas = await snapshotCotas(db);
+  const cotas = await snapshotCotas(db, env, usage);
   const controles = await lerControles(db);
   const { results: robos } = await db.prepare("SELECT * FROM robo ORDER BY frente, uf").all<Robo>();
   const { results: optout } = await db
@@ -174,12 +180,28 @@ export async function montarPainel(env: Env, db: BancoMedido, conta: AccountAiUs
       pct: v.pct_cap,
       alerta: v.pct_cap >= 80,
     })),
+    /** Tetos efetivos (KV config:cotas). Default temporário 60/60; máx. próprio 80. */
+    cotas_config: {
+      workers_ai_pct: cotas.config.workers_ai_pct,
+      servicos_pct: cotas.config.servicos_pct,
+      corte_conta_pct: cotas.config.corte_conta_pct,
+      fonte: cotas.config.fonte,
+      clamped: cotas.config.clamped,
+      max_proprio_pct: 80,
+    },
+    corte_conta: {
+      disponivel: cotas.corte_conta_disponivel,
+      ativo: cotas.corte_conta_ativo,
+      pct: cotas.account_corte_pct,
+      alerta: cotas.alerta_corte,
+    },
     ia: {
       ligada: controles.ia !== "0",
       conta_neurons: conta.neuronsUsed,
       conta_cota: FREE_DAILY.ai_neurons,
-      trava_da_conta: conta.ok,
-      limite_da_conta_pct: Math.round(cotas.account_ai_soft_limit * 100),
+      trava_da_conta: conta.ok && !cotas.alerta_corte,
+      limite_da_conta_pct: cotas.account_corte_pct,
+      alerta: cotas.alerta_corte,
     },
     email_configurado: temEmail(env),
     negocio: await negocio(db, f.dias),
@@ -226,6 +248,11 @@ export function resumoDoDia(p: Painel): string {
     cotas.length
       ? `Atenção, cota perto do limite: ${cotas.map((c) => `${c.recurso} ${c.pct}%`).join("; ")}.`
       : "Cotas do dia dentro do limite.",
+    p.corte_conta?.alerta
+      ? `Alerta: ${p.corte_conta.alerta} (fail-safe no teto próprio ${p.cotas_config.workers_ai_pct}% IA / ${p.cotas_config.servicos_pct}% serviços).`
+      : p.corte_conta?.ativo
+        ? `Corte da conta ativo (${p.corte_conta.pct}%): IA e escritas pausadas até o dia seguinte (UTC).`
+        : `Tetos: IA ${p.cotas_config.workers_ai_pct}%, serviços ${p.cotas_config.servicos_pct}%, corte conta ${p.cotas_config.corte_conta_pct}%.`,
     `Pedidos de remoção: ${n(p.optout.total)}.`,
   ].join("\n");
 }

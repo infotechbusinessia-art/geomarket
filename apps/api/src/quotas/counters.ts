@@ -1,17 +1,23 @@
 import {
-  ACCOUNT_AI_SOFT_LIMIT,
   decideAiGate,
   decideServiceGate,
   FREE_DAILY,
-  GEOMARKET_AI_FRAC,
-  geomarketCap,
-  SERVICE_FRAC,
   type AiGateDecision,
   type QuotaResource,
 } from "@infotech/core";
+import type { Env } from "../ambiente.js";
 import type { BancoMedido } from "../db/medido.js";
 import type { Banco } from "../db/types.js";
 import type { AccountUsageClient } from "./accountUsage.js";
+import { contaAcimaDoCorte, credenciaisAnalytics } from "./accountUsage.js";
+import {
+  cfgComFailSafe,
+  fracaoAi,
+  fracaoCorteConta,
+  fracaoServicos,
+  lerCotasConfig,
+  type CotasConfigMeta,
+} from "./config.js";
 
 export type UsoDia = {
   requisicoes: number;
@@ -50,23 +56,53 @@ export async function registrarRequisicao(db: BancoMedido, dia = hojeUtc()): Pro
 
 export type Trava = { recurso: QuotaResource; usado: number; teto: number };
 
-/** Primeiro recurso que chegou a 20% da cota grátis do dia. */
-export function travaDeServico(uso: UsoDia): Trava | null {
+/** Primeiro recurso próprio que chegou ao teto configurado (% Free do dia). */
+export function travaDeServico(uso: UsoDia, servicosFrac = 0.6): Trava | null {
   const usos = [
     ["workers_requests", uso.requisicoes],
     ["d1_reads", uso.d1_lidas],
     ["d1_writes", uso.d1_gravadas],
   ] as const;
   for (const [recurso, usado] of usos) {
-    const gate = decideServiceGate({ resource: recurso, usedToday: usado });
+    const gate = decideServiceGate({ resource: recurso, usedToday: usado, frac: servicosFrac });
     if (!gate.allowed) return { recurso, usado, teto: gate.cap };
   }
   return null;
 }
 
-export async function snapshotCotas(db: Banco, dia = hojeUtc()) {
+export type SnapshotCotas = {
+  dia: string;
+  recursos: Record<
+    QuotaResource,
+    { usado: number; cap: number; frac: number; free_daily: number; pct_cap: number }
+  >;
+  config: CotasConfigMeta;
+  account_corte_pct: number;
+  /** Analytics da conta ok? */
+  corte_conta_disponivel: boolean;
+  /** Corte 95% (ou config) ativo agora? */
+  corte_conta_ativo: boolean;
+  alerta_corte?: string;
+};
+
+export async function snapshotCotas(
+  db: Banco,
+  env: Env,
+  usage: AccountUsageClient,
+  dia = hojeUtc(),
+): Promise<SnapshotCotas> {
+  const cfgBruto = await lerCotasConfig(env.KV);
+  const cred = credenciaisAnalytics(env);
+  const conta = await usage.getAccountDayUsage({
+    accountId: cred.accountId,
+    apiToken: cred.apiToken,
+    mockNeurons: mockNeuronsEnv(env),
+  });
+  const cfg = cfgComFailSafe(cfgBruto, conta.ok);
   const uso = await lerUso(db, dia);
-  // KV e R2 aparecem zerados porque o Worker não usa nenhum dos dois.
+  const aiFrac = fracaoAi(cfg);
+  const svcFrac = fracaoServicos(cfg);
+  // KV/R2 do Geo Market: contador próprio ainda não instrumentado → 0.
   const usado: Record<QuotaResource, number> = {
     ai_neurons: uso.neurons,
     workers_requests: uso.requisicoes,
@@ -78,45 +114,78 @@ export async function snapshotCotas(db: Banco, dia = hojeUtc()) {
   };
   const recursos = Object.fromEntries(
     (Object.keys(usado) as QuotaResource[]).map((r) => {
-      const cap = geomarketCap(r);
+      const frac = r === "ai_neurons" ? aiFrac : svcFrac;
+      const cap = Math.floor(FREE_DAILY[r] * frac);
       return [
         r,
         {
           usado: usado[r],
           cap,
-          frac: r === "ai_neurons" ? GEOMARKET_AI_FRAC : SERVICE_FRAC,
+          frac,
           free_daily: FREE_DAILY[r],
           pct_cap: cap ? Math.round((1000 * usado[r]) / cap) / 10 : 0,
         },
       ];
     }),
-  ) as Record<
-    QuotaResource,
-    { usado: number; cap: number; frac: number; free_daily: number; pct_cap: number }
-  >;
-  return { dia, recursos, account_ai_soft_limit: ACCOUNT_AI_SOFT_LIMIT };
+  ) as SnapshotCotas["recursos"];
+
+  const corte = contaAcimaDoCorte(conta, cfgBruto.corte_conta_pct);
+  return {
+    dia,
+    recursos,
+    // Config do KV/default (o que o admin gravou); caps em `recursos` já aplicam fail-safe.
+    config: cfgBruto,
+    account_corte_pct: cfgBruto.corte_conta_pct,
+    corte_conta_disponivel: conta.ok,
+    corte_conta_ativo: corte.ativo,
+    alerta_corte: conta.ok ? undefined : "corte da conta indisponível",
+  };
+}
+
+function mockNeuronsEnv(env: Env): number | null | undefined {
+  if (env.MOCK_ACCOUNT_AI_NEURONS === "unavailable") return null;
+  if (env.MOCK_ACCOUNT_AI_NEURONS) return Number(env.MOCK_ACCOUNT_AI_NEURONS);
+  return undefined;
 }
 
 export async function gateWorkersAi(opts: {
   db: Banco;
+  env: Env;
   usage: AccountUsageClient;
-  accountId?: string;
-  apiToken?: string;
   mockAccountNeurons?: number | null;
-  geomarketFrac?: number;
-}): Promise<AiGateDecision> {
-  const { neurons } = await lerUso(opts.db);
-  const account = await opts.usage.getAccountAiUsage({
-    accountId: opts.accountId,
-    apiToken: opts.apiToken,
+}): Promise<AiGateDecision & { cfg: CotasConfigMeta; corteContaAtivo: boolean }> {
+  const cfgBruto = await lerCotasConfig(opts.env.KV);
+  const cred = credenciaisAnalytics(opts.env);
+  const conta = await opts.usage.getAccountDayUsage({
+    accountId: cred.accountId,
+    apiToken: cred.apiToken,
     mockNeurons: opts.mockAccountNeurons,
   });
-  return decideAiGate({
+  const cfg = cfgComFailSafe(cfgBruto, conta.ok);
+  const { neurons } = await lerUso(opts.db);
+  const corte = contaAcimaDoCorte(conta, cfgBruto.corte_conta_pct);
+  if (corte.ativo) {
+    return {
+      allowed: false,
+      reason: "account_soft_limit",
+      geomarketUsed: neurons,
+      geomarketCap: Math.floor(FREE_DAILY.ai_neurons * fracaoAi(cfg)),
+      accountUsed: conta.recursos.ai_neurons ?? null,
+      accountCap: FREE_DAILY.ai_neurons,
+      accountSoftLimitActive: true,
+      message: `Conta Cloudflare acima de ${cfgBruto.corte_conta_pct}% da cota grátis diária — Geo Market pausa IA e escritas até o dia seguinte (UTC).`,
+      cfg: cfgBruto,
+      corteContaAtivo: true,
+    };
+  }
+  const decision = decideAiGate({
     geomarketUsedToday: neurons,
-    accountUsedToday: account.neuronsUsed,
-    usageFetchOk: account.ok,
-    geomarketFrac: opts.geomarketFrac,
+    accountUsedToday: conta.recursos.ai_neurons ?? null,
+    usageFetchOk: conta.ok,
+    geomarketFrac: fracaoAi(cfg),
+    softLimit: fracaoCorteConta(cfgBruto),
   });
+  return { ...decision, cfg: cfgBruto, corteContaAtivo: false };
 }
 
 /** Soma (ou devolve, com valor negativo) neurons e informa o total do dia já atualizado. */
@@ -130,4 +199,25 @@ export async function somarNeurons(db: Banco, neurons: number, dia = hojeUtc()):
     .bind(dia, neurons)
     .all<{ neurons: number }>();
   return results[0]?.neurons ?? 0;
+}
+
+/** Estado de corte da conta para o middleware (503). */
+export async function estadoCorteConta(
+  env: Env,
+  usage: AccountUsageClient,
+): Promise<{ ativo: boolean; disponivel: boolean; alerta?: string; cfg: CotasConfigMeta }> {
+  const cfg = await lerCotasConfig(env.KV);
+  const cred = credenciaisAnalytics(env);
+  const conta = await usage.getAccountDayUsage({
+    accountId: cred.accountId,
+    apiToken: cred.apiToken,
+    mockNeurons: mockNeuronsEnv(env),
+  });
+  const corte = contaAcimaDoCorte(conta, cfg.corte_conta_pct);
+  return {
+    ativo: corte.ativo,
+    disponivel: conta.ok,
+    alerta: conta.ok ? undefined : "corte da conta indisponível",
+    cfg,
+  };
 }

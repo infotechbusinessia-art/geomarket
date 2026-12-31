@@ -37,16 +37,16 @@ O que cada comando faz, as permissões do token e o acesso ao `/admin` estão no
 
 | Recurso | Teto do Geo Market | Ao chegar no teto |
 | --- | --- | --- |
-| IA (neurons) | 15% da cota diária da conta | O consultor responde direto da base, sem IA |
-| Requisições do Worker | 20% | A API responde 429 até as 21h de Brasília |
-| D1, linhas lidas e gravadas | 20% cada | A API responde 429 até as 21h de Brasília |
+| IA (neurons) | KV `config:cotas` → `workers_ai_pct` (default **60%**, máx. **80%**) | Consultor responde só com a base |
+| Requisições Worker / D1 | `servicos_pct` (default **60%**, máx. **80%**) | API 429 até 21h de Brasília |
+| Corte da conta compartilhada | `corte_conta_pct` (default **95%**) via Account Analytics | 503 em IA e escritas não essenciais até o dia seguinte (UTC) |
 
-Páginas, mapa e contagens são arquivos estáticos: não gastam cota e continuam no ar com a API parada. KV e R2
-não são usados.
+Páginas, mapa e contagens são arquivos estáticos: não gastam cota e continuam no ar com a API parada.
 
-O consumo é contado pelo próprio portal, na tabela `uso_dia`. A trava de 70% do uso de IA da conta inteira só
-funciona com um token separado, de leitura (**Account Analytics: Read**), no segredo `CF_API_TOKEN`. Sem ele a
-trava fica desligada e o painel mostra isso. Nunca use ali o token de deploy.
+O consumo próprio fica em `uso_dia`. Tetos mudam sem redeploy: `PUT /api/admin/cotas` grava no KV `geomarket-kv`.
+Corte da conta exige `CF_ANALYTICS_TOKEN` (só **Account Analytics: Read**) + `CLOUDFLARE_ACCOUNT_ID`. Sem token ou
+com falha na consulta: fail-safe no teto próprio **60%** e alerta no painel «corte da conta indisponível». Nunca
+use o token de deploy.
 
 ## Configuração
 

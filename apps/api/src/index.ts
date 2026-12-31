@@ -5,7 +5,8 @@ import { atual } from "./dados/pacote.js";
 import { BancoMedido } from "./db/medido.js";
 import { LimitePorMinuto } from "./limite.js";
 import { createAccountUsageClient } from "./quotas/accountUsage.js";
-import { lerUso, registrarRequisicao, travaDeServico } from "./quotas/counters.js";
+import { cfgComFailSafe, fracaoServicos } from "./quotas/config.js";
+import { estadoCorteConta, lerUso, registrarRequisicao, travaDeServico } from "./quotas/counters.js";
 import { carteira } from "./rotas/carteira.js";
 import { compras } from "./rotas/compras.js";
 import { conta } from "./rotas/conta.js";
@@ -77,7 +78,23 @@ export function criarApp({
 
     const db = new BancoMedido(c.env.DB);
     c.set("db", db);
-    const trava = travaDeServico(await lerUso(db));
+
+    // Corte pelo total da conta (Analytics): pausa IA e escritas não essenciais com 503.
+    const corte = await estadoCorteConta(c.env, usage);
+    const pathConsome =
+      path.startsWith("/v1/ia/") ||
+      (method !== "GET" &&
+        (path.startsWith("/v1/compras") || path.startsWith("/v1/listas") || path === "/v1/dedupe"));
+    if (corte.ativo && pathConsome) {
+      throw new ErroDeUso(
+        503,
+        "A conta Cloudflare compartilhada está perto do limite grátis do dia. O Geo Market pausou consultor e escritas até amanhã (UTC). Mapa e contagens seguem no ar.",
+        { motivo: "corte_conta", corte_pct: corte.cfg.corte_conta_pct },
+      );
+    }
+
+    const cfg = cfgComFailSafe(corte.cfg, corte.disponivel);
+    const trava = travaDeServico(await lerUso(db), fracaoServicos(cfg));
     if (trava) {
       // Mapa, contagens e páginas de cidade são estáticos e continuam no ar.
       throw new ErroDeUso(

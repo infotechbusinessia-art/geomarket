@@ -29,13 +29,18 @@ export function criarConsultor(usage: AccountUsageClient) {
     if (!AI || !(await iaLigada(db))) return recusar("ia_indisponivel");
     const cota = await gateWorkersAi({
       db,
+      env: c.env,
       usage,
-      accountId: c.env.CF_ACCOUNT_ID,
-      apiToken: c.env.CF_API_TOKEN,
       mockAccountNeurons: neuronsSimulados(c.env),
-      geomarketFrac: c.env.GEOMARKET_AI_FRAC ? Number(c.env.GEOMARKET_AI_FRAC) : undefined,
     });
-    if (!cota.allowed) return recusar(cota.reason);
+    if (!cota.allowed) {
+      if (cota.corteContaAtivo) {
+        throw new ErroDeUso(503, cota.message ?? "Conta Cloudflare no limite diário. Tente amanhã (UTC).", {
+          motivo: "corte_conta",
+        });
+      }
+      return recusar(cota.reason);
+    }
 
     let conta: string;
     try {
