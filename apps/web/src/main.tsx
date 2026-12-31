@@ -3,21 +3,14 @@ import { BrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import "@fontsource-variable/figtree/wght.css";
 import "./estilo.css";
-import { contagens } from "./lib/dados";
+import { definirExemplo, type Exemplo } from "./lib/exemplo";
 
-const raiz = document.getElementById("root")!;
+// O build deixa o exemplo da página inicial junto do HTML: ele aparece igual antes e depois do JavaScript.
+const guardado = document.getElementById("exemplo")?.textContent;
+if (guardado) definirExemplo(JSON.parse(guardado) as Exemplo);
 
-// A página já chega com conteúdo pronto. Esperar os dados evita trocá-lo por "carregando".
-const prontos = raiz.hasChildNodes()
-  ? Promise.race([contagens.carregar(), new Promise((r) => setTimeout(r, 3000))])
-  : Promise.resolve();
-
-void prontos
-  .catch(() => {})
-  .then(() =>
-    createRoot(raiz).render(
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>,
-    ),
-  );
+createRoot(document.getElementById("root")!).render(
+  <BrowserRouter>
+    <App />
+  </BrowserRouter>,
+);

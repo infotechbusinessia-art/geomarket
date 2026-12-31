@@ -2,7 +2,7 @@ import { normalizar } from "@infotech/core";
 import { useMemo, useState } from "react";
 import { numero } from "../lib/formato";
 import { Icone } from "./Icone";
-import { Dialogo } from "./ui";
+import { avisar, Dialogo } from "./ui";
 
 export type Opcao = {
   valor: string;
@@ -22,13 +22,17 @@ export function Seletor({
   opcoes,
   dica,
   aoEscolher,
+  descobrir,
 }: {
   rotulo: string;
   valor: string;
   opcoes: Opcao[];
   dica: string;
   aoEscolher: (valor: string) => void;
+  /** Para o texto que não está na lista: devolve o valor mais próximo. */
+  descobrir?: (texto: string) => Promise<string | null>;
 }) {
+  const [procurando, setProcurando] = useState(false);
   const [aberto, setAberto] = useState(false);
   const [texto, setTexto] = useState("");
   const atual = opcoes.find((o) => o.valor === valor);
@@ -83,6 +87,22 @@ export function Seletor({
           ))}
         </ul>
         {!achadas.length && <p className="apagado">Nada encontrado com “{texto}”.</p>}
+        {!achadas.length && descobrir && (
+          <button
+            type="button"
+            className="botao"
+            disabled={procurando}
+            onClick={async () => {
+              setProcurando(true);
+              const v = await descobrir(texto).finally(() => setProcurando(false));
+              if (v === null) return avisar("Não encontramos uma categoria para isso. Tente outra palavra.");
+              aoEscolher(v);
+              fechar();
+            }}
+          >
+            {procurando ? "Procurando…" : "Achar a categoria mais próxima"}
+          </button>
+        )}
         {achadas.length > VISIVEIS && (
           <p className="apagado">
             Mostrando {VISIVEIS} de {numero(achadas.length)}. Digite para encontrar as outras.

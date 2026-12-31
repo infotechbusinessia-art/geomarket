@@ -1,0 +1,140 @@
+import type { Categoria, Cnae } from "@infotech/core";
+import type { Area, Ponto } from "./area";
+
+export type Contato = "" | "algum" | "telefone" | "celular" | "email";
+export type Idade = "" | "1m" | "3m" | "12m" | "1a5" | "5mais";
+
+/** Tudo o que define uma busca. Cabe no endereço da página, então pode ser salva e compartilhada. */
+export type Consulta = {
+  uf: string;
+  cidade: number | null;
+  area: Area;
+  /** Categoria de produto que o cliente vende: dela saem os compradores, o consumo e os concorrentes. */
+  vendo: string | null;
+  /** Divisões (2 dígitos) ou subclasses (7) escolhidas. Vazio: compradores da categoria, ou todas. */
+  setores: string[];
+  /** Pediu todos os setores mesmo tendo dito o que vende. */
+  todos: boolean;
+  contato: Contato;
+  porte: number[];
+  idade: Idade;
+  site: boolean;
+  reputacao: boolean;
+  semSancao: boolean;
+  /** Incluir empresários individuais (pessoa natural, sem contato). */
+  ei: boolean;
+};
+
+export const UF_INICIAL = "SP";
+/** Uma volta grande demais no mapa não cabe no endereço nem ajuda a conta. */
+export const MAX_VERTICES = 40;
+
+const CONTATOS = new Set(["", "algum", "telefone", "celular", "email"]);
+const IDADES = new Set(["", "1m", "3m", "12m", "1a5", "5mais"]);
+const grau = (n: number) => Number(n.toFixed(5));
+const inteiros = (t: string | null) =>
+  (t ?? "")
+    .split(".")
+    .filter((x) => /^\d+$/.test(x))
+    .map(Number);
+
+function lerPontos(t: string | null): Ponto[] {
+  return (t ?? "")
+    .split("_")
+    .map((p) => p.split(",").map(Number))
+    .filter((p): p is Ponto => p.length === 2 && p.every(Number.isFinite))
+    .slice(0, MAX_VERTICES);
+}
+
+function lerArea(p: URLSearchParams, cidade: number | null): Area {
+  const raio = (p.get("raio") ?? "").split(",").map(Number);
+  if (raio.length === 3 && raio.every(Number.isFinite) && raio[2]! > 0) {
+    return { tipo: "raio", centro: [raio[0]!, raio[1]!], km: Math.min(100, raio[2]!) };
+  }
+  const pontos = lerPontos(p.get("desenho"));
+  if (pontos.length >= 3) return { tipo: "poligono", pontos };
+  if (cidade !== null) {
+    const bi = inteiros(p.get("bairros"));
+    if (bi.length) return { tipo: "bairros", bi };
+    const si = inteiros(p.get("st"));
+    if (si.length) return { tipo: "setores", si };
+  }
+  return { tipo: "tudo" };
+}
+
+export function lerConsulta(p: URLSearchParams): Consulta {
+  const cidade = /^\d{7}$/.test(p.get("cidade") ?? "") ? Number(p.get("cidade")) : null;
+  const contato = p.get("contato") ?? "";
+  const idade = p.get("idade") ?? "";
+  return {
+    uf: (p.get("uf") ?? UF_INICIAL).toUpperCase(),
+    cidade,
+    area: lerArea(p, cidade),
+    vendo: p.get("vendo") || null,
+    setores: (p.get("setor") ?? "").split(",").filter((s) => /^(\d{2}|\d{7})$/.test(s)),
+    todos: p.get("setor") === "todos",
+    contato: (CONTATOS.has(contato) ? contato : "") as Contato,
+    porte: inteiros(p.get("porte")).filter((x) => x <= 3),
+    idade: (IDADES.has(idade) ? idade : "") as Idade,
+    site: p.get("site") === "1",
+    reputacao: p.get("nota") === "1",
+    semSancao: p.get("limpa") === "1",
+    ei: p.get("ei") === "1",
+  };
+}
+
+export function escreverConsulta(c: Consulta): URLSearchParams {
+  const p = new URLSearchParams();
+  const por = (k: string, v: string | false | null) => {
+    if (v) p.set(k, v);
+  };
+  p.set("uf", c.uf);
+  por("cidade", c.cidade === null ? null : String(c.cidade));
+  por("vendo", c.vendo);
+  por("setor", c.todos ? "todos" : c.setores.join(","));
+  const { area } = c;
+  if (area.tipo === "raio") p.set("raio", [...area.centro.map(grau), grau(area.km)].join(","));
+  if (area.tipo === "poligono") p.set("desenho", area.pontos.map((x) => x.map(grau).join(",")).join("_"));
+  if (area.tipo === "bairros") p.set("bairros", area.bi.join("."));
+  if (area.tipo === "setores") p.set("st", area.si.join("."));
+  por("contato", c.contato);
+  por("porte", c.porte.join("."));
+  por("idade", c.idade);
+  por("site", c.site && "1");
+  por("nota", c.reputacao && "1");
+  por("limpa", c.semSancao && "1");
+  por("ei", c.ei && "1");
+  return p;
+}
+
+/** Quantos filtros além de lugar e setor estão ligados. */
+export function filtrosLigados(c: Consulta): number {
+  return [c.contato, c.porte.length, c.idade, c.site, c.reputacao, c.semSancao, c.ei].filter(Boolean).length;
+}
+
+export type Alvo = {
+  /** Posição da subclasse na lista da Receita usada nos arquivos → 1 se interessa. */
+  subs: Uint8Array;
+  /** Divisões que precisam ser baixadas; vazio quando são todas. */
+  divisoes: Set<number>;
+  todas: boolean;
+};
+
+export function alvoDe(codigos: readonly string[], cnae: Cnae): Alvo {
+  const subs = new Uint8Array(cnae.subs.length);
+  if (!codigos.length) return { subs: subs.fill(1), divisoes: new Set(), todas: true };
+  const divisoes = new Set<number>();
+  const exatos = new Set(codigos);
+  cnae.subs.forEach(([codigo], i) => {
+    if (!exatos.has(codigo) && !exatos.has(codigo.slice(0, 2))) return;
+    subs[i] = 1;
+    divisoes.add(Number(codigo.slice(0, 2)));
+  });
+  return { subs, divisoes, todas: false };
+}
+
+/** Quem o cliente quer achar: os setores escolhidos ou, sem escolha, quem compra o que ele vende. */
+export function compradoresDe(c: Consulta, categorias: Categoria[]): string[] {
+  if (c.setores.length || c.todos) return c.setores;
+  return categorias.find((k) => k.id === c.vendo)?.compradores ?? [];
+}

@@ -2,24 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Icone } from "../componentes/Icone";
 import { Falha } from "../componentes/ui";
-import { api, mensagemDe } from "../lib/api";
+import { api, ErroApi, mensagemDe } from "../lib/api";
 import { useConta } from "../lib/conta";
+import { responder } from "../lib/consultor";
+import type { Acao } from "../lib/duvidas";
 
-type Resposta = {
-  resposta: string;
-  modo: "ia" | "dados";
-  motivo?: string;
-  acoes: Array<{ rotulo: string; href: string }>;
-  usadas?: number;
-  limite?: number;
-};
+type DaIa = { resposta: string | null; modo: "ia" | "dados"; motivo?: string; usadas?: number; limite?: number };
+type Resposta = DaIa & { texto: string; acoes: Acao[] };
 type Fala = { de: "voce"; texto: string } | { de: "consultor"; r: Resposta };
 
 const SUGESTOES = [
-  "Quantos restaurantes há em Campinas?",
-  "Quais cidades têm mais padarias?",
-  "Quais setores são fortes em Santos?",
-  "Quanto custa e o que vem no arquivo?",
+  "Quem compra queijo em Campinas?",
+  "Quantas padarias há em Minas Gerais?",
+  "Quais setores são fortes em Recife?",
+  "Os telefones funcionam?",
 ];
 
 function origem(r: Resposta): string {
@@ -32,6 +28,7 @@ function origem(r: Resposta): string {
   if (r.motivo === "limite_diario") {
     return "Você já usou as 5 respostas com IA de hoje. Esta foi calculada direto da base, sem IA.";
   }
+  if (r.motivo === "entrar") return "Resposta calculada direto da base. Entre com seu e-mail para ter respostas com IA.";
   return "Resposta calculada direto da base, sem IA.";
 }
 
@@ -55,11 +52,16 @@ export function Consultor() {
     setErro("");
     setEnviando(true);
     try {
-      const r = await api<Resposta>("/v1/ia/mensagens", { mensagem });
-      setFalas((f) => [...f, { de: "consultor", r }]);
+      const { texto: fatos, acoes } = await responder(mensagem);
+      // A IA só reescreve o que foi calculado aqui. Se ela falhar, vale o texto calculado.
+      const ia = await api<DaIa>("/v1/ia/mensagens", { mensagem, fatos }).catch(
+        (): DaIa => ({ resposta: null, modo: "dados", motivo: "ia_indisponivel" }),
+      );
+      setFalas((f) => [...f, { de: "consultor", r: { ...ia, texto: ia.resposta ?? fatos, acoes } }]);
       atualizar();
     } catch (e) {
-      setErro(mensagemDe(e));
+      console.error(e);
+      setErro(e instanceof ErroApi ? mensagemDe(e) : "Não foi possível ler a base. Confira a internet e pergunte de novo.");
     } finally {
       setEnviando(false);
     }
@@ -69,8 +71,8 @@ export function Consultor() {
     <div className="pagina conversa">
       <h1>Consultor</h1>
       <p className="secao-texto">
-        Pergunte sobre setores, cidades ou como o portal funciona. As respostas usam só os números desta
-        base de teste.
+        Pergunte quem compra o seu produto, quantas empresas há em uma cidade ou como o portal funciona. As respostas usam só os
+        números da base.
       </p>
 
       <div className="falas" aria-live="polite">
@@ -81,7 +83,7 @@ export function Consultor() {
             </p>
           ) : (
             <div key={i} className="fala fala-consultor">
-              <p>{f.r.resposta}</p>
+              <p>{f.r.texto}</p>
               {f.r.acoes.map((a) => (
                 <Link key={a.href} to={a.href} className="botao botao-claro">
                   {a.rotulo}

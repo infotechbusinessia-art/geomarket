@@ -1,147 +1,131 @@
-import { MAX_EMPRESAS_POR_COMPRA, nomeDoSetor, somar } from "@infotech/core";
-import { useEffect, useMemo, useState } from "react";
+import { B, compactar, MAX_EMPRESAS_POR_COMPRA, nomeDoSetor, type Nivel } from "@infotech/core";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { opcoesCidade, opcoesSetor, SETOR_INICIAL, TODOS } from "../componentes/escolhas";
+import {
+  AUTOMATICO,
+  nomeDaArea,
+  nomeDoLugar,
+  nomeDoPublico,
+  opcoesCategoria,
+  opcoesLugar,
+  opcoesPublico,
+  tituloDaBusca,
+  TODOS,
+} from "../componentes/escolhas";
+import { Filtros } from "../componentes/Filtros";
 import { Icone } from "../componentes/Icone";
-import { Mapa } from "../componentes/Mapa";
+import { PainelDeMercado } from "../componentes/PainelDeMercado";
 import { Seletor } from "../componentes/Seletor";
 import { avisar, Carregando, Dialogo, Estado, Falha } from "../componentes/ui";
-import { api, mensagemDe, type Empresa, type ResultadoBusca } from "../lib/api";
-import { bairros, contagens, mapaSp } from "../lib/dados";
-import { capitalizar, creditos, empresas, numero, plural, PORTES } from "../lib/formato";
-import { carrinho, minhaBase } from "../lib/guardado";
+import { api, mensagemDe, type Previa } from "../lib/api";
+import { buscar, BuscaGrande, contarPorMunicipio, noEstadoInteiro, type Achados } from "../lib/busca";
+import { compradoresDe, escreverConsulta, filtrosLigados, lerConsulta, type Consulta } from "../lib/consulta";
+import { useCompradas } from "../lib/compradas";
+import { creditos, empresas, numero, plural } from "../lib/formato";
+import { carrinho, linhasDaMinhaBase, linhasNoCarrinho, minhaBase, quantasNoCarrinho } from "../lib/guardado";
+import { montarLote, NIVEIS, selecionar } from "../lib/lote";
+import { brasil, categorias, cidades, cnae, estado, municipio } from "../lib/pacote";
+import { useRecurso } from "../lib/recurso";
+import type { FichaDoPonto } from "../mapa/Mapa";
 
-const CONTATOS = [
-  ["", "Todas"],
-  ["algum", "Com telefone ou e-mail"],
-  ["telefone", "Com telefone"],
-  ["email", "Com e-mail"],
+const Mapa = lazy(() => import("../mapa/Mapa").then((m) => ({ default: m.Mapa })));
+
+const VISTAS = [
+  ["lista", "Lista", "lista"],
+  ["mapa", "Mapa", "mapa"],
+  ["mercado", "Mercado", "mercado"],
 ] as const;
 
-const paraCarrinho = (e: Empresa) => ({
-  id: e.id,
-  nome: capitalizar(e.nome),
-  atividade: e.atividade,
-  cidade: e.cidade,
-  ei: e.ei,
-});
+/** Espera a pessoa parar de mexer nos filtros antes de pedir algo ao servidor. */
+function useAssentado<T>(valor: T, ms: number): T {
+  const [v, setV] = useState(valor);
+  useEffect(() => {
+    const t = setTimeout(() => setV(valor), ms);
+    return () => clearTimeout(t);
+  }, [valor, ms]);
+  return v;
+}
+
+type Resultado = { achados: Achados } | { grande: number };
 
 export function Buscar() {
   const [params, setParams] = useSearchParams();
-  const { dados: base, erro: erroBase, tentarDeNovo: recarregarBase } = contagens.usar();
-  const mapa = mapaSp.usar().dados;
+  const texto = params.toString();
+  const c = useMemo(() => lerConsulta(new URLSearchParams(texto)), [texto]);
+  const vista = VISTAS.find(([v]) => v === params.get("ver"))?.[0] ?? "lista";
 
-  const cidade = params.get("cidade") ?? "";
-  const setorUrl = params.get("setor") ?? (cidade ? TODOS : SETOR_INICIAL);
-  const setor = setorUrl === TODOS ? null : setorUrl;
-  const bairro = params.get("bairro") ?? "";
-  const contato = params.get("contato") ?? "";
-  const ei = params.get("ei") === "1";
-  const noMapa = params.get("ver") === "mapa";
-
-  const mudar = (novos: Record<string, string>) =>
+  const mudar = useCallback(
+    (novo: Partial<Consulta>) =>
+      setParams(
+        (atual) => {
+          const p = escreverConsulta({ ...lerConsulta(atual), ...novo });
+          const ver = atual.get("ver");
+          if (ver) p.set("ver", ver);
+          return p;
+        },
+        { replace: true, preventScrollReset: true },
+      ),
+    [setParams],
+  );
+  const verComo = (ver: string) =>
     setParams(
       (atual) => {
         const p = new URLSearchParams(atual);
-        if ("cidade" in novos) p.delete("bairro");
-        // Sem isso, limpar a cidade trocaria "todos os setores" pelo setor inicial.
-        p.set("setor", setorUrl);
-        for (const [k, v] of Object.entries(novos)) v ? p.set(k, v) : p.delete(k);
+        p.set("ver", ver);
         return p;
       },
       { replace: true, preventScrollReset: true },
     );
 
-  const [lista, setLista] = useState<Empresa[]>([]);
-  const [total, setTotal] = useState<number | null>(null);
-  const [erro, setErro] = useState("");
-  const [buscando, setBuscando] = useState(false);
-  const [adicionando, setAdicionando] = useState(false);
-  const [tentativa, setTentativa] = useState(0);
-  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const base = useRecurso("base", async () => {
+    const [br, lugares, cn, ks] = await Promise.all([brasil(), cidades(), cnae(), categorias()]);
+    return { br, cidades: lugares, cnae: cn, categorias: ks, lugares: opcoesLugar(br, lugares), vendas: opcoesCategoria(ks) };
+  });
+  const dados = base.dados;
+  const categoria = dados?.categorias.find((k) => k.id === c.vendo) ?? null;
+  const publicos = useMemo(() => dados && opcoesPublico(dados.cnae, categoria), [dados, categoria]);
 
-  const consulta = useMemo(() => {
-    const q = new URLSearchParams();
-    if (cidade) q.set("cidade", cidade);
-    if (setor) q.set("setor", setor);
-    if (bairro) q.set("bairro", bairro);
-    if (contato) q.set("contato", contato);
-    if (ei) q.set("ei", "1");
-    return q.toString();
-  }, [cidade, setor, bairro, contato, ei]);
-  const semEscolha = !cidade && !setor;
-
-  useEffect(() => {
-    setLista([]);
-    setTotal(null);
-    setErro("");
-    if (semEscolha) return;
-    let ativo = true;
-    setBuscando(true);
-    api<ResultadoBusca>(`/api/busca?${consulta}`)
-      .then((r) => {
-        if (!ativo) return;
-        setLista(r.empresas);
-        setTotal(r.total);
-      })
-      .catch((e) => ativo && setErro(mensagemDe(e)))
-      .finally(() => ativo && setBuscando(false));
-    return () => {
-      ativo = false;
-    };
-  }, [consulta, semEscolha, tentativa]);
-
-  const itens = carrinho.usar();
-  const noCarrinho = useMemo(() => new Set(itens.map((i) => i.id)), [itens]);
-  const conhecidas = minhaBase.usar();
-  const idsConhecidos = useMemo(
-    () => new Set(conhecidas?.encontradas.map((e) => e.id)),
-    [conhecidas],
+  const chave = escreverConsulta(c).toString();
+  const [limite, setLimite] = useState<{ chave: string; bytes: number } | null>(null);
+  const semAlvo = dados !== null && noEstadoInteiro(c) && !compradoresDe(c, dados.categorias).length;
+  const permitido = limite?.chave === chave ? limite.bytes : undefined;
+  const resultado = useRecurso<Resultado>(dados && !semAlvo ? `busca:${chave}:${permitido ?? ""}` : null, () =>
+    buscar(c, permitido).then(
+      (achados) => ({ achados }),
+      (erro) => {
+        if (erro instanceof BuscaGrande) return { grande: erro.bytes };
+        throw erro;
+      },
+    ),
   );
+  const achados = resultado.dados && "achados" in resultado.dados ? resultado.dados.achados : null;
 
-  const mostrarMais = async () => {
-    setBuscando(true);
-    try {
-      const pagina = Math.floor(lista.length / 30) + 1;
-      const r = await api<ResultadoBusca>(`/api/busca?${consulta}&pagina=${pagina}`);
-      setLista((l) => [...l, ...r.empresas]);
-    } catch (e) {
-      avisar(mensagemDe(e));
-    } finally {
-      setBuscando(false);
-    }
-  };
+  const { dados: bairros } = useRecurso(c.cidade !== null && c.area.tipo === "bairros" ? `nomes:${c.cidade}` : null, async () => {
+    const e = await estado(c.uf);
+    const i = e.ib.indexOf(c.cidade!);
+    return i < 0 ? [] : (await municipio(e, i)).b.n;
+  });
 
-  const adicionarTodas = async () => {
-    setAdicionando(true);
-    try {
-      const r = await api<ResultadoBusca>(`/api/busca?${consulta}&limite=${MAX_EMPRESAS_POR_COMPRA}`);
-      const novas = r.empresas.filter((e) => !e.comprada && !idsConhecidos.has(e.id));
-      const entraram = carrinho.adicionar(novas.map(paraCarrinho));
-      const puladas = r.empresas.length - novas.length;
-      avisar(
-        [
-          entraram
-            ? `${empresas(entraram)} no carrinho (${creditos(entraram)}).`
-            : "Nenhuma empresa nova para adicionar.",
-          puladas ? `${numero(puladas)} já ${puladas === 1 ? "era sua" : "eram suas"}.` : "",
-        ].join(" "),
-      );
-    } catch (e) {
-      avisar(mensagemDe(e));
-    } finally {
-      setAdicionando(false);
-    }
-  };
+  const conhecidos = minhaBase.usar();
+  const clientes = useMemo(() => linhasDaMinhaBase(conhecidos, c.uf), [conhecidos, c.uf]);
+  const lotes = carrinho.usar();
+  const [filtros, setFiltros] = useState(false);
+  const [ponto, setPonto] = useState<FichaDoPonto | null>(null);
+  const [mapaPronto, setMapaPronto] = useState(vista === "mapa");
+  useEffect(() => {
+    // No computador o mapa fica ao lado da lista; no celular só é baixado quando a pessoa abre.
+    if (vista === "mapa" || window.matchMedia("(min-width: 960px)").matches) setMapaPronto(true);
+  }, [vista]);
 
-  if (erroBase) {
+  if (base.erro) {
     return (
       <div className="pagina">
-        <Falha mensagem="Não foi possível carregar os dados." aoTentar={recarregarBase} />
+        <h1>Buscar empresas</h1>
+        <Falha mensagem="Não foi possível carregar os dados." aoTentar={base.tentarDeNovo} />
       </div>
     );
   }
-  if (!base) {
+  if (!dados || !publicos) {
     return (
       <div className="pagina">
         <h1 className="so-leitor">Buscar empresas</h1>
@@ -150,185 +134,108 @@ export function Buscar() {
     );
   }
 
-  const nomeCidade = base.cidades[cidade]?.[0];
-  const nomeSetor = setor ? nomeDoSetor(base, setor) : "Todos os setores";
-  const contagem = somar(base, cidade || null, setor);
-  const filtrosAtivos = [bairro, contato, ei].filter(Boolean).length;
-  const quantasTodas = Math.min(total ?? 0, MAX_EMPRESAS_POR_COMPRA);
+  const lugar = nomeDoLugar(c, dados.cidades);
+  const publico = nomeDoPublico(c, categoria, dados.cnae);
+  const titulo = tituloDaBusca(publico, lugar, nomeDaArea(c, bairros ?? undefined));
+  const nFiltros = filtrosLigados(c);
+  const noCarrinho = quantasNoCarrinho(lotes);
 
   return (
-    <div className={`busca${noMapa ? " busca-no-mapa" : ""}`}>
+    <div className="busca" data-ver={vista}>
       <div className="busca-filtros">
         <h1 className="so-leitor">Buscar empresas</h1>
         <Seletor
-          rotulo="Setor"
-          valor={setorUrl}
-          opcoes={opcoesSetor(base, cidade || null)}
-          dica="Ex.: restaurante, farmácia, oficina"
-          aoEscolher={(v) => mudar({ setor: v })}
+          rotulo="O que você vende"
+          valor={c.vendo ?? ""}
+          opcoes={dados.vendas}
+          dica="Ex.: queijo, ração, cimento"
+          aoEscolher={(v) => mudar({ vendo: v || null, setores: [], todos: false })}
         />
         <Seletor
-          rotulo="Cidade"
-          valor={cidade}
-          opcoes={opcoesCidade(base, setor)}
-          dica="Digite o nome da cidade"
-          aoEscolher={(v) => mudar({ cidade: v })}
+          rotulo="Quem você procura"
+          valor={c.setores[0] ?? (categoria?.compradores.length && !c.todos ? AUTOMATICO : TODOS)}
+          opcoes={publicos}
+          dica="Ex.: restaurante, farmácia, oficina"
+          aoEscolher={(v) => mudar({ setores: v === AUTOMATICO || v === TODOS ? [] : [v], todos: v === TODOS })}
         />
-        <button
-          type="button"
-          className="botao botao-claro busca-mais-filtros"
-          onClick={() => setFiltrosAbertos(true)}
-        >
+        <Seletor
+          rotulo="Onde"
+          valor={c.cidade === null ? c.uf : String(c.cidade)}
+          opcoes={dados.lugares}
+          dica="Digite a cidade ou o estado"
+          aoEscolher={(v) => {
+            const i = dados.cidades.ib.indexOf(Number(v));
+            mudar({ uf: i < 0 ? v : ufDaPosicao(dados.cidades.uf, i), cidade: i < 0 ? null : Number(v), area: { tipo: "tudo" } });
+          }}
+        />
+        <button type="button" className="botao botao-claro" onClick={() => setFiltros(true)}>
           <Icone nome="filtro" />
           Filtros
-          {filtrosAtivos > 0 && <b className="contador">{filtrosAtivos}</b>}
+          {nFiltros > 0 && <b className="contador">{nFiltros}</b>}
         </button>
         <div className="alternar" role="group" aria-label="Forma de ver">
-          <button type="button" aria-pressed={!noMapa} onClick={() => mudar({ ver: "" })}>
-            <Icone nome="lista" /> Lista
-          </button>
-          <button type="button" aria-pressed={noMapa} onClick={() => mudar({ ver: "mapa" })}>
-            <Icone nome="mapa" /> Mapa
-          </button>
+          {VISTAS.map(([v, nome, icone]) => (
+            <button key={v} type="button" aria-pressed={vista === v} data-vista={v} onClick={() => verComo(v)}>
+              <Icone nome={icone} /> {nome}
+            </button>
+          ))}
         </div>
       </div>
 
-      <section className="busca-lista" aria-label="Resultado" aria-busy={buscando}>
-        {semEscolha ? (
-          <Estado icone="mapa" titulo="Escolha uma cidade ou um setor">
-            Para listar empresas de todos os setores, escolha antes uma cidade.
+      <section className="busca-lista" aria-label="Empresas" aria-busy={!resultado.dados && !resultado.erro}>
+        {semAlvo ? (
+          <Estado icone="mapa" titulo="Diga o que você vende ou escolha uma cidade">
+            O estado inteiro, com todos os setores, é grande demais para uma lista. Com um dos dois, a busca já funciona.
           </Estado>
-        ) : erro ? (
-          <Falha mensagem={erro} aoTentar={() => setTentativa((t) => t + 1)} />
-        ) : total === null ? (
+        ) : resultado.erro ? (
+          <Falha mensagem="Não foi possível carregar as empresas." aoTentar={resultado.tentarDeNovo} />
+        ) : !resultado.dados ? (
           <Carregando texto="Buscando empresas" linhas={6} />
+        ) : achados ? (
+          <Resultados
+            c={c}
+            achados={achados}
+            titulo={titulo}
+            clientes={clientes}
+            temBase={conhecidos !== null}
+            aoLimpar={() => mudar({ contato: "", porte: [], idade: "", site: false, reputacao: false, semSancao: false, ei: false, area: { tipo: "tudo" } })}
+            filtrada={nFiltros > 0 || c.area.tipo !== "tudo"}
+          />
         ) : (
-          <>
-            <header className="resumo">
-              <div>
-                <h2 aria-live="polite">{empresas(total)}</h2>
-                <p>
-                  {nomeSetor} · {nomeCidade ?? "todo o estado"}
-                  {bairro && ` · ${capitalizar(bairro)}`}
-                </p>
-                <p className="apagado">
-                  {total > 0 && "1 crédito por empresa. "}
-                  {(contagem.ei > 0 || contagem.mei > 0) &&
-                    !ei &&
-                    `Fora da lista: ${[
-                      contagem.ei &&
-                        plural(contagem.ei, "empresário individual", "empresários individuais"),
-                      contagem.mei && `${plural(contagem.mei, "MEI", "MEIs")} (não vendemos)`,
-                    ]
-                      .filter(Boolean)
-                      .join(" e ")}.`}
-                </p>
-              </div>
-              {quantasTodas > 1 && (
-                <button
-                  type="button"
-                  className="botao botao-claro"
-                  disabled={adicionando}
-                  onClick={adicionarTodas}
-                >
-                  {adicionando
-                    ? "Adicionando…"
-                    : total > quantasTodas
-                      ? `Adicionar as ${quantasTodas} primeiras`
-                      : `Adicionar todas as ${quantasTodas}`}
-                </button>
-              )}
-            </header>
-
-            {total === 0 && (
-              <Estado
-                icone="buscar"
-                titulo="Nenhuma empresa com esses filtros"
-                acao={
-                  <button
-                    type="button"
-                    className="botao"
-                    onClick={() =>
-                      filtrosAtivos
-                        ? mudar({ bairro: "", contato: "", ei: "" })
-                        : mudar({ cidade: "" })
-                    }
-                  >
-                    {filtrosAtivos ? "Limpar filtros" : "Ver em todo o estado"}
-                  </button>
-                }
-              >
-                A base de teste é uma amostra. Tente outra cidade ou um setor mais amplo.
-              </Estado>
-            )}
-
-            <ul className="empresas">
-              {lista.map((e) => (
-                <CartaoEmpresa
-                  key={e.id}
-                  e={e}
-                  noCarrinho={noCarrinho.has(e.id)}
-                  conhecida={idsConhecidos.has(e.id)}
-                  cheio={itens.length >= MAX_EMPRESAS_POR_COMPRA}
-                />
-              ))}
-            </ul>
-            {lista.length < total && (
-              <button
-                type="button"
-                className="botao botao-claro mostrar-mais"
-                disabled={buscando}
-                onClick={mostrarMais}
-              >
-                {buscando ? "Carregando…" : `Mostrar mais (${numero(total - lista.length)})`}
-              </button>
-            )}
-          </>
+          <Grande
+            c={c}
+            titulo={titulo}
+            bytes={"grande" in resultado.dados ? resultado.dados.grande : Infinity}
+            aoBaixar={(bytes) => setLimite({ chave, bytes })}
+          />
         )}
       </section>
 
-      <aside className="busca-mapa" aria-label="Mapa">
-        {mapa ? (
-          <Mapa
-            mapa={mapa}
-            contagens={base}
-            setor={setor}
-            cidade={cidade || null}
-            aoEscolher={(codigo, nome) =>
-              base.cidades[codigo]
-                ? mudar({ cidade: codigo })
-                : avisar(`${nome} não tem empresas nesta amostra.`)
-            }
-          />
+      <section className="busca-mercado" aria-label="Mercado">
+        <PainelDeMercado c={c} titulo={titulo} lugar={lugar} achados={achados} aoEscolherProduto={(v) => mudar({ vendo: v, setores: [], todos: false })} vendas={dados.vendas} />
+      </section>
+
+      <section className="busca-mapa" aria-label="Mapa">
+        {mapaPronto ? (
+          <Suspense fallback={<div className="mapa osso" />}>
+            <Mapa consulta={c} achados={achados} clientes={clientes} mudar={mudar} aoVerPonto={setPonto} />
+          </Suspense>
         ) : (
           <div className="mapa osso" />
         )}
-        <div className="mapa-ficha">
-          {nomeCidade ? (
-            <>
-              <p>
-                <strong>{nomeCidade}</strong>
-                {empresas(total ?? contagem.pj)} em {nomeSetor}
-                {filtrosAtivos > 0 && ", com filtros"}
-              </p>
-              <button type="button" className="botao" onClick={() => mudar({ ver: "" })}>
-                Ver lista
-              </button>
-            </>
-          ) : (
-            <p>
-              <strong>Toque em uma cidade</strong>
-              Aproxime com dois dedos ou pelos botões.
-            </p>
-          )}
-        </div>
-      </aside>
+        <p className="mapa-resumo">
+          <strong>{achados ? empresas(achados.total) : "Escolha no mapa ou nos campos"}</strong>
+          <button type="button" className="botao" onClick={() => verComo("lista")}>
+            Ver lista
+          </button>
+        </p>
+      </section>
 
-      {itens.length > 0 && (
+      {noCarrinho > 0 && (
         <div className="barra-carrinho">
           <p>
-            <strong>{creditos(itens.length)}</strong>
-            {empresas(itens.length)} no carrinho
+            <strong>{creditos(lotes.reduce((s, l) => s + l.creditos, 0))}</strong>
+            {empresas(noCarrinho)} no carrinho
           </p>
           <Link to="/carrinho" className="botao">
             Ver carrinho
@@ -336,159 +243,326 @@ export function Buscar() {
         </div>
       )}
 
-      <Dialogo aberto={filtrosAbertos} titulo="Filtros" aoFechar={() => setFiltrosAbertos(false)}>
-        <fieldset className="grupo">
-          <legend>Contato</legend>
-          {CONTATOS.map(([valor, nome]) => (
-            <label key={valor} className="marcar">
-              <input
-                type="radio"
-                name="contato"
-                checked={contato === valor}
-                onChange={() => mudar({ contato: valor })}
-              />
-              {nome}
-            </label>
-          ))}
-        </fieldset>
-        <FiltroBairro
-          cidade={cidade}
-          divisao={setor?.slice(0, 2) ?? null}
-          valor={bairro}
-          aoMudar={(b) => mudar({ bairro: b })}
-        />
-        <label className="marcar">
-          <input type="checkbox" checked={ei} onChange={(e) => mudar({ ei: e.target.checked ? "1" : "" })} />
-          <span>
-            Incluir empresários individuais
-            <small>São pessoas físicas: vão sem telefone, sem e-mail e com CNPJ parcial.</small>
-          </span>
-        </label>
-        <div className="dialogo-acoes">
-          <button
-            type="button"
-            className="botao botao-claro"
-            onClick={() => mudar({ bairro: "", contato: "", ei: "" })}
-          >
-            Limpar
-          </button>
-          <button type="button" className="botao" onClick={() => setFiltrosAbertos(false)}>
-            {total === null ? "Aplicar" : `Ver ${empresas(total)}`}
-          </button>
-        </div>
+      <Filtros aberto={filtros} aoFechar={() => setFiltros(false)} c={c} mudar={mudar} achados={achados} />
+      <Dialogo aberto={ponto !== null} titulo="Empresa no mapa" aoFechar={() => setPonto(null)}>
+        {ponto && (
+          <FichaDaEmpresa
+            ficha={ponto}
+            atividade={nomeDoSetor(dados.cnae, dados.cnae.subs[ponto.p.s]![0]) ?? "Atividade não informada"}
+            cliente={ponto.uf === c.uf && Boolean(clientes?.has(ponto.p.l))}
+            aoFechar={() => setPonto(null)}
+          />
+        )}
       </Dialogo>
     </div>
   );
 }
 
-function FiltroBairro({
-  cidade,
-  divisao,
-  valor,
-  aoMudar,
-}: {
-  cidade: string;
-  divisao: string | null;
-  valor: string;
-  aoMudar: (bairro: string) => void;
-}) {
-  const { dados } = bairros.usar(Boolean(cidade));
-  const lista = Object.entries(dados?.[cidade] ?? {})
-    .map(([nome, porSetor]) => ({
-      nome,
-      n: Object.entries(porSetor).reduce(
-        (s, [d, [pj]]) => (!divisao || d === divisao ? s + pj : s),
-        0,
-      ),
-    }))
-    .filter((b) => b.n > 0)
-    .sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, "pt-BR"));
+function ufDaPosicao(ufs: Array<[string, number]>, i: number): string {
+  let fim = 0;
+  return ufs.find(([, n]) => i < (fim += n))![0];
+}
 
+function Grande({ c, titulo, bytes, aoBaixar }: { c: Consulta; titulo: string; bytes: number; aoBaixar: (bytes: number) => void }) {
+  const { dados: total } = useRecurso(`total:${c.uf}:${c.cidade}:${c.todos || c.setores.join(",")}:${c.vendo}`, async () => {
+    const [e, ks] = await Promise.all([estado(c.uf), categorias()]);
+    const { n } = await contarPorMunicipio(c.uf, compradoresDe(c, ks));
+    return c.cidade === null ? n.reduce((a, b) => a + b, 0) : n[e.ib.indexOf(c.cidade)]!;
+  });
+  const mb = Math.ceil(bytes / 1e6);
   return (
-    <label className="grupo">
-      Bairro
-      <select
-        className="campo"
-        value={valor}
-        disabled={!cidade || !dados}
-        onChange={(e) => aoMudar(e.target.value)}
-      >
-        <option value="">{cidade ? "Todos os bairros" : "Escolha antes uma cidade"}</option>
-        {lista.map((b) => (
-          <option key={b.nome} value={b.nome}>
-            {capitalizar(b.nome)} ({b.n})
-          </option>
-        ))}
-      </select>
-    </label>
+    <Estado
+      icone="lista"
+      titulo={total === null ? "É muita coisa para uma lista" : `${empresas(total)} em ${titulo}`}
+      acao={
+        Number.isFinite(bytes) && mb <= 60 ? (
+          <button type="button" className="botao" onClick={() => aoBaixar(bytes)}>
+            Abrir a lista ({mb} MB)
+          </button>
+        ) : undefined
+      }
+    >
+      Para abrir uma lista leve, escolha quem você procura, uma cidade ou uma área no mapa. O número acima não usa os filtros.
+    </Estado>
   );
 }
 
-function CartaoEmpresa({
-  e,
-  noCarrinho,
-  conhecida,
-  cheio,
+const QUANTIDADES = [50, 200, 1000];
+
+function Resultados({
+  c,
+  achados,
+  titulo,
+  clientes,
+  temBase,
+  filtrada,
+  aoLimpar,
 }: {
-  e: Empresa;
-  noCarrinho: boolean;
-  conhecida: boolean;
-  cheio: boolean;
+  c: Consulta;
+  achados: Achados;
+  titulo: string;
+  clientes: ReadonlySet<number> | null;
+  temBase: boolean;
+  filtrada: boolean;
+  aoLimpar: () => void;
 }) {
-  const nome = capitalizar(e.nome);
+  const compradas = useCompradas(c.uf);
+  const lotes = carrinho.usar();
+  const [nivel, setNivel] = useState<Nivel>("essencial");
+  const [quantas, setQuantas] = useState<number>(QUANTIDADES[0]!);
+  const [tirarClientes, setTirarClientes] = useState(true);
+
+  const noCarrinho = useMemo(() => linhasNoCarrinho(lotes, c.uf), [lotes, c.uf]);
+  const fora = useMemo(
+    () => [compradas, noCarrinho, ...(tirarClientes && clientes ? [clientes] : [])],
+    [compradas, noCarrinho, tirarClientes, clientes],
+  );
+  const cabem = MAX_EMPRESAS_POR_COMPRA - quantasNoCarrinho(lotes);
+  const selecao = useMemo(() => selecionar(achados, Math.min(quantas, cabem), fora), [achados, quantas, cabem, fora]);
+  const disponiveis = useMemo(() => selecionar(achados, Infinity, fora).linhas.length, [achados, fora]);
+  const busca = escreverConsulta(c).toString();
+
+  const { total } = achados;
+  const adicionar = () => {
+    const n = selecao.linhas.length;
+    const preco = selecao.creditos[nivel];
+    const entrou = carrinho.adicionar(montarLote({ uf: c.uf, nome: titulo, busca, nivel, creditos: preco }, selecao.linhas));
+    avisar(entrou ? `${empresas(n)} no carrinho por ${creditos(preco)}.` : "O carrinho está cheio. Compre o que já escolheu e continue depois.");
+  };
+
   return (
-    <li className={`empresa${e.comprada || conhecida ? " empresa-sua" : ""}`}>
-      <div className="empresa-texto">
-        <h3>{nome}</h3>
-        <p>{e.atividade}</p>
-        <p className="apagado">
-          {[e.bairro && capitalizar(e.bairro), e.cidade].filter(Boolean).join(", ")}
-          {e.abertura && ` · desde ${e.abertura.slice(0, 4)}`}
-          {e.porte && PORTES[e.porte] && ` · ${PORTES[e.porte]}`}
-        </p>
-        <ul className="etiquetas">
-          {e.telefone && (
-            <li>
-              <Icone nome="telefone" tamanho={14} /> Telefone
-            </li>
-          )}
-          {e.email && (
-            <li>
-              <Icone nome="email" tamanho={14} /> E-mail
-            </li>
-          )}
-          {!e.telefone && !e.email && <li className="etiqueta-fraca">Sem contato</li>}
-          {e.ei && <li className="etiqueta-fraca">Empresário individual</li>}
-        </ul>
-      </div>
-      {e.comprada ? (
-        <Link to="/compras" className="empresa-situacao">
-          Já comprada
-        </Link>
-      ) : noCarrinho ? (
-        <button
-          type="button"
-          className="botao botao-marcado"
-          aria-label={`Tirar ${nome} do carrinho`}
-          onClick={() => carrinho.remover([e.id])}
-        >
-          <Icone nome="certo" /> No carrinho
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="botao botao-claro"
-          aria-label={`Adicionar ${nome} ao carrinho por 1 crédito`}
-          onClick={() =>
-            cheio
-              ? avisar(`O limite é de ${MAX_EMPRESAS_POR_COMPRA} empresas por compra.`)
-              : carrinho.adicionar([paraCarrinho(e)])
+    <>
+      <header className="resumo">
+        <div>
+          <h2 aria-live="polite">{empresas(total)}</h2>
+          <p>{titulo}</p>
+          <p className="apagado">
+            {total > 0 && `${numero(achados.telefone)} com telefone, ${numero(achados.email)} com e-mail${achados.site ? `, ${numero(achados.site)} com site` : ""}. `}
+            {achados.eiFora > 0 && `Fora da conta: ${plural(achados.eiFora, "empresário individual", "empresários individuais")}, que não têm contato.`}
+          </p>
+        </div>
+        {total > 0 && <SalvarLista busca={busca} titulo={titulo} total={total} />}
+      </header>
+
+      {total === 0 ? (
+        <Estado
+          icone="buscar"
+          titulo="Nenhuma empresa com essa combinação"
+          acao={
+            filtrada ? (
+              <button type="button" className="botao" onClick={aoLimpar}>
+                Limpar filtros e área
+              </button>
+            ) : undefined
           }
         >
-          {conhecida ? "Na sua base" : "Adicionar · 1 crédito"}
-        </button>
+          {filtrada ? "Tire algum filtro ou aumente a área." : "Tente uma cidade vizinha, o estado inteiro ou um setor mais amplo."}
+        </Estado>
+      ) : (
+        <>
+          <Amostra c={c} achados={achados} titulo={titulo} />
+          <section className="cartao levar" aria-label="Levar para o carrinho">
+            <h2>Levar para o carrinho</h2>
+            <fieldset className="niveis">
+              <legend>O que vem de cada empresa</legend>
+              {NIVEIS.map((n) => (
+                <label key={n.id} className="nivel">
+                  <input type="radio" name="nivel" checked={nivel === n.id} onChange={() => setNivel(n.id)} />
+                  <span>
+                    <strong>{n.nome}</strong>
+                    <b>{n.id === "essencial" ? "1 crédito" : n.id === "completo" ? "3 créditos" : "8 créditos"} por empresa</b>
+                    <small>
+                      {n.resumo}.
+                      {n.id === "completo" && ` ${numero(selecao.comSite)} destas têm; as outras saem por 1.`}
+                      {n.id === "vertical" && ` ${numero(selecao.comVertical)} destas têm; as outras saem pelo nível que tiverem.`}
+                    </small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            <fieldset className="quantas">
+              <legend>Quantas</legend>
+              {QUANTIDADES.filter((q) => q < disponiveis).map((q) => (
+                <button key={q} type="button" aria-pressed={quantas === q} onClick={() => setQuantas(q)}>
+                  {numero(q)} melhores
+                </button>
+              ))}
+              <button type="button" aria-pressed={quantas >= disponiveis || !QUANTIDADES.includes(quantas)} onClick={() => setQuantas(Infinity)}>
+                {disponiveis > cabem ? `Máximo por compra (${numero(cabem)})` : `Todas (${numero(disponiveis)})`}
+              </button>
+            </fieldset>
+            {clientes && clientes.size > 0 && (
+              <label className="marcar">
+                <input type="checkbox" checked={tirarClientes} onChange={(e) => setTirarClientes(e.target.checked)} />
+                Deixar de fora quem já é meu cliente
+              </label>
+            )}
+            {temBase && !clientes && (
+              <p className="apagado">
+                Sua base ainda não foi comparada neste estado. <Link to={`/minha-base?uf=${c.uf}`}>Comparar agora</Link>
+              </p>
+            )}
+            <button type="button" className="botao botao-grande" disabled={!selecao.linhas.length} onClick={adicionar}>
+              {selecao.linhas.length
+                ? `Adicionar ${empresas(selecao.linhas.length)} por ${creditos(selecao.creditos[nivel])}`
+                : disponiveis
+                  ? "O carrinho está cheio"
+                  : "Você já tem todas"}
+            </button>
+            <p className="apagado">
+              As melhores são as de maior pontuação: contato próprio, endereço certo, empresa em atividade há mais tempo.{" "}
+              {selecao.pulados > 0 && `${numero(selecao.pulados)} já são suas ou estão no carrinho e não contam.`}
+            </p>
+          </section>
+        </>
       )}
-    </li>
+    </>
+  );
+}
+
+/** Cinco empresas com parte do nome escondida, para conferir se a busca é a que a pessoa quer. */
+function Amostra({ c, achados, titulo }: { c: Consulta; achados: Achados; titulo: string }) {
+  const linhas = useMemo(() => {
+    const cinco: Array<{ linha: number; g: number; i: number }> = [];
+    for (let k = 0; k < Math.min(5, achados.total); k++) {
+      const g = achados.g[k]!;
+      cinco.push({ linha: achados.grupos[g]!.seg.linha + achados.i[k]!, g, i: achados.i[k]! });
+    }
+    return cinco.sort((a, b) => a.linha - b.linha);
+  }, [achados]);
+  const pedido = useAssentado(
+    `/api/previa?${new URLSearchParams({
+      uf: c.uf,
+      l: compactar(linhas.map((x) => x.linha)),
+      q: titulo.slice(0, 90),
+      total: String(achados.total),
+      ...(c.setores.length === 1 && { dv: c.setores[0]!.slice(0, 2) }),
+    })}`,
+    700,
+  );
+  const { dados, erro, tentarDeNovo } = useRecurso(pedido, () => api<{ empresas: Previa[] }>(pedido));
+  const { dados: apoio } = useRecurso(`apoio:${c.uf}`, async () => {
+    const [e, cn] = await Promise.all([estado(c.uf), cnae()]);
+    return { e, cn };
+  });
+  const nomes = new Map(dados?.empresas.map((p) => [p.linha, p]));
+
+  return (
+    <section aria-label="Exemplos">
+      <h3>Exemplos do que você encontra</h3>
+      {erro && <Falha mensagem="Não foi possível mostrar os exemplos." aoTentar={tentarDeNovo} />}
+      <ul className="empresas">
+        {linhas.map(({ linha, g, i }) => {
+          const { seg, mun } = achados.grupos[g]!;
+          const p = nomes.get(linha);
+          if (dados && !p) return null;
+          const b = seg.b[i]!;
+          return (
+            <li key={linha} className="empresa">
+              <div className="empresa-texto">
+                <h4>{p?.nome ?? <span className="osso osso-linha" />}</h4>
+                <p>{apoio && nomeDoSetor(apoio.cn, apoio.cn.subs[seg.s[i]!]![0])}</p>
+                <p className="apagado">
+                  {[p?.rua, apoio?.e.nome[mun], `desde ${1900 + Math.floor(seg.ab[i]! / 12)}`].filter(Boolean).join(" · ")}
+                </p>
+                <ul className="etiquetas">
+                  {Boolean(b & B.telefone) && (
+                    <li>
+                      <Icone nome="telefone" tamanho={14} /> Telefone
+                    </li>
+                  )}
+                  {Boolean(b & B.email) && (
+                    <li>
+                      <Icone nome="email" tamanho={14} /> E-mail
+                    </li>
+                  )}
+                  {Boolean(b & B.site) && <li>Site</li>}
+                  <li className="etiqueta-fraca">Pontuação {seg.score[i]}</li>
+                </ul>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="apagado">Nome completo, CNPJ e contatos aparecem depois da compra.</p>
+    </section>
+  );
+}
+
+function SalvarLista({ busca, titulo, total }: { busca: string; titulo: string; total: number }) {
+  const [salva, setSalva] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const salvar = async () => {
+    setEnviando(true);
+    try {
+      await api("/v1/listas", { nome: titulo.slice(0, 80), consulta: busca, total });
+      setSalva(busca);
+      avisar("Busca salva. Em Listas você vê as empresas novas de cada mês.");
+    } catch (e) {
+      avisar(mensagemDe(e));
+    } finally {
+      setEnviando(false);
+    }
+  };
+  return salva === busca ? (
+    <Link to="/listas" className="botao botao-marcado">
+      <Icone nome="certo" /> Salva
+    </Link>
+  ) : (
+    <button type="button" className="botao botao-claro" disabled={enviando} onClick={salvar}>
+      Salvar busca
+    </button>
+  );
+}
+
+const PORTES = ["Porte não informado", "Microempresa", "Pequeno porte", "Médio ou grande porte"];
+const PRECISAO: Record<number, string> = { 1: "no número certo", 2: "perto do número", 3: "no meio da rua" };
+
+function FichaDaEmpresa({
+  ficha: { p, uf },
+  atividade,
+  cliente,
+  aoFechar,
+}: {
+  ficha: FichaDoPonto;
+  atividade: string;
+  cliente: boolean;
+  aoFechar: () => void;
+}) {
+  const lotes = carrinho.usar();
+  const compradas = useCompradas(uf);
+  const ja = compradas.has(p.l) || linhasNoCarrinho(lotes, uf).has(p.l);
+  const caminho = `/api/previa?${new URLSearchParams({ uf, l: compactar([p.l]) })}`;
+  const { dados } = useRecurso(caminho, () => api<{ empresas: Previa[] }>(caminho));
+  const nome = dados?.empresas[0]?.nome;
+  return (
+    <div className="ficha">
+      <h3>{dados && !nome ? "Empresa fora da base" : (nome ?? "Carregando…")}</h3>
+      <p>{atividade}</p>
+      <p className="apagado">
+        {PORTES[p.p]} · desde {p.a} · ponto {PRECISAO[p.n] ?? "aproximado"}
+      </p>
+      <ul className="etiquetas">
+        {Boolean(p.f & 1) && <li>Telefone</li>}
+        {Boolean(p.f & 2) && <li>E-mail</li>}
+        {Boolean(p.f & 4) && <li>Site</li>}
+        {!(p.f & 3) && <li className="etiqueta-fraca">Sem contato</li>}
+        <li className="etiqueta-fraca">Pontuação {p.q}</li>
+        {cliente && <li>Já é seu cliente</li>}
+      </ul>
+      <button
+        type="button"
+        className="botao botao-grande"
+        disabled={ja || !nome}
+        onClick={() => {
+          carrinho.adicionar(montarLote({ uf, nome: `${atividade} no mapa`, busca: "", nivel: "essencial", creditos: 1 }, [p.l]));
+          avisar("1 empresa no carrinho por 1 crédito.");
+          aoFechar();
+        }}
+      >
+        {compradas.has(p.l) ? "Já comprada" : ja ? "No carrinho" : "Adicionar por 1 crédito"}
+      </button>
+    </div>
   );
 }
 

@@ -1,54 +1,60 @@
-import { useEffect, useState } from "react";
+import type { Celula } from "@infotech/core";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Icone } from "../componentes/Icone";
-import { Carregando, Estado, Falha } from "../componentes/ui";
+import { avisar, Carregando, Estado, Falha } from "../componentes/ui";
+import { useAcesso } from "../lib/acesso";
 import { api, mensagemDe, type Compra } from "../lib/api";
+import { entregar, primeiraParte, salvar } from "../lib/baixar";
 import { creditos, dataHora, empresas, numero } from "../lib/formato";
+import { useRecurso } from "../lib/recurso";
 
 export function Compras() {
   const [params] = useSearchParams();
   const id = params.get("id");
-  return (
-    <div className="pagina">
-      {id ? <Detalhe key={id} id={id} nova={params.get("nova") === "1"} /> : <Lista />}
-    </div>
-  );
+  return <div className="pagina">{id ? <Detalhe key={id} id={id} nova={params.get("nova") === "1"} /> : <Lista />}</div>;
 }
 
 function Baixar({ id }: { id: string }) {
+  const [andamento, setAndamento] = useState<number | null>(null);
+  const baixar = async (formato: "xlsx" | "csv") => {
+    setAndamento(0);
+    try {
+      salvar(await entregar(id, setAndamento), formato);
+    } catch (e) {
+      avisar(mensagemDe(e));
+    } finally {
+      setAndamento(null);
+    }
+  };
   return (
-    <div className="baixar">
-      <a className="botao" href={`/v1/compras/${id}/arquivo?formato=xlsx`} download>
-        <Icone nome="compras" /> Baixar Excel
-      </a>
-      <a className="botao botao-claro" href={`/v1/compras/${id}/arquivo?formato=csv`} download>
+    <div className="baixar" aria-live="polite">
+      <button type="button" className="botao" disabled={andamento !== null} onClick={() => baixar("xlsx")}>
+        <Icone nome="compras" /> {andamento === null ? "Baixar Excel" : `Preparando ${Math.round(andamento * 100)}%`}
+      </button>
+      <button type="button" className="botao botao-claro" disabled={andamento !== null} onClick={() => baixar("csv")}>
         Baixar CSV
-      </a>
+      </button>
     </div>
   );
 }
 
 function Lista() {
-  const [compras, setCompras] = useState<Compra[] | null>(null);
-  const [erro, setErro] = useState("");
-  useEffect(() => {
-    api<{ compras: Compra[] }>("/v1/compras").then(
-      (r) => setCompras(r.compras),
-      (e) => setErro(mensagemDe(e)),
-    );
-  }, []);
+  const { dados, erro, tentarDeNovo } = useRecurso("compras", () => api<{ compras: Compra[] }>("/v1/compras"));
+  const acesso = useAcesso().dados;
+  const compras = dados?.compras;
 
   return (
     <>
       <h1>Compras</h1>
       {erro ? (
-        <Falha mensagem={erro} />
+        <Falha mensagem="Não foi possível carregar suas compras." aoTentar={tentarDeNovo} />
       ) : !compras ? (
         <Carregando texto="Carregando compras" />
       ) : !compras.length ? (
         <Estado
           icone="compras"
-          titulo="Nenhuma compra neste navegador"
+          titulo="Nenhuma compra ainda"
           acao={
             <Link to="/buscar" className="botao">
               Buscar empresas
@@ -59,10 +65,13 @@ function Lista() {
         </Estado>
       ) : (
         <>
-          <p className="nota">
-            Suas compras ficam ligadas a este navegador. Se você limpar os dados dele ou usar outro
-            aparelho, não verá esta lista: guarde os arquivos.
-          </p>
+          {acesso && !acesso.email && (
+            <p className="nota">
+              <span>
+                Suas compras estão ligadas a este navegador. Para abrir em outro aparelho, gere um código em <Link to="/conta">Conta</Link>.
+              </span>
+            </p>
+          )}
           <ul className="compras">
             {compras.map((c) => (
               <li key={c.id} className="cartao">
@@ -79,34 +88,24 @@ function Lista() {
           </ul>
         </>
       )}
+      <p>
+        <Link to="/listas">Buscas salvas</Link>
+      </p>
     </>
   );
 }
 
-type Linha = Array<string | null>;
-const [RAZAO, FANTASIA, TELEFONE, EMAIL, ATIVIDADE, ENDERECO, BAIRRO, CIDADE] = [1, 2, 3, 4, 5, 7, 8, 9];
 const PRIMEIRAS = 30;
 
 function Detalhe({ id, nova }: { id: string; nova: boolean }) {
-  const [dados, setDados] = useState<{
-    compra: Compra;
-    empresas: Linha[];
-    indisponiveis: number;
-  } | null>(null);
-  const [erro, setErro] = useState("");
+  const { dados, erro, tentarDeNovo } = useRecurso(`compra:${id}`, () => primeiraParte(id));
   const [todas, setTodas] = useState(false);
-
-  useEffect(() => {
-    api<NonNullable<typeof dados>>(`/v1/compras/${encodeURIComponent(id)}`).then(setDados, (e) =>
-      setErro(mensagemDe(e)),
-    );
-  }, [id]);
 
   if (erro) {
     return (
       <>
         <h1>Compra</h1>
-        <Falha mensagem={erro} />
+        <Falha mensagem="Não foi possível abrir esta compra." aoTentar={tentarDeNovo} />
         <Link to="/compras" className="botao botao-claro">
           Ver todas as compras
         </Link>
@@ -114,7 +113,12 @@ function Detalhe({ id, nova }: { id: string; nova: boolean }) {
     );
   }
   if (!dados) return <Carregando texto="Carregando a compra" linhas={5} />;
-  const { compra } = dados;
+  const { compra, colunas } = dados;
+  const campo = (e: Celula[], nome: string) => {
+    const v = e[colunas.indexOf(nome)];
+    return v == null ? "" : String(v);
+  };
+  const mostradas = dados.empresas.slice(0, todas ? undefined : PRIMEIRAS);
 
   return (
     <>
@@ -125,51 +129,51 @@ function Detalhe({ id, nova }: { id: string; nova: boolean }) {
           </span>
         )}
         <h1>{nova ? "Compra feita. Seu arquivo está pronto" : empresas(compra.qtd)}</h1>
+        <p>{compra.descricao}</p>
         <p>
           {nova && `${empresas(compra.qtd)} · `}
           {creditos(compra.creditos)} · {dataHora(compra.criada_em)}
         </p>
         <Baixar id={id} />
       </header>
-      {dados.indisponiveis > 0 && (
-        <p className="nota nota-atencao">
-          {empresas(dados.indisponiveis)} {dados.indisponiveis === 1 ? "saiu" : "saíram"} da base
-          depois da compra e não {dados.indisponiveis === 1 ? "aparece" : "aparecem"} mais no arquivo.
-        </p>
-      )}
       <h2>Empresas compradas</h2>
       <ul className="entregues">
-        {dados.empresas.slice(0, todas ? undefined : PRIMEIRAS).map((e) => (
-          <li key={`${e[0]}${e[ENDERECO]}`}>
-            <h3>{e[FANTASIA] || e[RAZAO]}</h3>
-            {e[FANTASIA] && <p>{e[RAZAO]}</p>}
-            <p className="apagado">
-              {e[0]} · {e[ATIVIDADE]}
-            </p>
-            <p className="apagado">
-              {[e[ENDERECO], e[BAIRRO], e[CIDADE]].filter(Boolean).join(", ")}
-            </p>
-            <p className="contatos">
-              {e[TELEFONE] && (
-                <a href={`tel:+55${e[TELEFONE].replace(/\D/g, "")}`}>
-                  <Icone nome="telefone" tamanho={18} /> {e[TELEFONE]}
-                </a>
-              )}
-              {e[EMAIL] && (
-                <a href={`mailto:${e[EMAIL]}`}>
-                  <Icone nome="email" tamanho={18} /> {e[EMAIL]}
-                </a>
-              )}
-              {!e[TELEFONE] && !e[EMAIL] && <span>Sem contato informado</span>}
-            </p>
-          </li>
-        ))}
+        {mostradas.map((e, i) => {
+          const fantasia = campo(e, "Nome fantasia");
+          const telefone = campo(e, "Telefone");
+          const email = campo(e, "E-mail");
+          return (
+            <li key={i}>
+              <h3>{fantasia || campo(e, "Razão social")}</h3>
+              {fantasia && <p>{campo(e, "Razão social")}</p>}
+              <p className="apagado">
+                {campo(e, "CNPJ")} · {campo(e, "Atividade")}
+              </p>
+              <p className="apagado">{["Endereço", "Bairro", "Cidade", "UF"].map((c) => campo(e, c)).filter(Boolean).join(", ")}</p>
+              <p className="contatos">
+                {telefone && (
+                  <a href={`tel:+55${telefone.replace(/\D/g, "")}`}>
+                    <Icone nome="telefone" tamanho={18} /> {telefone}
+                  </a>
+                )}
+                {email && (
+                  <a href={`mailto:${email}`}>
+                    <Icone nome="email" tamanho={18} /> {email}
+                  </a>
+                )}
+                {!telefone && !email && <span>Sem contato informado</span>}
+              </p>
+              {campo(e, "Contato pode ser do contador") && <p className="apagado">O contato pode ser do contador.</p>}
+            </li>
+          );
+        })}
       </ul>
       {!todas && dados.empresas.length > PRIMEIRAS && (
         <button type="button" className="botao botao-claro" onClick={() => setTodas(true)}>
-          Mostrar as outras {numero(dados.empresas.length - PRIMEIRAS)}
+          Mostrar mais {numero(dados.empresas.length - PRIMEIRAS)}
         </button>
       )}
+      {dados.partes > 1 && <p className="apagado">Aqui aparecem as primeiras {numero(dados.empresas.length)}. O arquivo traz todas.</p>}
       <p className="acoes">
         <Link to="/compras" className="botao botao-claro">
           Todas as compras

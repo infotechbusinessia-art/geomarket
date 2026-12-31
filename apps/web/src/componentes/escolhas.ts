@@ -1,44 +1,74 @@
-import {
-  atividadesPorCidade,
-  cidadesPorSetor,
-  opcoesDeSetor,
-  setoresPorCidade,
-  somar,
-  type Contagens,
-} from "@infotech/core";
+import { nomeDoSetor, opcoesDeSetor, UFS, type Brasil, type Categoria, type Cidades, type Cnae } from "@infotech/core";
+import type { Consulta } from "../lib/consulta";
+import { capitalizar, empresas } from "../lib/formato";
 import type { Opcao } from "./Seletor";
 
+/** Estados e depois cidades. O valor é a sigla ou o código do IBGE. */
+export function opcoesLugar(br: Brasil, c: Cidades): Opcao[] {
+  const ufs = Object.entries(UFS)
+    .filter(([uf]) => br.ufs[uf])
+    .map(([uf, { nome }]) => ({ valor: uf, nome: `Todo o estado: ${nome}`, busca: uf, quantidade: br.ufs[uf]!.v }))
+    .sort((a, b) => b.quantidade - a.quantidade);
+  let i = 0;
+  const cidades = c.uf.flatMap(([uf, n]) => {
+    const nomes = Array.from({ length: n }, (_, k) => ({
+      valor: String(c.ib[i + k]),
+      nome: `${c.nome[i + k]}, ${uf}`,
+      quantidade: c.v[i + k]!,
+      recuada: true,
+    }));
+    i += n;
+    return nomes;
+  });
+  return [...ufs, ...cidades.sort((a, b) => b.quantidade - a.quantidade)];
+}
+
+export function nomeDoLugar(c: Pick<Consulta, "uf" | "cidade">, cidades: Cidades | null): string {
+  if (c.cidade !== null && cidades) {
+    const i = cidades.ib.indexOf(c.cidade);
+    if (i >= 0) return `${cidades.nome[i]}, ${c.uf}`;
+  }
+  return UFS[c.uf]?.nome ?? c.uf;
+}
+
+export function opcoesCategoria(categorias: readonly Categoria[]): Opcao[] {
+  return [
+    { valor: "", nome: "Não informar", busca: "nada outro" },
+    ...categorias.map((k) => ({ valor: k.id, nome: k.nome, busca: [k.grupo, ...k.palavras].join(" ") })),
+  ];
+}
+
+export const AUTOMATICO = "auto";
 export const TODOS = "todos";
-/** Setor em que o portal começa: é a primeira vertical do produto. */
-export const SETOR_INICIAL = "56";
 
-export function opcoesSetor(c: Contagens, cidade: string | null): Opcao[] {
-  const pj = new Map(
-    [...setoresPorCidade(c, cidade), ...atividadesPorCidade(c, cidade)].map((p) => [p.codigo, p.pj]),
-  );
-  const lista = opcoesDeSetor(c)
-    .map((s) => ({
-      valor: s.codigo,
-      nome: s.nome,
-      busca: s.apelidos,
-      quantidade: pj.get(s.codigo) ?? 0,
-      recuada: s.codigo.length > 2,
-    }))
-    .filter((o) => o.quantidade > 0 || o.valor === SETOR_INICIAL);
-  // Alimentação primeiro; o resto segue a ordem da classificação oficial.
-  const inicial = (o: Opcao) => o.valor.startsWith(SETOR_INICIAL);
+/** Quem o cliente procura: quem compra o que ele vende, todos os setores ou um setor específico. */
+export function opcoesPublico(c: Cnae, categoria: Categoria | null): Opcao[] {
+  const compradores = categoria?.compradores.length
+    ? [{ valor: AUTOMATICO, nome: `Quem compra ${categoria.nome.toLowerCase()}`, busca: "comprador automatico" }]
+    : [];
   return [
-    { valor: TODOS, nome: "Todos os setores", quantidade: somar(c, cidade).pj },
-    ...lista.filter(inicial),
-    ...lista.filter((o) => !inicial(o)),
+    ...compradores,
+    { valor: TODOS, nome: "Todos os setores" },
+    ...opcoesDeSetor(c).map((s) => ({ valor: s.codigo, nome: s.nome, busca: `${s.apelidos} ${s.codigo}`, recuada: s.codigo.length > 2 })),
   ];
 }
 
-export function opcoesCidade(c: Contagens, setor: string | null): Opcao[] {
-  return [
-    { valor: "", nome: "Todo o estado", quantidade: somar(c, null, setor).pj },
-    ...cidadesPorSetor(c, setor)
-      .filter((p) => p.pj > 0)
-      .map((p) => ({ valor: p.codigo, nome: p.nome, quantidade: p.pj })),
-  ];
+export function nomeDoPublico(c: Consulta, categoria: Categoria | null, cnae: Cnae): string {
+  if (c.setores.length === 1) return nomeDoSetor(cnae, c.setores[0]!) ?? "Setor escolhido";
+  if (c.setores.length) return `${c.setores.length} setores`;
+  return categoria?.compradores.length && !c.todos ? `Quem compra ${categoria.nome.toLowerCase()}` : "Todos os setores";
 }
+
+export function nomeDaArea({ area }: Consulta, bairros?: readonly string[]): string | null {
+  if (area.tipo === "raio") return `raio de ${area.km.toLocaleString("pt-BR")} km`;
+  if (area.tipo === "poligono") return "área desenhada";
+  if (area.tipo === "setores") return `${area.si.length} ${area.si.length === 1 ? "setor censitário" : "setores censitários"}`;
+  if (area.tipo === "bairros") {
+    if (bairros && area.bi.length <= 2) return area.bi.map((b) => capitalizar(bairros[b] ?? "bairro")).join(" e ");
+    return `${area.bi.length} bairros`;
+  }
+  return null;
+}
+
+export const tituloDaBusca = (publico: string, lugar: string, area: string | null) => [publico, lugar, area].filter(Boolean).join(" · ");
+export const resumoDaBusca = (n: number, titulo: string) => `${empresas(n)}: ${titulo}`;

@@ -1,5 +1,6 @@
-import { MAX_EMPRESAS_POR_COMPRA } from "@infotech/core";
+import { compactar, descompactar, MAX_EMPRESAS_POR_COMPRA } from "@infotech/core";
 import { useSyncExternalStore } from "react";
+import { linhasDoLote, type Lote } from "./lote";
 
 /** Valor salvo no navegador, igual em todas as telas e abas. */
 function guardado<T>(chave: string, inicial: T) {
@@ -39,52 +40,68 @@ function guardado<T>(chave: string, inicial: T) {
   return { ler, gravar, usar: () => useSyncExternalStore(assinar, ler, () => inicial) };
 }
 
-export type ItemCarrinho = { id: number; nome: string; atividade: string; cidade: string; ei: boolean };
-type Carrinho = { versao: string; itens: ItemCarrinho[] };
+type Carrinho = { versao: string; lotes: Lote[] };
+const carrinhoVazio: Carrinho = { versao: "", lotes: [] };
+const loja = guardado<Carrinho>("geomarket:carrinho:2", carrinhoVazio);
 
-const carrinhoVazio: Carrinho = { versao: "", itens: [] };
-const loja = guardado<Carrinho>("geomarket:carrinho", carrinhoVazio);
+export const quantasNoCarrinho = (lotes: readonly Lote[]) => lotes.reduce((s, l) => s + l.qtd, 0);
 
 export const carrinho = {
-  usar: () => loja.usar().itens,
-  /** Adiciona até o limite por compra e devolve quantas entraram. */
-  adicionar(novos: ItemCarrinho[]): number {
+  usar: () => loja.usar().lotes,
+  /** Falso quando passaria do limite por compra. */
+  adicionar(lote: Lote): boolean {
     const atual = loja.ler();
-    const ids = new Set(atual.itens.map((i) => i.id));
-    const entram = novos
-      .filter((i) => !ids.has(i.id))
-      .slice(0, MAX_EMPRESAS_POR_COMPRA - atual.itens.length);
-    loja.gravar({ ...atual, itens: [...atual.itens, ...entram] });
-    return entram.length;
+    if (quantasNoCarrinho(atual.lotes) + lote.qtd > MAX_EMPRESAS_POR_COMPRA) return false;
+    loja.gravar({ ...atual, lotes: [...atual.lotes, lote] });
+    return true;
   },
-  remover(ids: number[]) {
+  remover(id: string) {
     const atual = loja.ler();
-    const fora = new Set(ids);
-    loja.gravar({ ...atual, itens: atual.itens.filter((i) => !fora.has(i.id)) });
+    loja.gravar({ ...atual, lotes: atual.lotes.filter((l) => l.id !== id) });
   },
   limpar() {
-    loja.gravar({ ...loja.ler(), itens: [] });
+    loja.gravar({ ...loja.ler(), lotes: [] });
   },
-  /** Os números das empresas mudam a cada carga: carrinho de outra versão não vale mais. */
-  conferirVersao(versao: string) {
-    if (loja.ler().versao !== versao) loja.gravar({ versao, itens: [] });
+  /** O número de cada empresa muda a cada carga: carrinho de outra versão não vale mais. */
+  conferirVersao(versao: string): boolean {
+    const atual = loja.ler();
+    if (atual.versao === versao) return true;
+    loja.gravar({ versao, lotes: [] });
+    return !atual.lotes.length;
   },
 };
 
+/** Linhas já escolhidas de uma UF, para não pôr a mesma empresa duas vezes. */
+export function linhasNoCarrinho(lotes: readonly Lote[], uf: string): Set<number> {
+  return new Set(lotes.filter((l) => l.uf === uf).flatMap(linhasDoLote));
+}
+
+/** Clientes de quem usa o portal: só etiquetas dos CNPJs e as linhas achadas em cada UF já comparada. */
 export type MinhaBase = {
   versao: string;
   nome: string;
-  lidos: number;
-  encontradas: Array<{ id: number; municipio: number; cnae: string; ei: number }>;
+  validos: number;
+  etiquetas: string;
+  ufs: Record<string, { n: number; linhas: string }>;
 };
-const base = guardado<MinhaBase | null>("geomarket:minha-base", null);
+const base = guardado<MinhaBase | null>("geomarket:minha-base:2", null);
 
 export const minhaBase = {
   usar: base.usar,
   salvar: base.gravar,
   apagar: () => base.gravar(null),
+  guardarUf(uf: string, linhas: readonly number[]) {
+    const b = base.ler();
+    if (b) base.gravar({ ...b, ufs: { ...b.ufs, [uf]: { n: linhas.length, linhas: compactar(linhas) } } });
+  },
+  /** As etiquetas continuam valendo na carga nova; as linhas, não. */
   conferirVersao(versao: string) {
     const b = base.ler();
-    if (b && b.versao !== versao) base.gravar(null);
+    if (b && b.versao !== versao) base.gravar({ ...b, versao, ufs: {} });
   },
 };
+
+export function linhasDaMinhaBase(b: MinhaBase | null, uf: string): Set<number> | null {
+  const daUf = b?.ufs[uf];
+  return daUf ? new Set(descompactar(daUf.linhas)) : null;
+}

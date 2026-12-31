@@ -1,12 +1,12 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useConta } from "../lib/conta";
-import { contagens } from "../lib/dados";
-import { creditos, numero } from "../lib/formato";
-import { carrinho, minhaBase } from "../lib/guardado";
+import { creditos, curto } from "../lib/formato";
+import { carrinho, minhaBase, quantasNoCarrinho } from "../lib/guardado";
+import { atual } from "../lib/pacote";
 import { tituloDe } from "../rotas";
 import { Icone, Marca, type NomeIcone } from "./Icone";
-import { Avisos } from "./ui";
+import { avisar, Avisos } from "./ui";
 
 const MENU: Array<[caminho: string, nome: string, icone: NomeIcone]> = [
   ["/buscar", "Buscar", "buscar"],
@@ -19,17 +19,21 @@ const MENU: Array<[caminho: string, nome: string, icone: NomeIcone]> = [
 /** Moldura das páginas. `estatica` é usada nas páginas de cidade, que não carregam JavaScript. */
 export function Layout({ children, estatica = false }: { children: ReactNode; estatica?: boolean }) {
   const { pathname } = useLocation();
-  const itens = carrinho.usar().length;
+  const itens = quantasNoCarrinho(carrinho.usar());
   const { saldo } = useConta();
-  const { dados } = contagens.usar(!estatica);
   const conteudo = useRef<HTMLElement>(null);
   const primeira = useRef(true);
 
   useEffect(() => {
-    if (!dados) return;
-    carrinho.conferirVersao(dados.versao);
-    minhaBase.conferirVersao(dados.versao);
-  }, [dados]);
+    if (estatica) return;
+    atual().then(
+      ({ versao }) => {
+        minhaBase.conferirVersao(versao);
+        if (!carrinho.conferirVersao(versao)) avisar("A base foi atualizada e o carrinho foi esvaziado. Refaça a busca.");
+      },
+      () => {},
+    );
+  }, [estatica]);
 
   useEffect(() => {
     document.title = tituloDe(pathname);
@@ -49,7 +53,7 @@ export function Layout({ children, estatica = false }: { children: ReactNode; es
           <span>{nome}</span>
           {caminho === "/carrinho" && itens > 0 && (
             <b className="contador">
-              {numero(itens)}
+              {curto(itens)}
               <span className="so-leitor"> no carrinho</span>
             </b>
           )}
@@ -96,11 +100,15 @@ export function Layout({ children, estatica = false }: { children: ReactNode; es
           <p>
             <strong>Info Tech BI Geo Market</strong>
             <br />
-            Dados do cadastro público de CNPJ da Receita Federal. Amostra de São Paulo.
+            Dados públicos da Receita Federal e do IBGE.
           </p>
           <nav aria-label="Rodapé">
             <Link to="/creditos">Preços</Link>
-            <Link to="/cidades">Cidades</Link>
+            <Link to="/listas">Buscas salvas</Link>
+            <Link to="/conta">Conta</Link>
+            <a href="/cidades">Cidades</a>
+            <Link to="/ajuda">Ajuda</Link>
+            <Link to="/termos">Termos</Link>
             <Link to="/privacidade">Privacidade</Link>
             <Link to="/admin">Administração</Link>
           </nav>

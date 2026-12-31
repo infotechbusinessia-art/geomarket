@@ -18,7 +18,7 @@ function descrever(m: Movimento): string {
 
 export function Creditos() {
   const { saldo } = useConta();
-  const itens = carrinho.usar();
+  const custo = carrinho.usar().reduce((s, l) => s + l.creditos, 0);
   const [pacote, setPacote] = useState<PacoteId | null>(null);
   const [extrato, setExtrato] = useState<Movimento[] | null>(null);
   const [erro, setErro] = useState("");
@@ -36,21 +36,24 @@ export function Creditos() {
       <p className="saldo-grande">
         <span>Seu saldo</span>
         <strong>{saldo === null ? "…" : creditos(saldo)}</strong>
-        {itens.length > 0 && (
+        {custo > 0 && (
           <Link to="/carrinho" className="botao">
-            Voltar ao carrinho ({creditos(itens.length)})
+            Voltar ao carrinho ({creditos(custo)})
           </Link>
         )}
       </p>
 
       <h2>Adicionar créditos</h2>
-      <p className="secao-texto">1 crédito = 1 empresa. O Pix é simulado: nada é cobrado.</p>
+      <p className="secao-texto">
+        Uma empresa custa 1 crédito no nível Essencial, 3 no Completo e 8 no Vertical. Os créditos valem por um ano. O Pix é simulado:
+        nada é cobrado.
+      </p>
       <ul className="pacotes">
         {Object.values(CREDIT_PACKAGES).map((p) => (
           <li key={p.id} className="cartao">
             <strong>{numero(p.credits)} créditos</strong>
             <span className="preco">{reais(p.priceReais)}</span>
-            <small>{reais(p.priceReais / p.credits)} por empresa</small>
+            <small>{reais(p.priceReais / p.credits)} por crédito</small>
             <button
               type="button"
               className="botao botao-claro"

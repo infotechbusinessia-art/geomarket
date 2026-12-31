@@ -3,6 +3,22 @@ const real = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL"
 
 export const numero = (n: number) => inteiro.format(n);
 export const reais = (n: number) => real.format(n);
+export const reaisInteiros = (n: number) => `R$ ${inteiro.format(n)}`;
+
+const GRANDEZAS: Array<[number, string]> = [
+  [1e9, "bi"],
+  [1e6, "mi"],
+  [1e3, "mil"],
+];
+/** 1234567 → "1,2 mi". */
+export function curto(n: number): string {
+  for (const [peso, nome] of GRANDEZAS) {
+    if (n < peso * 0.9995) continue;
+    const v = n / peso;
+    return `${(v < 10 ? Math.round(v * 10) / 10 : Math.round(v)).toLocaleString("pt-BR")} ${nome}`;
+  }
+  return inteiro.format(n);
+}
 
 export function plural(n: number, um: string, varios: string): string {
   return `${numero(n)} ${n === 1 ? um : varios}`;

@@ -4,27 +4,46 @@ import { Link, useNavigate } from "react-router-dom";
 import { Icone } from "../componentes/Icone";
 import { PixSimulado } from "../componentes/PixSimulado";
 import { avisar, Estado, Falha } from "../componentes/ui";
+import { useAcesso } from "../lib/acesso";
 import { api, ErroApi, mensagemDe, type Compra } from "../lib/api";
 import { useConta } from "../lib/conta";
 import { creditos, empresas, numero, reais } from "../lib/formato";
 import { carrinho } from "../lib/guardado";
+import { NIVEIS } from "../lib/lote";
+import { atual } from "../lib/pacote";
+import { useRecurso } from "../lib/recurso";
 
-const PRIMEIRAS = 20;
+type Orcamento = { empresas: number; creditos: number; por_nivel: number[]; ja_compradas: number; retiradas: number };
 
 export function Carrinho() {
-  const itens = carrinho.usar();
+  const lotes = carrinho.usar();
   const { saldo, definirSaldo, atualizar } = useConta();
+  const acesso = useAcesso().dados;
   const navegar = useNavigate();
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState("");
   const [pacote, setPacote] = useState<PacoteId | null>(null);
-  const [todos, setTodos] = useState(false);
   // Muda junto com o carrinho: repetir o mesmo pedido não cobra duas vezes.
-  const idem = useMemo(() => crypto.randomUUID(), [itens]);
+  const idem = useMemo(() => crypto.randomUUID(), [lotes]);
 
   useEffect(atualizar, [atualizar]);
 
-  if (!itens.length) {
+  const pedido = async () => ({
+    versao: (await atual()).versao,
+    itens: lotes.map(({ uf, nivel, linhas }) => ({ uf, nivel, linhas })),
+  });
+  // O preço final é do servidor: ele tira o que já foi comprado em qualquer mês e o que saiu da base.
+  const orcamento = useRecurso(lotes.length ? `orcamento:${idem}` : null, async () =>
+    api<Orcamento>("/v1/compras/orcamento", await pedido()).catch((e) => {
+      if (e instanceof ErroApi && e.status === 409) {
+        carrinho.limpar();
+        avisar("A base foi atualizada e o carrinho foi esvaziado. Refaça a busca.");
+      }
+      throw e;
+    }),
+  );
+
+  if (!lotes.length) {
     return (
       <div className="pagina">
         <h1>Carrinho</h1>
@@ -43,27 +62,23 @@ export function Carrinho() {
     );
   }
 
-  const custo = itens.length;
-  const falta = saldo === null ? 0 : Math.max(0, custo - saldo);
-  const sugestao = Object.values(CREDIT_PACKAGES).find((p) => p.credits >= falta)!;
+  const o = orcamento.dados;
+  const custo = o?.creditos ?? null;
+  const falta = saldo === null || custo === null ? 0 : Math.max(0, custo - saldo);
+  const sugestao = Object.values(CREDIT_PACKAGES).find((p) => p.credits >= falta) ?? Object.values(CREDIT_PACKAGES).at(-1)!;
+  const precisaEntrar = acesso?.login === "email" && !acesso.email;
 
   const comprar = async () => {
     setEnviando(true);
     setErro("");
     try {
-      const r = await api<{ compra: Compra; saldo: number }>("/v1/compras", {
-        itens: itens.map((i) => ({ lead_id: i.id, nivel: "essencial" })),
-        idem,
-      });
+      const descricao = lotes.length === 1 ? lotes[0]!.nome : `${lotes[0]!.nome} e mais ${lotes.length - 1}`;
+      const r = await api<{ compra: Compra; saldo: number }>("/v1/compras", { ...(await pedido()), idem, descricao });
       definirSaldo(r.saldo);
       navegar(`/compras?id=${r.compra.id}&nova=1`);
       carrinho.limpar();
     } catch (e) {
-      const fora = e instanceof ErroApi && (e.dados.indisponiveis as number[] | undefined);
-      if (fora) {
-        carrinho.remover(fora);
-        avisar(`${empresas(fora.length)} ${fora.length === 1 ? "saiu" : "saíram"} do carrinho.`);
-      }
+      if (e instanceof ErroApi && e.dados.entrar) return navegar("/conta?volta=/carrinho");
       setErro(mensagemDe(e));
       atualizar();
     } finally {
@@ -74,83 +89,101 @@ export function Carrinho() {
   return (
     <div className="pagina pagina-dupla">
       <h1>Carrinho</h1>
-      <section className="cartao resumo-compra" aria-label="Resumo da compra">
-        <dl className="conta">
-          <div>
-            <dt>{empresas(custo)}</dt>
-            <dd>{creditos(custo)}</dd>
-          </div>
-          <div>
-            <dt>Seu saldo</dt>
-            <dd>{saldo === null ? "…" : creditos(saldo)}</dd>
-          </div>
-          <div className="conta-total">
-            <dt>{falta ? "Faltam" : "Saldo depois da compra"}</dt>
-            <dd>{saldo === null ? "…" : creditos(falta || saldo - custo)}</dd>
-          </div>
-        </dl>
+      <section className="cartao resumo-compra" aria-label="Resumo da compra" aria-busy={!o && !orcamento.erro}>
+        {orcamento.erro ? (
+          <Falha mensagem="Não foi possível calcular o preço." aoTentar={orcamento.tentarDeNovo} />
+        ) : (
+          <dl className="conta">
+            {o?.por_nivel.map(
+              (n, i) =>
+                n > 0 && (
+                  <div key={NIVEIS[i]!.id}>
+                    <dt>
+                      {empresas(n)}, {NIVEIS[i]!.nome}
+                    </dt>
+                    <dd>{creditos(n * [1, 3, 8][i]!)}</dd>
+                  </div>
+                ),
+            )}
+            {Boolean(o?.ja_compradas) && (
+              <div>
+                <dt>{empresas(o!.ja_compradas)} que você já comprou</dt>
+                <dd>sem custo</dd>
+              </div>
+            )}
+            {Boolean(o?.retiradas) && (
+              <div>
+                <dt>{empresas(o!.retiradas)} fora da base a pedido</dt>
+                <dd>sem custo</dd>
+              </div>
+            )}
+            <div>
+              <dt>Total</dt>
+              <dd>{custo === null ? "…" : creditos(custo)}</dd>
+            </div>
+            <div>
+              <dt>Seu saldo</dt>
+              <dd>{saldo === null ? "…" : creditos(saldo)}</dd>
+            </div>
+            <div className="conta-total">
+              <dt>{falta ? "Faltam" : "Saldo depois da compra"}</dt>
+              <dd>{saldo === null || custo === null ? "…" : creditos(falta || saldo - custo)}</dd>
+            </div>
+          </dl>
+        )}
         {erro && <Falha mensagem={erro} />}
-        {falta > 0 ? (
+        {precisaEntrar ? (
+          <>
+            <Link to="/conta?volta=/carrinho" className="botao botao-grande">
+              Entrar para comprar
+            </Link>
+            <p className="apagado">Enviamos um código para o seu e-mail. O carrinho continua aqui.</p>
+          </>
+        ) : falta > 0 ? (
           <>
             <button type="button" className="botao botao-grande" onClick={() => setPacote(sugestao.id)}>
               Adicionar {creditos(sugestao.credits)}
             </button>
             <p className="apagado">
-              Pacote de {reais(sugestao.priceReais)}, com Pix simulado: nada é cobrado.{" "}
-              <Link to="/creditos">Ver outros pacotes</Link>
+              Pacote de {reais(sugestao.priceReais)}, com Pix simulado: nada é cobrado. <Link to="/creditos">Ver outros pacotes</Link>
             </p>
           </>
         ) : (
           <>
-            <button
-              type="button"
-              className="botao botao-grande"
-              disabled={enviando || saldo === null}
-              onClick={comprar}
-            >
-              {enviando ? "Preparando o arquivo…" : `Comprar por ${creditos(custo)}`}
+            <button type="button" className="botao botao-grande" disabled={enviando || saldo === null || !o?.empresas} onClick={comprar}>
+              {enviando ? "Comprando…" : o && !o.empresas ? "Você já tem todas" : `Comprar por ${custo === null ? "…" : creditos(custo)}`}
             </button>
-            <p className="apagado">
-              O arquivo sai na hora, em Excel e CSV. Empresa que você já comprou não é cobrada de novo.
-            </p>
+            <p className="apagado">O arquivo sai na hora, em Excel e CSV.</p>
           </>
         )}
       </section>
 
-      <section aria-label="Empresas no carrinho">
+      <section aria-label="Listas no carrinho">
         <ul className="itens">
-          {itens.slice(0, todos ? undefined : PRIMEIRAS).map((i) => (
-            <li key={i.id}>
+          {lotes.map((l) => (
+            <li key={l.id}>
               <div>
-                <strong>{i.nome}</strong>
+                <strong>{l.nome}</strong>
                 <span>
-                  {i.atividade} · {i.cidade}
+                  {empresas(l.qtd)} · {NIVEIS.find((n) => n.id === l.nivel)!.nome} · até {creditos(l.creditos)}
                 </span>
-                {i.ei && <span className="apagado">Empresário individual, sem contato</span>}
+                {l.busca && <Link to={`/buscar?${l.busca}`}>Ver a busca</Link>}
               </div>
-              <button
-                type="button"
-                className="botao-icone"
-                aria-label={`Remover ${i.nome}`}
-                onClick={() => carrinho.remover([i.id])}
-              >
+              <button type="button" className="botao-icone" aria-label={`Remover ${l.nome}`} onClick={() => carrinho.remover(l.id)}>
                 <Icone nome="lixeira" />
               </button>
             </li>
           ))}
         </ul>
         <div className="acoes">
-          {!todos && itens.length > PRIMEIRAS && (
-            <button type="button" className="botao botao-claro" onClick={() => setTodos(true)}>
-              Mostrar as outras {numero(itens.length - PRIMEIRAS)}
-            </button>
-          )}
           <Link to="/buscar" className="botao botao-claro">
             Continuar buscando
           </Link>
-          <button type="button" className="botao botao-texto" onClick={carrinho.limpar}>
-            Esvaziar carrinho
-          </button>
+          {lotes.length > 1 && (
+            <button type="button" className="botao botao-texto" onClick={carrinho.limpar}>
+              Esvaziar carrinho ({numero(lotes.length)})
+            </button>
+          )}
         </div>
       </section>
       <PixSimulado pacote={pacote} aoFechar={() => setPacote(null)} />

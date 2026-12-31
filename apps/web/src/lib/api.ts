@@ -34,26 +34,11 @@ export function mensagemDe(erro: unknown): string {
   return erro instanceof ErroApi ? erro.message : "Algo deu errado. Tente de novo.";
 }
 
-export type Empresa = {
-  id: number;
-  cnpj: string;
-  nome: string;
-  cidade: string;
-  municipio: number;
-  bairro: string | null;
-  cnae: string;
-  atividade: string;
-  porte: string | null;
-  abertura: string | null;
-  ei: boolean;
-  telefone: boolean;
-  email: boolean;
-  comprada: boolean;
-};
-export type ResultadoBusca = { total: number; pagina: number; empresas: Empresa[] };
+export type Previa = { linha: number; nome: string; cnpj: string; rua: string | null };
 
 export type Compra = {
   id: string;
+  versao: string;
   descricao: string;
   qtd: number;
   creditos: number;

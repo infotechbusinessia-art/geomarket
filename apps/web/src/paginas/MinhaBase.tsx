@@ -1,25 +1,28 @@
-import { nomeDoSetor } from "@infotech/core";
+import { deBase64, paraBase64, UFS, type Nivel } from "@infotech/core";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Icone } from "../componentes/Icone";
 import { avisar, Falha } from "../componentes/ui";
 import { api, mensagemDe } from "../lib/api";
-import { contagens } from "../lib/dados";
-import { empresas, numero, plural } from "../lib/formato";
-import { carrinho, minhaBase, type MinhaBase as Base } from "../lib/guardado";
+import { useCompradas } from "../lib/compradas";
+import { acharNaUf, tamanhoDaUf } from "../lib/etiquetas";
+import { creditos, empresas, numero } from "../lib/formato";
+import { carrinho, linhasDaMinhaBase, linhasNoCarrinho, minhaBase } from "../lib/guardado";
+import { montarLote } from "../lib/lote";
+import { atual } from "../lib/pacote";
+import { useRecurso } from "../lib/recurso";
 
 const POR_ENVIO = 5000;
 const MAX_CNPJS = 50_000;
 
 export function MinhaBase() {
-  const { dados } = contagens.usar();
   const base = minhaBase.usar();
-  const itens = carrinho.usar();
+  const [params] = useSearchParams();
   const [texto, setTexto] = useState("");
   const [lendo, setLendo] = useState(false);
   const [erro, setErro] = useState("");
 
-  const comparar = async (nome: string, ler: () => Promise<string[]>) => {
+  const enviarCnpjs = async (nome: string, ler: () => Promise<string[]>) => {
     setErro("");
     setLendo(true);
     try {
@@ -27,23 +30,24 @@ export function MinhaBase() {
         throw new Error("arquivo");
       });
       if (!cnpjs.length) {
-        setErro(
-          "Não encontramos nenhum CNPJ válido. Confira se a planilha tem uma coluna de CNPJ com 14 dígitos.",
-        );
+        setErro("Não encontramos nenhum CNPJ válido. Confira se a planilha tem uma coluna de CNPJ com 14 dígitos.");
         return;
       }
       if (cnpjs.length > MAX_CNPJS) {
         setErro(`A lista tem ${numero(cnpjs.length)} CNPJs. O limite é ${numero(MAX_CNPJS)} por vez.`);
         return;
       }
-      const encontradas: Base["encontradas"] = [];
+      const partes: Uint8Array[] = [];
       for (let i = 0; i < cnpjs.length; i += POR_ENVIO) {
-        const r = await api<{ encontradas: Base["encontradas"] }>("/v1/dedupe", {
-          cnpjs: cnpjs.slice(i, i + POR_ENVIO),
-        });
-        encontradas.push(...r.encontradas);
+        partes.push(deBase64((await api<{ etiquetas: string }>("/v1/dedupe", { cnpjs: cnpjs.slice(i, i + POR_ENVIO) })).etiquetas));
       }
-      minhaBase.salvar({ versao: dados?.versao ?? "", nome, lidos: cnpjs.length, encontradas });
+      const etiquetas = new Uint8Array(partes.reduce((s, p) => s + p.length, 0));
+      let onde = 0;
+      for (const p of partes) {
+        etiquetas.set(p, onde);
+        onde += p.length;
+      }
+      minhaBase.salvar({ versao: (await atual()).versao, nome, validos: cnpjs.length, etiquetas: paraBase64(etiquetas), ufs: {} });
       setTexto("");
     } catch (e) {
       setErro(
@@ -58,57 +62,25 @@ export function MinhaBase() {
 
   const enviar = (arquivo: File | undefined) => {
     if (!arquivo) return;
-    void comparar(arquivo.name, async () => (await import("../lib/cnpjs")).lerArquivo(arquivo));
+    void enviarCnpjs(arquivo.name, async () => (await import("../lib/cnpjs")).lerArquivo(arquivo));
   };
-
-  const repetidas = base ? itens.filter((i) => base.encontradas.some((e) => e.id === i.id)) : [];
 
   return (
     <div className="pagina">
       <h1>Minha base</h1>
       <p className="secao-texto">
-        Envie sua lista de clientes e não gaste créditos com empresas que você já conhece.
+        Envie sua lista de clientes para não pagar por quem você já conhece, ver onde eles estão no mapa e completar os dados deles.
       </p>
 
       {base && (
         <section className="cartao resultado-base" aria-live="polite">
           <p className="apagado">{base.nome}</p>
-          <dl className="numeros">
-            <div>
-              <dt>CNPJs válidos na sua lista</dt>
-              <dd>{numero(base.lidos)}</dd>
-            </div>
-            <div>
-              <dt>Também estão no portal</dt>
-              <dd>{numero(base.encontradas.length)}</dd>
-            </div>
-          </dl>
-          {base.encontradas.length ? (
-            <>
-              <p>
-                {plural(base.encontradas.length, "empresa aparece", "empresas aparecem")} na busca com
-                o aviso “Na sua base” e não {base.encontradas.length === 1 ? "entra" : "entram"} quando
-                você adiciona todas.
-              </p>
-              {dados && <Onde base={base} dados={dados} />}
-            </>
-          ) : (
-            <p>Nenhuma empresa da sua lista está à venda aqui: tudo o que você comprar será novo.</p>
-          )}
+          <p>
+            <strong>{numero(base.validos)} CNPJs válidos.</strong> Agora escolha em que estados procurar.
+          </p>
+          <Comparar inicial={params.get("uf") ?? "SP"} />
           <div className="acoes">
-            {repetidas.length > 0 && (
-              <button
-                type="button"
-                className="botao"
-                onClick={() => {
-                  carrinho.remover(repetidas.map((i) => i.id));
-                  avisar(`${empresas(repetidas.length)} fora do carrinho.`);
-                }}
-              >
-                Tirar {empresas(repetidas.length)} do carrinho
-              </button>
-            )}
-            <Link to="/buscar" className={repetidas.length ? "botao botao-claro" : "botao"}>
+            <Link to="/buscar" className="botao">
               Buscar empresas novas
             </Link>
             <button type="button" className="botao botao-texto" onClick={minhaBase.apagar}>
@@ -138,7 +110,7 @@ export function MinhaBase() {
           }}
         />
         <Icone nome="arquivo" tamanho={28} />
-        <strong>{lendo ? "Lendo e comparando…" : base ? "Enviar outra planilha" : "Escolher planilha"}</strong>
+        <strong>{lendo ? "Lendo…" : base ? "Enviar outra planilha" : "Escolher planilha"}</strong>
         <span>Excel (.xlsx) ou CSV com uma coluna de CNPJ</span>
       </label>
 
@@ -146,7 +118,7 @@ export function MinhaBase() {
         className="colar"
         onSubmit={(e) => {
           e.preventDefault();
-          void comparar("Lista colada", async () => {
+          void enviarCnpjs("Lista colada", async () => {
             const { extrairCnpjs, linhasDeTexto } = await import("../lib/cnpjs");
             return extrairCnpjs(linhasDeTexto(texto));
           });
@@ -162,33 +134,106 @@ export function MinhaBase() {
           onChange={(e) => setTexto(e.target.value)}
         />
         <button className="botao botao-claro" disabled={lendo || !texto.trim()}>
-          Comparar lista
+          Usar esta lista
         </button>
       </form>
 
       <p className="nota">
-        A planilha é aberta no seu aparelho. Só os números de CNPJ são enviados para a comparação e nada
-        fica guardado no servidor. O resultado fica salvo neste navegador até você apagar.
+        A planilha é aberta no seu aparelho. Só os números de CNPJ vão ao servidor, que devolve um código para cada um e não guarda
+        nada. A comparação acontece aqui, e o resultado fica neste navegador até você apagar.
       </p>
     </div>
   );
 }
 
-function Onde({ base, dados }: { base: Base; dados: import("@infotech/core").Contagens }) {
-  const grupos = new Map<string, number>();
-  for (const e of base.encontradas) {
-    const chave = `${nomeDoSetor(dados, e.cnae.slice(0, 2))} · ${dados.cidades[e.municipio]?.[0]}`;
-    grupos.set(chave, (grupos.get(chave) ?? 0) + 1);
-  }
-  const ordem = [...grupos].sort((a, b) => b[1] - a[1]);
+function Comparar({ inicial }: { inicial: string }) {
+  const base = minhaBase.usar()!;
+  const [uf, setUf] = useState(UFS[inicial] ? inicial : "SP");
+  const [andamento, setAndamento] = useState<number | null>(null);
+  const [erro, setErro] = useState(false);
+  const { dados: bytes } = useRecurso(`etiquetas:${uf}`, () => tamanhoDaUf(uf));
+
+  const comparar = async () => {
+    setErro(false);
+    setAndamento(0);
+    try {
+      const linhas = await acharNaUf(uf, base.etiquetas, setAndamento);
+      minhaBase.guardarUf(uf, linhas);
+    } catch (e) {
+      console.error(e);
+      setErro(true);
+    } finally {
+      setAndamento(null);
+    }
+  };
+
   return (
-    <ul className="lista-simples">
-      {ordem.slice(0, 5).map(([nome, n]) => (
-        <li key={nome}>
-          {nome}: {n}
-        </li>
-      ))}
-      {ordem.length > 5 && <li>e mais {ordem.length - 5} combinações de setor e cidade</li>}
-    </ul>
+    <>
+      <div className="comparar">
+        <label className="grupo">
+          Estado
+          <select className="campo" value={uf} disabled={andamento !== null} onChange={(e) => setUf(e.target.value)}>
+            {Object.entries(UFS)
+              .sort(([, a], [, b]) => a.nome.localeCompare(b.nome, "pt-BR"))
+              .map(([sigla, { nome }]) => (
+                <option key={sigla} value={sigla}>
+                  {nome}
+                </option>
+              ))}
+          </select>
+        </label>
+        <button type="button" className="botao botao-claro" disabled={andamento !== null} onClick={comparar}>
+          {andamento === null ? `Comparar${bytes ? ` (${Math.max(0.1, bytes / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB)` : ""}` : `Comparando ${Math.round(andamento * 100)}%`}
+        </button>
+      </div>
+      {erro && <Falha mensagem="A comparação parou no meio. Confira a internet e tente de novo." />}
+      <ul className="itens">
+        {Object.entries(base.ufs).map(([sigla, { n }]) => (
+          <li key={sigla}>
+            <div>
+              <strong>{UFS[sigla]!.nome}</strong>
+              <span>{n ? `${empresas(n)} da sua lista estão no portal e não entram nas suas compras.` : "Nenhuma empresa da sua lista está à venda aqui."}</span>
+              {n > 0 && <Completar uf={sigla} />}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** Vender só o que falta: os dados atuais de quem já é cliente. */
+function Completar({ uf }: { uf: string }) {
+  const base = minhaBase.usar();
+  const lotes = carrinho.usar();
+  const compradas = useCompradas(uf);
+  const [nivel, setNivel] = useState<Nivel>("completo");
+  const noCarrinho = linhasNoCarrinho(lotes, uf);
+  const linhas = [...(linhasDaMinhaBase(base, uf) ?? [])].filter((l) => !compradas.has(l) && !noCarrinho.has(l));
+  if (!linhas.length) return <span className="apagado">Os dados deles já são seus ou estão no carrinho.</span>;
+  const teto = linhas.length * { essencial: 1, completo: 3, vertical: 8 }[nivel];
+  return (
+    <span className="completar">
+      <label>
+        <span className="so-leitor">Nível dos dados em {UFS[uf]!.nome}</span>
+        <select className="campo" value={nivel} onChange={(e) => setNivel(e.target.value as Nivel)}>
+          <option value="essencial">Essencial</option>
+          <option value="completo">Completo</option>
+          <option value="vertical">Vertical</option>
+        </select>
+      </label>
+      <button
+        type="button"
+        className="botao botao-claro"
+        onClick={() => {
+          const entrou = carrinho.adicionar(
+            montarLote({ uf, nome: `Dados dos meus clientes · ${UFS[uf]!.nome}`, busca: "", nivel, creditos: teto }, linhas),
+          );
+          avisar(entrou ? "No carrinho. O preço final sai lá: empresa sem site ou nota paga menos." : "Passa do limite do carrinho. Compre o que já está nele e volte aqui.");
+        }}
+      >
+        Completar os dados, até {creditos(teto)}
+      </button>
+    </span>
   );
 }

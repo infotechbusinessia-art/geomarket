@@ -5,28 +5,21 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const api = new URL("../apps/api/", import.meta.url);
-const carga = new URL("../data/private/2026-11-real/", import.meta.url);
 
-if (!existsSync(new URL("carga.sql", carga))) {
-  console.error("Falta a carga privada. Gere com: PYTHONPATH=. python3 scripts/gerar_dados_site.py");
-  process.exit(1);
-}
+execFileSync("npx", ["wrangler", "d1", "execute", "geomarket-db", "--local", "--yes", "--file", "schema.sql"], {
+  cwd: api,
+  stdio: ["ignore", "ignore", "inherit"],
+});
 
-function d1(...args) {
-  return execFileSync("npx", ["wrangler", "d1", "execute", "geomarket-db", "--local", "--yes", ...args], {
-    cwd: api,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-}
-
-d1("--file", "schema.sql");
-const impressao = readFileSync(new URL("carga.impressao", carga), "utf8").trim();
-if (!d1("--json", "--command", "SELECT impressao FROM carga_aplicada").includes(impressao)) {
-  d1("--file", new URL("carga.sql", carga).pathname);
-}
+// A chave abre os contatos do pacote usado no build: a do pipeline ou, no pacote de teste, os bytes 0 a 31.
+const doPipeline = join(process.env.GEOMARKET_DADOS ?? join(homedir(), "geomarket-dados"), "chave-dos-dados.txt");
+const chave = existsSync(doPipeline)
+  ? readFileSync(doPipeline, "utf8").trim()
+  : Buffer.from(Array.from({ length: 32 }, (_, i) => i)).toString("hex");
 
 const letras = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const codigo = Array.from(randomBytes(20), (b) => letras[b % letras.length])
@@ -37,6 +30,7 @@ writeFileSync(
   [
     `MOCK_WEBHOOK_SECRET=${randomBytes(24).toString("hex")}`,
     `ADMIN_BOOTSTRAP_CODE=${codigo}`,
+    `GEOMARKET_DATA_KEY=${chave}`,
     // Conta "acima do teto": a IA não é chamada, porque localmente o wrangler abriria o login.
     "MOCK_ACCOUNT_AI_NEURONS=10000",
     "",

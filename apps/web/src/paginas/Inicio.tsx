@@ -1,84 +1,97 @@
-import { CREDIT_PACKAGES, CREDITOS_BONUS, somar } from "@infotech/core";
+import { CREDIT_PACKAGES, CREDITOS_BONUS, LEVEL_CREDITS } from "@infotech/core";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { opcoesCidade, opcoesSetor, SETOR_INICIAL, TODOS } from "../componentes/escolhas";
+import { opcoesCategoria, opcoesLugar } from "../componentes/escolhas";
 import { Icone } from "../componentes/Icone";
-import { Mapa } from "../componentes/Mapa";
 import { Seletor } from "../componentes/Seletor";
-import { Falha } from "../componentes/ui";
-import { contagens, mapaSp } from "../lib/dados";
+import { descobrirCategoria } from "../lib/categoria";
+import { useExemplo } from "../lib/exemplo";
 import { empresas, numero, plural, reais } from "../lib/formato";
+import { mesPorExtenso } from "../lib/mercado";
+import { NIVEIS } from "../lib/lote";
+import { brasil, categorias, cidades } from "../lib/pacote";
+import { useRecurso } from "../lib/recurso";
 
 export function Inicio() {
-  const { dados, erro, tentarDeNovo } = contagens.usar();
-  const mapa = mapaSp.usar().dados;
+  const { dados } = useRecurso("inicio", async () => {
+    const [br, lugares, ks] = await Promise.all([brasil(), cidades(), categorias()]);
+    return { cidades: lugares, lugares: opcoesLugar(br, lugares), vendas: opcoesCategoria(ks) };
+  });
+  const exemplo = useExemplo();
   const navegar = useNavigate();
-  const [setor, setSetor] = useState(SETOR_INICIAL);
-  const [cidade, setCidade] = useState("");
+  const [vendo, setVendo] = useState("");
+  const [lugar, setLugar] = useState("3550308");
 
-  const filtroSetor = setor === TODOS ? null : setor;
-  const total = dados && somar(dados, cidade || null, filtroSetor);
-  const base = dados && somar(dados);
-  const destino = (extra: Record<string, string> = {}) =>
-    `/buscar?${new URLSearchParams({ setor, ...(cidade && { cidade }), ...extra })}`;
+  const ir = () => {
+    const p = new URLSearchParams();
+    const i = dados?.cidades.ib.indexOf(Number(lugar)) ?? -1;
+    if (i >= 0) {
+      let fim = 0;
+      p.set("uf", dados!.cidades.uf.find(([, n]) => i < (fim += n))![0]);
+      p.set("cidade", lugar);
+    } else p.set("uf", /^\d/.test(lugar) ? "SP" : lugar);
+    if (vendo) p.set("vendo", vendo);
+    navegar(`/buscar?${p}`);
+  };
 
   return (
     <>
       <section className="abertura">
         <div className="abertura-dentro">
           <div className="abertura-texto">
-            <h1>Descubra para quais empresas vender em São Paulo</h1>
+            <h1>Ache quem compra o que você vende, em qualquer cidade do Brasil</h1>
             <p>
-              Escolha um setor e uma cidade, veja quantas empresas existem e baixe a lista em Excel
-              com telefone e e-mail quando a empresa informou.
+              Diga o seu produto e o lugar. Você vê no mapa as empresas que costumam comprar, quanto se consome ali e quantos já
+              vendem. Depois baixa a lista em Excel.
             </p>
-            {erro && (
-              <Falha mensagem="Não foi possível carregar os dados." aoTentar={tentarDeNovo} />
-            )}
             <div className="cartao busca-rapida">
               <Seletor
-                rotulo="Setor"
-                valor={setor}
-                opcoes={dados ? opcoesSetor(dados, cidade || null) : []}
-                dica="Ex.: restaurante, farmácia, oficina"
-                aoEscolher={setSetor}
+                rotulo="O que você vende"
+                valor={vendo}
+                opcoes={dados?.vendas ?? [{ valor: "", nome: "Escolha o produto" }]}
+                dica="Ex.: queijo, ração, cimento"
+                aoEscolher={setVendo}
+                descobrir={descobrirCategoria}
               />
               <Seletor
-                rotulo="Cidade"
-                valor={cidade}
-                opcoes={dados ? opcoesCidade(dados, filtroSetor) : []}
-                dica="Digite o nome da cidade"
-                aoEscolher={setCidade}
+                rotulo="Onde"
+                valor={lugar}
+                opcoes={dados?.lugares ?? [{ valor: "3550308", nome: "São Paulo, SP" }]}
+                dica="Digite a cidade ou o estado"
+                aoEscolher={setLugar}
               />
-              <button
-                type="button"
-                className="botao botao-grande"
-                disabled={!total}
-                onClick={() =>
-                  navegar(setor === TODOS && !cidade ? `/buscar?setor=${TODOS}` : destino())
-                }
-              >
-                {total ? `Ver ${empresas(total.pj)}` : "Carregando…"}
+              <button type="button" className="botao botao-grande" onClick={ir}>
+                {vendo ? "Ver quem compra" : "Ver empresas"}
               </button>
-              <p className="apagado">
-                Pesquisar é grátis. Cada empresa custa 1 crédito e você começa com {CREDITOS_BONUS}.
-              </p>
+              <p className="apagado">Pesquisar é grátis. Você começa com {CREDITOS_BONUS} créditos, o bastante para {CREDITOS_BONUS} empresas.</p>
             </div>
           </div>
-          <div className="abertura-mapa">
-            {mapa && dados ? (
-              <Mapa
-                mapa={mapa}
-                contagens={dados}
-                setor={filtroSetor}
-                cidade={cidade || null}
-                aoEscolher={(codigo) => setCidade(dados.cidades[codigo] ? codigo : "")}
-              />
-            ) : (
-              <div className="mapa osso" />
-            )}
-            <p className="apagado">Toque em uma cidade para escolher. Os números são da amostra.</p>
-          </div>
+          {exemplo && (
+            <article className="cartao exemplo" aria-label="Exemplo real">
+              <p className="apagado">Exemplo com os dados de {mesPorExtenso(exemplo.versao)}</p>
+              <h2>
+                Quem vende {exemplo.produto} em {exemplo.lugar}
+              </h2>
+              <dl className="mercado-numeros">
+                <div>
+                  <dt>Possíveis compradores</dt>
+                  <dd>{empresas(exemplo.compradores)}</dd>
+                  <dd className="apagado">
+                    {numero(exemplo.telefone)} com telefone, {numero(exemplo.email)} com e-mail
+                  </dd>
+                </div>
+                {exemplo.mercado.slice(2).map((d) => (
+                  <div key={d.rotulo}>
+                    <dt>{d.rotulo}</dt>
+                    <dd>{d.valor}</dd>
+                  </div>
+                ))}
+              </dl>
+              <Link to={exemplo.busca} className="botao botao-claro">
+                Abrir este exemplo
+              </Link>
+            </article>
+          )}
         </div>
       </section>
 
@@ -88,15 +101,14 @@ export function Inicio() {
           <li>
             <h3>Pesquise de graça</h3>
             <p>
-              Veja quantas empresas há por setor, cidade e bairro. Nome e CNPJ aparecem parcialmente
-              até a compra.
+              {exemplo ? `São ${empresas(exemplo.total)} ativas, dos 26 estados e do Distrito Federal.` : "São todas as empresas ativas do Brasil."}{" "}
+              Escolha por produto, setor, bairro, raio ou desenhando no mapa.
             </p>
           </li>
           <li>
-            <h3>Tire quem você já conhece</h3>
+            <h3>Tire quem você já atende</h3>
             <p>
-              Envie sua planilha de clientes em <Link to="/minha-base">Minha base</Link>. A leitura é
-              feita no seu aparelho e nada fica guardado.
+              Envie sua planilha de clientes em <Link to="/minha-base">Minha base</Link>. Você só paga por empresa nova.
             </p>
           </li>
           <li>
@@ -106,65 +118,58 @@ export function Inicio() {
         </ol>
       </section>
 
-      <section className="secao duas-colunas">
-        <div>
-          <h2>O que vem no arquivo</h2>
-          <ul className="lista-certa">
-            {[
-              "CNPJ, razão social e nome fantasia",
-              "Telefone e e-mail informados à Receita, quando existem",
-              "Atividade principal e porte",
-              "Endereço, bairro, cidade e CEP",
-              "Data de abertura",
-            ].map((t) => (
-              <li key={t}>
-                <Icone nome="certo" />
-                {t}
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div>
-          <h2>O que você precisa saber</h2>
-          <ul className="lista-simples">
-            <li>
-              <strong>É uma amostra.</strong>{" "}
-              {base
-                ? `Há ${empresas(base.pj)} à venda, de um estado que tem muito mais.`
-                : "O estado tem muito mais empresas do que as mostradas aqui."}{" "}
-              Não use estes números como tamanho de mercado.
+      <section className="secao">
+        <h2>O que vem de cada empresa</h2>
+        <ul className="pacotes pacotes-niveis">
+          {NIVEIS.map((n) => (
+            <li key={n.id} className="cartao">
+              <strong>{n.nome}</strong>
+              <span className="preco">{plural(LEVEL_CREDITS[n.id], "crédito", "créditos")}</span>
+              <p>{n.resumo}.</p>
+              {n.id !== "essencial" && <small>Só para empresas em que esses dados foram encontrados. As outras saem pelo nível que tiverem.</small>}
             </li>
-            <li>
-              <strong>Contatos não foram testados.</strong> São os que a empresa informou à Receita e
-              podem estar antigos ou ser do contador.
-            </li>
-            <li>
-              <strong>MEI não é vendido.</strong> Entra só na contagem
-              {base && ` (${plural(base.mei, "MEI", "MEIs")} na amostra)`}. Empresário individual sai
-              sem contato.
-            </li>
-            <li>
-              <strong>O Pix é simulado.</strong> Nesta versão nada é cobrado.
-            </li>
-          </ul>
-        </div>
+          ))}
+        </ul>
       </section>
 
       <section className="secao">
         <h2>Preços</h2>
-        <p className="secao-texto">1 crédito = 1 empresa. Os créditos comprados valem por um ano.</p>
+        <p className="secao-texto">Os créditos comprados valem por um ano. Nesta versão de teste o Pix é simulado e nada é cobrado.</p>
         <ul className="pacotes">
           {Object.values(CREDIT_PACKAGES).map((p) => (
             <li key={p.id} className="cartao">
               <strong>{numero(p.credits)} créditos</strong>
               <span className="preco">{reais(p.priceReais)}</span>
-              <small>{reais(p.priceReais / p.credits)} por empresa</small>
+              <small>{reais(p.priceReais / p.credits)} por crédito</small>
             </li>
           ))}
         </ul>
-        <Link to={`/buscar?setor=${SETOR_INICIAL}`} className="botao botao-grande">
-          Começar com {CREDITOS_BONUS} créditos grátis
-        </Link>
+      </section>
+
+      <section className="secao">
+        <h2>Antes de comprar, saiba</h2>
+        <ul className="lista-certa">
+          {[
+            ["Contatos não foram testados.", "São os que a empresa informou à Receita Federal. Alguns estão antigos ou são do contador, e o arquivo avisa quando há sinal disso."],
+            ["MEI não é vendido.", `Entra só em contagem${exemplo ? `: são ${numero(exemplo.mei)} no país` : ""}. Empresário individual sai sem nome e sem contato.`],
+            ["Consumo é estimativa.", "Vem em faixa, calculada com as pesquisas do IBGE. Não é venda medida."],
+          ].map(([forte, resto]) => (
+            <li key={forte}>
+              <Icone nome="certo" />
+              <span>
+                <strong>{forte}</strong> {resto}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p className="acoes">
+          <Link to="/ajuda" className="botao botao-claro">
+            Perguntas frequentes
+          </Link>
+          <a href="/cidades" className="botao botao-claro">
+            Empresas por cidade
+          </a>
+        </p>
       </section>
     </>
   );
