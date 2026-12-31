@@ -2,6 +2,7 @@ import { cleanCnpj, validateCnpj } from "@infotech/core";
 import { ErroDeUso, type Env } from "../ambiente.js";
 import { chaveDosDados } from "../dados/registros.js";
 import type { BancoMedido } from "../db/medido.js";
+import { apagarEmpresa } from "../enriquecimento/lote.js";
 import { agora } from "../visitante.js";
 
 const VALIDADE = 60_000;
@@ -27,11 +28,11 @@ export async function retirados(env: Env, db: BancoMedido): Promise<ReadonlySet<
 export async function retirar(env: Env, db: BancoMedido, bruto: unknown, canal: "portal" | "admin"): Promise<void> {
   const cnpj = cleanCnpj(String(bruto ?? ""));
   if (!validateCnpj(cnpj)) throw new ErroDeUso(400, "Confira o CNPJ: ele não é válido.");
-  await db
-    .prepare(
-      "INSERT INTO optout (cnpj, escopo, pedido_em, canal) VALUES (?, 'tudo', ?, ?) ON CONFLICT (cnpj) DO NOTHING",
-    )
-    .bind(cnpj, agora(), canal)
-    .all();
+  await db.batch([
+    db
+      .prepare("INSERT INTO optout (cnpj, escopo, pedido_em, canal) VALUES (?, 'tudo', ?, ?) ON CONFLICT (cnpj) DO NOTHING")
+      .bind(cnpj, agora(), canal),
+    ...apagarEmpresa(db, cnpj),
+  ]);
   memoria.delete(env.DB);
 }

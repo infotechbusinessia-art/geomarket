@@ -6,6 +6,7 @@ import { iaLigada } from "../controle.js";
 import { lerJson } from "../dados/pacote.js";
 import type { AccountUsageClient } from "../quotas/accountUsage.js";
 import { gateWorkersAi, hojeUtc, somarNeurons } from "../quotas/counters.js";
+import { classificador } from "../subtipos.js";
 import { garantirConta } from "../visitante.js";
 
 const PERGUNTAS_POR_DIA = 5;
@@ -87,7 +88,9 @@ export function criarConsultor(usage: AccountUsageClient) {
       const produto = String(texto ?? "").trim().slice(0, 120);
       if (produto.length < 2) throw new ErroDeUso(400, "Escreva o que você vende.");
       const categorias = await lerJson<Categoria[]>(c.env, "categorias");
+      // O tipo de cliente citado ("para pizzarias") sai do dicionário, sem gastar IA.
+      const subtipos = classificador.citados(produto).slice(0, 5).map((s) => ({ id: s.id, chave: s.chave, nome: s.nome }));
       const { resultado, ...resto } = await usarIa(c, (ai) => escolherCategoria(ai, produto, categorias));
-      return c.json({ categoria: resultado, ...resto });
+      return c.json({ categoria: resultado, subtipos, ...resto });
     });
 }

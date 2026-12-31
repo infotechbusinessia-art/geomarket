@@ -36,6 +36,7 @@ async function juntarContas(db: BancoMedido, de: string, para: string): Promise<
     db.prepare("UPDATE ledger SET conta_id = ?1 WHERE conta_id = ?2 AND lote_id NOT LIKE 'bonus:%'").bind(para, de),
     db.prepare("UPDATE pagamento SET conta_id = ?1 WHERE conta_id = ?2").bind(para, de),
     db.prepare("UPDATE lista SET conta_id = ?1 WHERE conta_id = ?2").bind(para, de),
+    db.prepare("UPDATE OR IGNORE acompanhamento SET conta_id = ?1 WHERE conta_id = ?2").bind(para, de),
   ]);
 }
 

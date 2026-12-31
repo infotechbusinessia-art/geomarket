@@ -2,7 +2,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import { ErroDeUso, type Contexto } from "../ambiente.js";
 import { conferirCodigo, enviarCodigo, lerEmail } from "../conta/codigo.js";
 import { temEmail } from "../conta/email.js";
-import { agora, sha256Hex, tokenAleatorio } from "../visitante.js";
+import { agora, contaExistente, sha256Hex, tokenAleatorio } from "../visitante.js";
 
 const COOKIE = "gm_admin";
 const DURACAO = 7 * 86400;
@@ -65,8 +65,13 @@ export async function entrar(c: Contexto, email: string, codigo: string): Promis
   return endereco;
 }
 
-/** E-mail do admin logado; recusa a requisição se não houver sessão válida. */
+/** Identifica a sessão para o limite por minuto, sem consultar o banco. */
+export const cookieDeAdmin = (c: Contexto) => getCookie(c, COOKIE) ?? "";
+
+/** E-mail do admin logado. Sem sessão, 401; com sessão só de comprador, 403. */
 export async function exigirAdmin(c: Contexto): Promise<string> {
+  const conferido = c.get("admin");
+  if (conferido) return conferido;
   const token = getCookie(c, COOKIE);
   const sessao = token
     ? await c
@@ -76,8 +81,10 @@ export async function exigirAdmin(c: Contexto): Promise<string> {
         .first<{ email: string }>()
     : null;
   if (!sessao || !emailsAutorizados(c.env.ADMIN_EMAILS).has(sessao.email)) {
+    if (await contaExistente(c, c.get("db"))) throw new ErroDeUso(403, "Esta área é só da administração.", { entrar: true });
     throw new ErroDeUso(401, "Entre para ver o painel.");
   }
+  c.set("admin", sessao.email);
   return sessao.email;
 }
 

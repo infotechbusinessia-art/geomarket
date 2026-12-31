@@ -58,7 +58,7 @@ export type Env = {
   ROBO_TOKEN?: string;
 };
 
-export type Ctx = { Bindings: Env; Variables: { db: BancoMedido } };
+export type Ctx = { Bindings: Env; Variables: { db: BancoMedido; admin?: string } };
 export type Contexto = Context<Ctx>;
 
 export function emProducao(env: Env): boolean {

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { criarAdmin } from "./admin/rotas.js";
+import { cookieDeAdmin } from "./admin/auth.js";
 import { ErroDeUso, type Ctx } from "./ambiente.js";
 import { atual } from "./dados/pacote.js";
 import { BancoMedido } from "./db/medido.js";
@@ -7,6 +8,7 @@ import { LimitePorMinuto } from "./limite.js";
 import { createAccountUsageClient } from "./quotas/accountUsage.js";
 import { cfgComFailSafe, corteEfetivoPct, fracaoServicos } from "./quotas/config.js";
 import { estadoCorteConta, lerUso, registrarRequisicao, travaDeServico } from "./quotas/counters.js";
+import { acompanhamento } from "./rotas/acompanhamento.js";
 import { carteira } from "./rotas/carteira.js";
 import { compras } from "./rotas/compras.js";
 import { conta } from "./rotas/conta.js";
@@ -16,11 +18,20 @@ import { previa } from "./rotas/previa.js";
 import { criarRobos } from "./rotas/robos.js";
 
 const TETO_POR_MINUTO = 60;
-/** Rotas caras ou sensíveis têm um teto próprio, menor. */
+/** Rotas caras ou sensíveis têm um teto próprio, menor. `:cnpj` conta todas as empresas juntas. */
 const TETOS: Record<string, number> = {
   "/api/admin/entrar": 5,
   "/api/admin/codigo": 3,
   "/api/admin/cotas": 10,
+  "/api/admin/empresas": 30,
+  "/api/admin/empresas/resumo": 10,
+  "/api/admin/empresas/exportar": 3,
+  "/api/admin/empresas/:cnpj": 30,
+  "/api/admin/empresas/:cnpj/subtipo": 20,
+  "/api/admin/empresas/:cnpj/reprocessar": 10,
+  "/api/admin/subtipo/testar": 30,
+  "/api/admin/execucoes": 10,
+  "/api/admin/auditoria": 10,
   "/v1/entrar": 8,
   "/v1/entrar/codigo": 4,
   "/v1/entrar/codigo-pessoal": 5,
@@ -30,7 +41,13 @@ const TETOS: Record<string, number> = {
   "/v1/ia/mensagens": 10,
   "/v1/ia/categoria": 10,
   "/v1/compras": 10,
+  "/v1/acompanhamento": 30,
 };
+const PADROES = Object.keys(TETOS)
+  .filter((k) => k.includes(":"))
+  .map((k) => [new RegExp(`^${k.replace(/:\w+/g, "[^/]+")}$`), k] as const);
+/** A rota com teto a que o endereço pertence. O endereço exato vale antes do padrão. */
+const rotaComTeto = (path: string) => (Object.hasOwn(TETOS, path) ? path : PADROES.find(([r]) => r.test(path))?.[1]);
 const CORPO_MAXIMO = 200_000;
 
 export function criarApp({
@@ -60,9 +77,13 @@ export function criarApp({
 
     const ip = c.req.header("cf-connecting-ip") ?? "local";
     const geral = Number(c.env.PUBLIC_RATE_LIMIT_PER_MIN) || TETO_POR_MINUTO;
+    const rota = rotaComTeto(path);
+    // No admin conta também por sessão: trocar de rede não dá um limite novo.
+    const sessao = path.startsWith("/api/admin/") ? cookieDeAdmin(c) : "";
     if (
       limite.excedeu(ip, geral) ||
-      (TETOS[path] && limite.excedeu(`${path} ${ip}`, TETOS[path]))
+      (rota && limite.excedeu(`${rota} ${ip}`, TETOS[rota]!)) ||
+      (rota && sessao && limite.excedeu(`${rota} sessao ${sessao}`, TETOS[rota]!))
     ) {
       c.header("retry-after", "60");
       throw new ErroDeUso(429, "Muitos pedidos em pouco tempo. Espere um minuto e tente de novo.");
@@ -84,8 +105,9 @@ export function criarApp({
     const corte = await estadoCorteConta(c.env, usage);
     const pathConsome =
       path.startsWith("/v1/ia/") ||
+      path === "/api/robos/enriquecimento" ||
       (method !== "GET" &&
-        (path.startsWith("/v1/compras") || path.startsWith("/v1/listas") || path === "/v1/dedupe"));
+        (path.startsWith("/v1/compras") || path.startsWith("/v1/listas") || path === "/v1/dedupe" || path === "/v1/acompanhamento"));
     if (corte.ativo && pathConsome) {
       throw new ErroDeUso(
         503,
@@ -131,6 +153,7 @@ export function criarApp({
   app.route("/", compras);
   app.route("/", listas);
   app.route("/", criarConsultor(usage));
+  app.route("/", acompanhamento);
   app.route("/", criarAdmin(usage));
   app.route("/", criarRobos(usage));
 

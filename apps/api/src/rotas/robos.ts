@@ -4,6 +4,7 @@ import { resumoDoDia } from "../admin/painel.js";
 import { ErroDeUso, type Ctx } from "../ambiente.js";
 import { enviarEmail, temEmail } from "../conta/email.js";
 import { gravarControle, lerControles } from "../controle.js";
+import { gravarExecucao, gravarLote, MAX_LOTE_BYTES, pendencias } from "../enriquecimento/lote.js";
 import type { AccountUsageClient } from "../quotas/accountUsage.js";
 import { agora, sha256Hex } from "../visitante.js";
 
@@ -90,6 +91,19 @@ export function criarRobos(usage: AccountUsageClient) {
       // Pipeline (enriquecimento/carga) lê `cnpjs` para excluir quem pediu remoção.
       return c.json({ cnpjs: results.map((r) => r.cnpj) });
     })
+    /** Resultado do enriquecimento, para o admin consultar. O arquivo completo continua cifrado na release. */
+    .post("/api/robos/enriquecimento", async (c) => {
+      const corpo = await c.req.text();
+      // O limite geral olha o cabeçalho, que pode faltar.
+      if (corpo.length > MAX_LOTE_BYTES) throw new ErroDeUso(413, "Lote grande demais.");
+      return c.json(await gravarLote(c.get("db"), JSON.parse(corpo)));
+    })
+    .post("/api/robos/execucao", async (c) => {
+      await gravarExecucao(c.get("db"), await c.req.json());
+      return c.json({ ok: true });
+    })
+    /** Correções de subtipo e pedidos de reprocessamento feitos no admin. */
+    .get("/api/robos/pendencias", async (c) => c.json(await pendencias(c.get("db"))))
     .post("/api/robos/resumo", async (c) => {
       const resumo = resumoDoDia(await painelDe(c, usage));
       const donos = (c.env.ADMIN_EMAILS ?? "").split(/[,;\s]+/).filter((e) => e.includes("@"));

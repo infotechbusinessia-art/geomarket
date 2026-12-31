@@ -71,7 +71,7 @@ export function Admin() {
         setEntrada(false);
       },
       (e) => {
-        if (e instanceof ErroApi && e.status === 401) setEntrada(true);
+        if (e instanceof ErroApi && (e.status === 401 || e.status === 403)) setEntrada(true);
         else setErro(mensagemDe(e));
       },
     );
