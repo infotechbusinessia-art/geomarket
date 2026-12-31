@@ -22,6 +22,7 @@ from geomarket import cnpj as _limpo
 
 from . import cota_busca, estado
 from .esquema import normalizar
+from .ia import numero, primeiro_objeto_json
 
 UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -35,6 +36,11 @@ AUTOTESTE = {
 GEMINI_MODELO = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
 PAUSA_GROUNDING = float(os.environ.get("D_PAUSA_GROUNDING", "4") or "4")
 LIMITE_CONSULTAS_UF = 15
+# Buscas demoram mais que extração. Ainda assim, uma fonte fora do ar não pode segurar o job.
+TIMEOUT = (5, 30)
+FALHAS_PARA_PARAR = 3
+ORCAMENTO_S = numero("D_ORCAMENTO_S", 360)
+MODELOS_GROUNDING = 2
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 TAVILY_URL = "https://api.tavily.com/search"
 COMPOUND_PREFERIDOS = ["groq/compound-mini", "groq/compound"]
@@ -193,6 +199,7 @@ class GuardaFonte:
         self.paradas: set[str] = set()
         self.usos: dict[str, int] = {}
         self.log: list[dict[str, Any]] = []
+        self.falhas: dict[str, int] = {}
 
     def ok(self, fonte: str) -> bool:
         return fonte not in self.paradas
@@ -203,6 +210,12 @@ class GuardaFonte:
 
     def registrar(self, fonte: str, **k: Any) -> None:
         self.log.append({"fonte": fonte, **k})
+        # Tempo esgotado, queda de conexão ou 5xx. Três seguidas e a fonte para até o fim.
+        status = k.get("status")
+        ruim = bool(k.get("bloqueio")) and (status is None or status >= 500)
+        self.falhas[fonte] = self.falhas.get(fonte, 0) + 1 if ruim else 0
+        if self.falhas[fonte] >= FALHAS_PARA_PARAR:
+            self.parar(fonte, f"{FALHAS_PARA_PARAR} falhas seguidas")
         print(json.dumps({"scrape": {"fonte": fonte, **k}}, ensure_ascii=False), flush=True)
 
     def inspecionar(self, fonte: str, status: int, corpo: str, url: str = "") -> str | None:
@@ -296,7 +309,7 @@ def buscar_nota_tavily(
                 "include_answer": True,
                 "max_results": 5,
             },
-            timeout=45,
+            timeout=TIMEOUT,
         )
         http_status = r.status_code
         usadas = _tavily_registrar_uso(1)
@@ -409,13 +422,7 @@ def extrair_nota_ra(html: str) -> dict | None:
 
 def _parse_nota_json(texto: str, fonte: str) -> dict | None:
     """Aceita só JSON com nota 1.0–5.0 e URL http(s)."""
-    try:
-        from .c_ia import primeiro_objeto_json
-    except Exception:  # noqa: BLE001
-        primeiro_objeto_json = None  # type: ignore[assignment]
-    obj = None
-    if primeiro_objeto_json:
-        obj = primeiro_objeto_json(texto or "")
+    obj = primeiro_objeto_json(texto or "")
     if obj is None:
         m = re.search(r"\{[\s\S]*\}", texto or "")
         if m:
@@ -461,7 +468,7 @@ def modelo_compound(chave: str = "") -> str | None:
         r = requests.get(
             "https://api.groq.com/openai/v1/models",
             headers={"Authorization": f"Bearer {chave}"},
-            timeout=20,
+            timeout=(5, 15),
         )
         print(
             json.dumps(
@@ -531,7 +538,7 @@ def buscar_nota_groq_compound(
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0,
             },
-            timeout=90,
+            timeout=TIMEOUT,
         )
         http_status = r.status_code
         if r.status_code >= 400:
@@ -621,7 +628,7 @@ def _grounding_modelo(
                 "tools": [{"google_search": {}}],
                 "generationConfig": {"temperature": 0},
             },
-            timeout=90,
+            timeout=TIMEOUT,
         )
         http_status = r.status_code
         corpo = r.text
@@ -647,8 +654,6 @@ def _grounding_modelo(
         if ag is None:
             # grounding às vezes traz URL mas o texto falhou no parse estrito
             try:
-                from .c_ia import primeiro_objeto_json
-
                 obj = primeiro_objeto_json(texto)
                 if isinstance(obj, dict):
                     # tenta completar URL pelos chunks
@@ -711,7 +716,7 @@ def buscar_nota_gemini_grounding(
     except Exception:  # noqa: BLE001
         modelos = [GEMINI_MODELO]
     ultimo = ""
-    for modelo in modelos[:6]:
+    for modelo in modelos[:MODELOS_GROUNDING]:
         try:
             return _grounding_modelo(nome, cidade, guarda, s, chave=chave, modelo=modelo)
         except _CotaModelo as e:
@@ -733,7 +738,7 @@ def buscar_maps_agregado(nome: str, cidade: str, guarda: GuardaFonte, s: request
     ]
     for url in urls:
         try:
-            r = s.get(url, timeout=20, allow_redirects=True)
+            r = s.get(url, timeout=(5, 15), allow_redirects=True)
         except requests.RequestException as e:
             guarda.registrar("google_maps", status=None, url=url[:120], erro=type(e).__name__, achou=False)
             guarda.parar("google_maps", str(e))
@@ -768,7 +773,7 @@ def buscar_reclame_aqui(nome: str, slug: str | None, guarda: GuardaFonte, s: req
         urls.append(f"https://www.reclameaqui.com.br/busca/?q={quote(nome)}")
     for url in urls[:1]:
         try:
-            r = s.get(url, timeout=20, allow_redirects=True)
+            r = s.get(url, timeout=(5, 15), allow_redirects=True)
         except requests.RequestException as e:
             guarda.registrar("reclame_aqui", status=None, url=url[:120], erro=type(e).__name__, achou=False)
             return None
@@ -1000,11 +1005,15 @@ def enriquecer(
             return normalizar(pd.DataFrame()), stats
 
     guarda = GuardaFonte()
+    fim = time.monotonic() + ORCAMENTO_S
     busca = busca_maps or buscar_maps_agregado
     linhas = []
     consultas = 0
     for i, row in enumerate(empresas.itertuples(index=False)):
         if i >= limite or consultas >= LIMITE_CONSULTAS_UF:
+            break
+        if time.monotonic() >= fim:
+            stats["tempo_esgotado"] = True  # quem ficou de fora não ganha marca e volta na próxima
             break
         cnpj = _limpo.limpar(row.cnpj)
         nome = getattr(row, "fantasia", None) or getattr(row, "razao", None) or ""

@@ -218,6 +218,7 @@ def main() -> None:
                 limite_b=x.limite_b,
                 limite_d=x.limite_d,
                 vendaveis=None,
+                partes=len(ufs),
             )
             resumos.append(r)
             print(json.dumps(r, ensure_ascii=False, indent=1), flush=True)

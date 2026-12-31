@@ -173,6 +173,7 @@ class Contexto:
     pedidos: set[str] = field(default_factory=set)
     htmls: dict[str, str] = field(default_factory=dict)
     marcas: list[dict] = field(default_factory=list)
+    partes: int = 1  # UFs que dividem o orçamento de IA neste processo
 
     def fila(self, frente: str, de: pd.DataFrame | None = None) -> pd.DataFrame:
         return estado.fila(self.candidatos if de is None else de, self.estado, frente, self.limites[frente], agora=self.agora, pedidos=self.pedidos)
@@ -228,7 +229,7 @@ def _frente_c(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
     fila = c.fila("C", cand.assign(_t=~cand["cnpj"].isin(c.htmls)).sort_values("_t", kind="stable").drop(columns="_t"))
     f.fila = len(fila)
     avisar(f)
-    df, st = c_ia.enriquecer_sites(fila, c.htmls, limite=len(fila), marcas=c.marcas)
+    df, st = c_ia.enriquecer_sites(fila, c.htmls, limite=len(fila), marcas=c.marcas, ia=c_ia.nova_ia(partes=c.partes))
     f.feitos, f.achados, f.erros = st.get("vistos", 0), len(df), st.get("erros_ia", 0)
     f.detalhe = (
         f"{len(df)} extrações; ia={st.get('provedor_usado') or st.get('provedor')} chamadas={st.get('chamadas_ia', 0)}"
@@ -281,6 +282,7 @@ def rodar(
     limite_d: int = 15,
     vendaveis: Path | None = None,
     agora: int | None = None,
+    partes: int = 1,
 ) -> dict:
     """Uma passada na UF. Cada frente é isolada: a falha de uma vira aviso e não apaga o que as outras acharam.
 
@@ -314,7 +316,7 @@ def rodar(
 
     parte = Parte(enriq, uf)
     c = Contexto(uf, enriq, candidatos, {"A": limite_a, "B": limite_b, "C": limite_c, "D": min(limite_d, d_reputacao.LIMITE_CONSULTAS_UF)},
-                 estado.ler(arq_estado), int(agora if agora is not None else time.time()))  # fmt: skip
+                 estado.ler(arq_estado), int(agora if agora is not None else time.time()), partes=partes)  # fmt: skip
     tavily_antes = d_reputacao.tavily_sessao()["tavily"]
     for nome in pedidas:
         f, c.marcas, t0 = Frente(nome, uf), [], time.time()

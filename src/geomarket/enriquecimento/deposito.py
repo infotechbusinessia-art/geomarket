@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from . import cota_busca, estado
+from . import cota_busca, estado, ia
 from .de_privado import chave_de_env, cifrar_bytes, decifrar_bytes
 from .esquema import mesclar_linhas, normalizar, vazio
 
@@ -199,7 +199,7 @@ def trazer_para_carga(deposito: Deposito | None, destino: Path) -> int:
 
 
 def planejar(deposito: Deposito, execucao: str, ufs: list[str]) -> list[dict]:
-    """Uma entrada por UF para a matriz do Actions, com a parte de cada uma na cota de busca."""
+    """Uma entrada por UF para a matriz do Actions, com a parte de cada uma nas cotas de busca e de IA."""
     try:
         cota = deposito.cota()
         buscas = cota_busca.reservar(cota, execucao, ufs)
@@ -208,4 +208,5 @@ def planejar(deposito: Deposito, execucao: str, ufs: list[str]) -> list[dict]:
     except (Exception, SystemExit) as e:  # sem saber o gasto, ninguém busca
         print(f"AVISO: cota de busca indisponível ({type(e).__name__}); execução sem Tavily.")
         buscas, testar = {}, None
-    return [{"uf": u, "tavily": buscas.get(u, 0), "autoteste": u == testar} for u in ufs]
+    partes = ia.repartir(len(ufs))
+    return [{"uf": u, "tavily": buscas.get(u, 0), "autoteste": u == testar, **partes[i]} for i, u in enumerate(ufs)]
