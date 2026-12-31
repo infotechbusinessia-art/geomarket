@@ -1,8 +1,14 @@
 -- Apaga o schema operacional do Geo Market (e nomes legados) para recriar limpo.
--- Só roda quando a versão do schema diverge; o banco de teste pode ser zerado com segurança.
+-- SÓ AMBIENTE LOCAL (RESET_D1=1 ./deploy.sh local). O deploy.mjs recusa este arquivo com --remote.
 PRAGMA foreign_keys = OFF;
 
 DROP TABLE IF EXISTS schema_meta;
+DROP TABLE IF EXISTS acompanhamento;
+DROP TABLE IF EXISTS robo_execucao;
+DROP TABLE IF EXISTS enriquecimento_pedido;
+DROP TABLE IF EXISTS subtipo_correcao;
+DROP TABLE IF EXISTS enriquecimento_frente;
+DROP TABLE IF EXISTS enriquecimento;
 DROP TABLE IF EXISTS admin_auditoria;
 DROP TABLE IF EXISTS controle;
 DROP TABLE IF EXISTS robo;

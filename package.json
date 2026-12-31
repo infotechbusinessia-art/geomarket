@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "pnpm -r run test && node --test scripts/test_deploy.mjs",
+    "test": "pnpm -r run test && node --test scripts/test_deploy.mjs scripts/deploy-package/schema.test.mjs",
     "typecheck": "pnpm -r run typecheck",
     "build:web": "pnpm --filter @infotech/web build",
     "preparar": "node scripts/preparar-local.mjs",

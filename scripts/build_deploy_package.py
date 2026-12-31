@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELOS = ROOT / "scripts" / "deploy-package"
 API = ROOT / "apps/api"
 SITE = ROOT / "apps/web/dist"
-# 4.x aceita run_worker_first em array; 3.x quebra o deploy e o reset do D1.
+# 4.x aceita run_worker_first em array; 3.x quebra o deploy.
 WRANGLER = "^4.34.0"
 
 
@@ -107,6 +107,7 @@ def main() -> None:
     sql_extra = API / "sql"
     for nome in ("reset.sql", "schema.versao"):
         shutil.copyfile(sql_extra / nome, out / "sql" / nome)
+    shutil.copytree(sql_extra / "migracoes", out / "sql" / "migracoes")
     # Contatos ficam nos arquivos (assets/privado ou GitHub). D1 só schema operacional.
     stamp = f"brasil-{args.version}-schema"
     (out / "sql" / "carga.sql").write_text(

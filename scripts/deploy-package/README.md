@@ -2,8 +2,8 @@
 
 Publica o portal em `https://geomarket-api.<subdomínio>.workers.dev`, no plano gratuito.
 
-Precisa de Linux x64, Node 20+ e um token com **Workers Scripts, D1 e Workers AI: Edit** e
-**Account Settings: Read**. O token vai só no comando; o pacote não o grava.
+Precisa de Linux x64, Node 20+ e um token com **Workers Scripts, D1 e Workers AI: Edit**,
+**Workers KV Storage: Edit** e **Account Settings: Read**. O token vai só no comando; o pacote não o grava.
 
 ```bash
 CLOUDFLARE_API_TOKEN='…' GEOMARKET_DATA_KEY='…' ./deploy.sh plan
@@ -19,9 +19,18 @@ GEOMARKET_STAGING=1 CLOUDFLARE_API_TOKEN='…' GEOMARKET_DATA_KEY='…' ./deploy
 
 ## O que o `apply` faz
 
-1. Cria ou reaproveita o D1 (`geomarket-db` ou `-staging`).
-2. Compara `sql/schema.versao` e colunas críticas com o banco. Se divergir (ou `RESET_D1=1`),
-   roda `sql/reset.sql` e recria — **apaga contas/compras de teste**. Schema compatível é preservado.
+1. Cria ou reaproveita o D1 (`geomarket-db` ou `-staging`) e procura o KV `geomarket-kv` (ou `-staging`) pelo nome.
+   O KV precisa existir: `npx wrangler kv namespace create geomarket-kv`.
+2. Leva o banco até `sql/schema.versao` **sem apagar nada**:
+
+   | Banco | Ação |
+   | --- | --- |
+   | Vazio | cria com `sql/schema.sql` |
+   | Versão anterior conhecida | aplica `sql/migracoes/NNNN_*.sql`, que só acrescentam |
+   | Já na versão | nada |
+   | Versão desconhecida ou coluna faltando | para e explica |
+
+   `RESET_D1=1` só funciona em `./deploy.sh local`. Com o banco remoto, o deploy recusa.
 3. Marca a impressão de schema Brasil (sem carga de leads no D1 — contatos ficam nos arquivos).
 4. Grava `MOCK_WEBHOOK_SECRET`, `ADMIN_BOOTSTRAP_CODE` e, se informado, `GEOMARKET_DATA_KEY`.
 5. Publica o Worker com o site (dados públicos; privado embutido ou via GitHub).
@@ -42,7 +51,7 @@ CLOUDFLARE_API_TOKEN='…' ./deploy.sh novo-codigo
 
 ## O que não é tocado
 
-Workers/bancos sem prefixo `geomarket-`, Pages, DNS, zonas, Access, cobrança, KV e R2.
+Workers, bancos e KV sem prefixo `geomarket-`, Pages, DNS, zonas, Access, cobrança e R2. O conteúdo do KV não muda.
 
 ## Limites
 

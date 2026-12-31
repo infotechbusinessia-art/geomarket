@@ -28,10 +28,16 @@ O que cada comando faz, as permissões do token e o acesso ao `/admin` estão no
 
 ## Regras da conta compartilhada
 
-1. Só recursos `geomarket-*`. O `deploy.sh` recusa rota, domínio, cron, KV, R2 ou nome fora do prefixo, e isso
+1. Só recursos `geomarket-*`. O `deploy.sh` recusa rota, domínio, cron, R2, outro KV ou nome fora do prefixo, e isso
    é coberto por `scripts/test_deploy.mjs`.
 2. O token vai só no comando. Ele nunca é gravado em arquivo nem vira segredo do Worker.
 3. Nada pago e nenhum cron.
+
+## Banco de dados
+
+O schema tem versão (`apps/api/sql/schema.versao`). Para mudar: acrescente em `apps/api/schema.sql`, crie
+`apps/api/sql/migracoes/NNNN_nome.sql` só com `CREATE … IF NOT EXISTS` e aumente a versão. O `apply` aplica o que
+falta e nunca apaga; `reset.sql` só roda no ambiente local.
 
 ## Limites de uso
 

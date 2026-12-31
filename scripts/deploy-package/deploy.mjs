@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,23 +9,27 @@ const PROTEGIDOS = /investx|einstein/i;
 const STAGING = process.env.GEOMARKET_STAGING === "1";
 const WORKER = STAGING ? "geomarket-api-staging" : "geomarket-api";
 const BANCO = STAGING ? "geomarket-db-staging" : "geomarket-db";
+const KV = STAGING ? "geomarket-kv-staging" : "geomarket-kv";
 const CONFIG = STAGING && existsSync("wrangler.staging.toml") ? "wrangler.staging.toml" : "wrangler.toml";
 const CONFIG_REAL = "wrangler.runtime.toml";
 const API = process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4";
-const SEM_ID = "00000000-0000-0000-0000-000000000000";
 
-const SECOES_PERMITIDAS = new Set(["", "assets", "d1_databases", "ai", "vars"]);
+const SECOES_PERMITIDAS = new Set(["", "assets", "d1_databases", "kv_namespaces", "ai", "vars"]);
 const CHAVES_PERMITIDAS = new Set(["name", "main", "no_bundle", "compatibility_date", "workers_dev"]);
 
 class Falha extends Error {}
 
+/** O KV entra sem id real: o `apply` procura o namespace pelo nome. Id escrito à mão poderia ser de outro projeto. */
+const KV_SEM_ID = /^"0{8}-0{4}-0{4}-0{4}-0{11}[01]"$/;
+
 /**
- * Só passa o que este pacote usa: um Worker em workers.dev, um D1 e a IA.
- * Rota, domínio, cron, KV, R2 ou qualquer bloco novo falha aqui, antes de falar com a conta.
+ * Só passa o que este pacote usa: um Worker em workers.dev, um D1, um KV e a IA.
+ * Rota, domínio, cron, R2, outro KV ou qualquer bloco novo falha aqui, antes de falar com a conta.
  */
 export function conferirConfig(texto) {
   const recursos = [];
   let secao = "";
+  let kvs = 0;
   for (const bruta of texto.split("\n")) {
     const linha = bruta.trim();
     if (!linha || linha.startsWith("#")) continue;
@@ -33,12 +37,16 @@ export function conferirConfig(texto) {
     if (cabecalho) {
       secao = cabecalho[1];
       if (!SECOES_PERMITIDAS.has(secao)) throw new Falha(`${CONFIG}: a seção [${secao}] não é permitida.`);
+      if (secao === "kv_namespaces" && ++kvs > 1) throw new Falha(`${CONFIG}: só um KV é permitido.`);
       continue;
     }
     const [, chave, valor] = linha.match(/^([\w.]+)\s*=\s*(.+)$/) ?? [];
     if (!chave) throw new Falha(`${CONFIG}: linha não reconhecida: ${linha}`);
     if (secao === "" && !CHAVES_PERMITIDAS.has(chave)) {
       throw new Falha(`${CONFIG}: a opção ${chave} não é permitida.`);
+    }
+    if (secao === "kv_namespaces" && !(chave === "binding" ? valor === '"KV"' : /^(preview_)?id$/.test(chave) && KV_SEM_ID.test(valor))) {
+      throw new Falha(`${CONFIG}: o KV só aceita o binding KV e o id em branco.`);
     }
     if (chave === "workers_dev" && valor !== "true") throw new Falha("O deploy é só em workers.dev.");
     if (chave === "name" && secao === "") recursos.push({ tipo: "Worker", nome: valor.replaceAll('"', "") });
@@ -103,7 +111,7 @@ async function situacao(conta) {
 }
 
 /** O token chega ao wrangler só pelo ambiente deste processo; segredos vão pela entrada padrão. */
-function wrangler(args, { conta, entrada, silencioso = false, tolerarFalha = false } = {}) {
+function wrangler(args, { conta, entrada, silencioso = false } = {}) {
   const r = spawnSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args], {
     input: entrada,
     stdio: [entrada === undefined ? "ignore" : "pipe", silencioso ? "pipe" : "inherit", silencioso ? "pipe" : "inherit"],
@@ -116,7 +124,7 @@ function wrangler(args, { conta, entrada, silencioso = false, tolerarFalha = fal
     },
   });
   if (r.status !== 0) {
-    if (tolerarFalha) return r.stdout ?? r.stderr ?? "";
+    if (silencioso) console.error((r.stderr || r.stdout || "").slice(-2000));
     throw new Falha(`O comando "wrangler ${args.slice(0, 3).join(" ")}" falhou.`);
   }
   return r.stdout ?? "";
@@ -136,112 +144,186 @@ function exigirWrangler4() {
   }
 }
 
-/** Confere o wrangler.toml com --dry-run antes de qualquer ALTER/RESET no D1. */
+/** Confere o wrangler.toml com --dry-run antes de qualquer mudança no D1. */
 function validarConfigAntesDoD1(conta, config) {
   console.log("\nValidando configuração (wrangler deploy --dry-run)…");
   wrangler(["deploy", "--dry-run", ...config], { conta });
   console.log("Configuração OK (wrangler 4 aceita assets/run_worker_first).");
 }
 
-/** Colunas que o código atual exige. CREATE IF NOT EXISTS não corrige tabelas velhas. */
+/** Colunas que o código exige em cada versão. CREATE IF NOT EXISTS não corrige tabela velha. */
 const COLUNAS_CRITICAS = {
-  pedido: ["id", "conta_id", "seq", "versao", "itens_json", "etiquetas", "niveis", "qtd", "creditos"],
-  sessao: ["token_hash", "conta_id", "expira_em"],
-  acesso: ["conta_id", "codigo_hash"],
-  conta: ["id", "criada_em"],
-  optout: ["cnpj", "pedido_em", "canal"],
-  schema_meta: ["versao", "aplicada_em"],
+  4: {
+    pedido: ["id", "conta_id", "seq", "versao", "itens_json", "etiquetas", "niveis", "qtd", "creditos"],
+    sessao: ["token_hash", "conta_id", "expira_em"],
+    acesso: ["conta_id", "codigo_hash"],
+    conta: ["id", "criada_em"],
+    optout: ["cnpj", "pedido_em", "canal"],
+    admin_auditoria: ["em", "por", "acao", "de", "para"],
+    schema_meta: ["versao", "aplicada_em"],
+  },
+  5: {
+    enriquecimento: ["cnpj", "versao", "linha", "uf", "nome_busca", "subtipo", "subtipo_conf", "frentes_ok", "atualizado_em"],
+    enriquecimento_frente: ["cnpj", "frente", "estado", "fonte", "dados_json", "em"],
+    subtipo_correcao: ["cnpj", "subtipo", "por", "em"],
+    enriquecimento_pedido: ["cnpj", "por", "em", "atendido_em"],
+    robo_execucao: ["id", "uf", "inicio", "estado", "resumo_json"],
+    acompanhamento: ["conta_id", "etiqueta", "estado", "em"],
+  },
 };
+const PRIMEIRA_VERSAO = 4;
 
 /** Lê a versão esperada do pacote (sql/schema.versao). */
 export function versaoDoSchema() {
   return readFileSync("sql/schema.versao", "utf8").trim();
 }
 
-/** Extrai nomes de coluna de um JSON do wrangler d1 execute --json (PRAGMA table_info). */
-export function colunasDoPragma(saidaJson) {
+const numeroDaVersao = (texto) => Number(/^geomarket-schema-(\d+)$/.exec(texto ?? "")?.[1] ?? NaN);
+
+/** "0005_enriquecimento.sql" → { numero: 5, arquivo }. */
+export function listarMigracoes(nomes) {
+  return nomes
+    .map((arquivo) => ({ numero: Number(/^(\d{4})_[\w-]+\.sql$/.exec(arquivo)?.[1] ?? NaN), arquivo }))
+    .filter((m) => Number.isInteger(m.numero))
+    .sort((a, b) => a.numero - b.numero);
+}
+
+/** Migração só acrescenta. Qualquer comando que apague ou altere o que existe reprova o arquivo. */
+export function conferirMigracao(sql, nome = "migração") {
+  const comandos = sql
+    .replace(/--[^\n]*/g, "")
+    .split(";")
+    .map((c) => c.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const ruim = comandos.find((c) => !/^CREATE (TABLE|(UNIQUE )?INDEX) IF NOT EXISTS /i.test(c));
+  if (ruim) throw new Falha(`${nome}: só CREATE … IF NOT EXISTS é permitido. Recusado: ${ruim.slice(0, 80)}`);
+}
+
+/** Resultados de um `wrangler d1 execute --json`, um por comando. Resposta ilegível é erro, nunca "banco vazio". */
+export function resultadosDoJson(saida) {
+  let bruto;
   try {
-    const bruto = JSON.parse(saidaJson);
-    const resultados = Array.isArray(bruto) ? bruto : [bruto];
-    const nomes = new Set();
-    for (const bloco of resultados) {
-      for (const r of bloco.results ?? bloco.result ?? []) {
-        if (r.name) nomes.add(r.name);
-      }
-    }
-    return [...nomes];
+    bruto = JSON.parse(saida.slice(Math.max(0, saida.search(/[[{]/))));
   } catch {
-    return [];
+    throw new Falha("Não consegui ler a resposta do D1. Nada foi alterado.");
   }
+  const blocos = Array.isArray(bruto) ? bruto : [bruto];
+  if (!blocos.length || !blocos.every((b) => Array.isArray(b?.results))) {
+    throw new Falha("O D1 respondeu em um formato inesperado. Nada foi alterado.");
+  }
+  return blocos.map((b) => b.results);
 }
 
-/** true se falta tabela/coluna crítica ou a versão gravada é outra. */
-export function schemaDesatualizado({ versaoGravada, esperada, colunasPorTabela, forcar = false }) {
-  if (forcar) return true;
-  if (!versaoGravada || versaoGravada !== esperada) return true;
-  for (const [tabela, precisas] of Object.entries(COLUNAS_CRITICAS)) {
-    const tem = new Set(colunasPorTabela[tabela] ?? []);
-    if (precisas.some((c) => !tem.has(c))) return true;
+/** O que falta para o banco servir na versão dada. */
+export function colunasQueFaltam(versao, colunasPorTabela) {
+  const faltam = [];
+  for (const [v, tabelas] of Object.entries(COLUNAS_CRITICAS)) {
+    if (Number(v) > versao) continue;
+    for (const [tabela, precisas] of Object.entries(tabelas)) {
+      const tem = new Set(colunasPorTabela[tabela] ?? []);
+      faltam.push(...precisas.filter((c) => !tem.has(c)).map((c) => `${tabela}.${c}`));
+    }
   }
-  return false;
+  return faltam;
 }
 
-/** Schema versionado: se divergir, reset + recreate (banco de teste pode zerar). Depois a carga/impressão. */
-function prepararBanco(onde, opcoes) {
+/**
+ * Decide o que fazer com o banco. Só há quatro saídas e nenhuma apaga dados:
+ * criar (vazio), migrar (versão conhecida e mais velha), nada (já está certo) ou parar e explicar.
+ */
+export function planoDoSchema({ colunasPorTabela, versaoGravada, esperada, migracoes }) {
+  const alvo = numeroDaVersao(esperada);
+  if (!Number.isInteger(alvo)) return { acao: "parar", motivo: `versão inválida no pacote: ${esperada || "vazia"}` };
+  if (!Object.keys(colunasPorTabela).length) return { acao: "criar" };
+
+  const atual = numeroDaVersao(versaoGravada);
+  if (!Number.isInteger(atual) || atual < PRIMEIRA_VERSAO) {
+    return { acao: "parar", motivo: `o banco tem tabelas, mas a versão gravada é "${versaoGravada || "nenhuma"}"` };
+  }
+  if (atual > alvo) return { acao: "parar", motivo: `o banco está na versão ${atual}, mais nova que a ${alvo} deste pacote` };
+  const faltam = colunasQueFaltam(atual, colunasPorTabela);
+  if (faltam.length) return { acao: "parar", motivo: `o banco diz ser a versão ${atual}, mas falta ${faltam.join(", ")}` };
+  if (atual === alvo) return { acao: "nada" };
+
+  const passos = migracoes.filter((m) => m.numero > atual && m.numero <= alvo);
+  if (passos.length !== alvo - atual) return { acao: "parar", motivo: `falta migração entre as versões ${atual} e ${alvo}` };
+  return { acao: "migrar", passos };
+}
+
+/** Leva o banco até a versão do pacote sem apagar nada. Repetir não tem efeito. */
+export function prepararBanco(onde, opcoes, executar = wrangler) {
   const d1 = (...args) => ["d1", "execute", BANCO, onde, "--yes", ...args, ...opcoes.config];
+  const consultar = (sql) => resultadosDoJson(executar(d1("--json", "--command", sql), { ...opcoes, silencioso: true }));
+  const rodarArquivo = (arquivo) => executar(d1("--file", arquivo), { ...opcoes, silencioso: true });
+
+  if (process.env.RESET_D1 === "1") {
+    if (onde !== "--local") {
+      throw new Falha("RESET_D1=1 não funciona com o banco remoto: o deploy nunca apaga contas e compras. Nada foi alterado.");
+    }
+    console.log("\nRESET_D1=1: apagando o banco local.");
+    rodarArquivo("sql/reset.sql");
+  }
+
+  const lerColunas = () => {
+    // Tabelas internas do SQLite e do D1 não contam: banco novo já vem com elas.
+    const tabelas = consultar("SELECT name FROM sqlite_master WHERE type = 'table'")[0]
+      .map((t) => t.name)
+      .filter((t) => /^\w+$/.test(t) && !/^(sqlite_|_cf_|d1_)/.test(t));
+    if (!tabelas.length) return {};
+    // Um comando só: cada chamada ao banco remoto leva segundos.
+    const infos = consultar(tabelas.map((t) => `PRAGMA table_info(${t})`).join("; "));
+    if (infos.length !== tabelas.length) throw new Falha("O D1 não listou todas as tabelas. Nada foi alterado.");
+    return Object.fromEntries(tabelas.map((t, i) => [t, infos[i].map((c) => c.name)]));
+  };
+
   const esperada = versaoDoSchema();
-  const forcar = process.env.RESET_D1 === "1";
+  const migracoes = listarMigracoes(readdirSync("sql/migracoes"));
+  const colunasPorTabela = lerColunas();
+  const versaoGravada = colunasPorTabela.schema_meta
+    ? consultar("SELECT versao FROM schema_meta WHERE id = 1")[0][0]?.versao ?? ""
+    : "";
+  const plano = planoDoSchema({ colunasPorTabela, versaoGravada, esperada, migracoes });
 
-  const meta = wrangler(d1("--json", "--command", "SELECT versao FROM schema_meta WHERE id = 1"), {
-    ...opcoes,
-    silencioso: true,
-    tolerarFalha: true,
-  });
-  let versaoGravada = "";
-  const m = meta.match(/"versao"\s*:\s*"([^"]+)"/);
-  if (m) versaoGravada = m[1];
-
-  const colunasPorTabela = {};
-  for (const tabela of Object.keys(COLUNAS_CRITICAS)) {
-    const saida = wrangler(d1("--json", "--command", `PRAGMA table_info(${tabela})`), {
-      ...opcoes,
-      silencioso: true,
-      tolerarFalha: true,
-    });
-    colunasPorTabela[tabela] = colunasDoPragma(saida);
-  }
-
-  if (schemaDesatualizado({ versaoGravada, esperada, colunasPorTabela, forcar })) {
-    console.log(
-      `\nSchema D1 desatualizado (banco=${versaoGravada || "vazio"}; pacote=${esperada}${forcar ? "; RESET_D1=1" : ""}).`,
+  if (plano.acao === "parar") {
+    throw new Falha(
+      `O D1 ${BANCO} não pode ser atualizado sozinho: ${plano.motivo}.\nNada foi alterado e nada foi apagado. ` +
+        "Confira o banco à mão antes de tentar de novo" +
+        (onde === "--local" ? ", ou rode RESET_D1=1 ./deploy.sh local para refazer só o banco local." : "."),
     );
-    console.log("Recriando tabelas (dados de conta/compra de teste serão apagados).");
-    wrangler(d1("--file", "sql/reset.sql"), { ...opcoes, silencioso: true });
-  } else {
-    console.log(`\nSchema D1 ${esperada} já compatível.`);
   }
-
-  console.log("Aplicando schema.sql");
-  wrangler(d1("--file", "sql/schema.sql"), { ...opcoes, silencioso: true });
-  wrangler(
-    d1(
-      "--command",
-      `INSERT INTO schema_meta (id, versao, aplicada_em) VALUES (1, '${esperada}', unixepoch())
-       ON CONFLICT(id) DO UPDATE SET versao = excluded.versao, aplicada_em = excluded.aplicada_em`,
-    ),
-    { ...opcoes, silencioso: true },
-  );
+  if (plano.acao === "nada") console.log(`\nSchema D1 ${esperada} já está aplicado.`);
+  if (plano.acao === "criar") {
+    console.log(`\nD1 vazio: criando ${esperada}.`);
+    rodarArquivo("sql/schema.sql");
+  }
+  if (plano.acao === "migrar") {
+    console.log(`\nMigrando o D1 de ${versaoGravada} para ${esperada}. Nenhum dado é apagado.`);
+    for (const { arquivo } of plano.passos) conferirMigracao(readFileSync(`sql/migracoes/${arquivo}`, "utf8"), arquivo);
+    for (const { arquivo } of plano.passos) {
+      console.log(`Aplicando ${arquivo}`);
+      rodarArquivo(`sql/migracoes/${arquivo}`);
+    }
+  }
+  if (plano.acao !== "nada") {
+    // A versão só é gravada depois de conferir a estrutura: interrompido no meio, o próximo apply retoma.
+    const faltam = colunasQueFaltam(numeroDaVersao(esperada), lerColunas());
+    if (faltam.length) throw new Falha(`Depois da atualização ainda falta ${faltam.join(", ")}. A versão não foi gravada.`);
+    executar(
+      d1(
+        "--command",
+        `INSERT INTO schema_meta (id, versao, aplicada_em) VALUES (1, '${esperada}', unixepoch())
+         ON CONFLICT(id) DO UPDATE SET versao = excluded.versao, aplicada_em = excluded.aplicada_em`,
+      ),
+      { ...opcoes, silencioso: true },
+    );
+  }
 
   const nova = readFileSync("sql/carga.impressao", "utf8").trim();
-  const atual = wrangler(d1("--json", "--command", "SELECT impressao FROM carga_aplicada"), {
-    ...opcoes,
-    silencioso: true,
-  });
-  if (atual.includes(`"${nova}"`)) {
+  if (consultar("SELECT impressao FROM carga_aplicada")[0].some((c) => c.impressao === nova)) {
     console.log(`Carga ${nova} já está no banco.`);
   } else {
     console.log(`Aplicando a carga ${nova}`);
-    wrangler(d1("--file", "sql/carga.sql"), { ...opcoes, silencioso: true });
+    rodarArquivo("sql/carga.sql");
   }
 }
 
@@ -264,6 +346,21 @@ Acesso ao /admin (aparece só agora e vale um login):
 Para gerar outro: CLOUDFLARE_API_TOKEN='…' ./deploy.sh novo-codigo`);
 }
 
+/** O namespace precisa existir com o nome do projeto. O deploy não cria nem apaga KV. */
+async function acharKv(conta) {
+  const lista = await cloudflare("GET", `/accounts/${conta.id}/storage/kv/namespaces?per_page=100`);
+  const id = lista.find((n) => n.title === KV)?.id;
+  if (!id) throw new Falha(`Não achei o KV ${KV} nesta conta. Crie com: npx wrangler kv namespace create ${KV}`);
+  return id;
+}
+
+/** Troca os ids em branco: o do D1 e, nas linhas do bloco de KV, o do namespace. */
+export function comIdentificadores(texto, banco, kv) {
+  return texto
+    .replace(/(database_id\s*=\s*)"[^"]*"/, `$1"${banco}"`)
+    .replace(/^((?:preview_)?id\s*=\s*)"0{8}-[-0]+[01]"/gm, `$1"${kv}"`);
+}
+
 async function plan() {
   const recursos = conferirConfig(readFileSync(CONFIG, "utf8"));
   const conta = await escolherConta();
@@ -273,13 +370,14 @@ Conta: ${conta.name}
 
 Será alterado:
   Worker ${WORKER}: ${s.worker ? "existe, recebe a nova versão" : "será criado"} (só em workers.dev)
-  D1 ${BANCO}: ${s.banco ? "existe; se o schema divergir, é recriado (apaga dados de teste) e recebe a carga" : "será criado"}
+  D1 ${BANCO}: ${s.banco ? "existe; recebe só migrações aditivas (nada é apagado) e a carga" : "será criado"}
   Segredos do Worker: MOCK_WEBHOOK_SECRET, ADMIN_BOOTSTRAP_CODE e GEOMARKET_DATA_KEY (se informado)
   Schema esperado: ${existsSync("sql/schema.versao") ? readFileSync("sql/schema.versao", "utf8").trim() : "?"}
 
 Não será alterado:
   ${s.outros} Worker(s) sem o prefixo ${PREFIXO}
-  Pages, DNS, zonas, Access, cobrança, KV e R2: este pacote não chama essas APIs
+  KV ${KV}: só é ligado ao Worker; o conteúdo não muda
+  Pages, DNS, zonas, Access, cobrança e R2: este pacote não chama essas APIs
 
 OK: ${recursos.length} recursos, todos com o prefixo ${PREFIXO}.
 Próximo passo: CLOUDFLARE_API_TOKEN='…' ./deploy.sh apply`);
@@ -298,13 +396,15 @@ async function apply() {
     console.log(`D1 ${BANCO} criado.`);
   }
 
+  const kv = await acharKv(conta);
+
   // Só identificadores: nenhum segredo entra neste arquivo.
   writeFileSync(
     CONFIG_REAL,
-    base.replace(SEM_ID, banco).replace("[vars]", `[vars]\nCF_ACCOUNT_ID = "${conta.id}"`),
+    comIdentificadores(base, banco, kv).replace("[vars]", `[vars]\nCF_ACCOUNT_ID = "${conta.id}"`),
   );
   const config = ["--config", CONFIG_REAL];
-  // Falha aqui (ex.: wrangler 3 + run_worker_first) antes de resetar o banco.
+  // Falha aqui (ex.: wrangler 3 + run_worker_first) antes de tocar no banco.
   validarConfigAntesDoD1(conta, config);
   prepararBanco("--remote", { conta, config });
 
