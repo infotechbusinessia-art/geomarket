@@ -1,5 +1,7 @@
 import { getCookie, setCookie } from "hono/cookie";
 import { ErroDeUso, type Contexto } from "../ambiente.js";
+import { conferirCodigo, enviarCodigo, lerEmail } from "../conta/codigo.js";
+import { temEmail } from "../conta/email.js";
 import { agora, sha256Hex, tokenAleatorio } from "../visitante.js";
 
 const COOKIE = "gm_admin";
@@ -14,24 +16,26 @@ function emailsAutorizados(bruto: string | undefined): Set<string> {
   );
 }
 
-/**
- * Entrada com e-mail autorizado + código do deploy. O código vale um único login: ao ser
- * usado fica registrado no banco, e o próximo só sai de `deploy.sh novo-codigo`.
- */
-export async function entrar(c: Contexto, email: string, codigo: string): Promise<string> {
-  const { ADMIN_BOOTSTRAP_CODE: esperado, ADMIN_EMAILS } = c.env;
-  if (!esperado) throw new ErroDeUso(503, "O acesso ainda não foi configurado no deploy.");
+/** Envia o código por e-mail, só para quem é admin. A resposta é a mesma para qualquer endereço. */
+export async function pedirCodigo(c: Contexto, bruto: unknown): Promise<void> {
+  const email = lerEmail(bruto);
+  if (!temEmail(c.env)) {
+    throw new ErroDeUso(503, "O envio de e-mail não foi configurado. Use o código do deploy.");
+  }
+  if (emailsAutorizados(c.env.ADMIN_EMAILS).has(email)) await enviarCodigo(c.env, c.get("db"), email, "admin");
+}
 
-  const endereco = email.trim().toLowerCase();
+/** O código do deploy vale um único login: ao ser usado fica registrado, e o próximo só sai de `deploy.sh novo-codigo`. */
+async function usarCodigoDoDeploy(c: Contexto, codigo: string): Promise<void> {
+  const { ADMIN_BOOTSTRAP_CODE: esperado } = c.env;
+  if (!esperado) throw new ErroDeUso(503, "O acesso ainda não foi configurado no deploy.");
   const hash = await sha256Hex(`admin:${codigo.trim().toUpperCase()}`);
   // Comparar os hashes não revela, pelo tempo de resposta, quanto do código está certo.
-  const correto = hash === (await sha256Hex(`admin:${esperado.trim().toUpperCase()}`));
-  if (!correto || !emailsAutorizados(ADMIN_EMAILS).has(endereco)) {
+  if (hash !== (await sha256Hex(`admin:${esperado.trim().toUpperCase()}`))) {
     throw new ErroDeUso(401, "E-mail ou código incorreto.");
   }
-
-  const db = c.get("db");
-  const { results } = await db
+  const { results } = await c
+    .get("db")
     .prepare(
       "INSERT INTO admin_codigo_usado (codigo_hash, usado_em) VALUES (?, ?) ON CONFLICT (codigo_hash) DO NOTHING RETURNING codigo_hash",
     )
@@ -40,6 +44,15 @@ export async function entrar(c: Contexto, email: string, codigo: string): Promis
   if (!results.length) {
     throw new ErroDeUso(401, "Este código já foi usado. Gere outro com ./deploy.sh novo-codigo.");
   }
+}
+
+/** Entrada com e-mail autorizado e um código: o de seis dígitos do e-mail ou o do deploy. */
+export async function entrar(c: Contexto, email: string, codigo: string): Promise<string> {
+  const endereco = email.trim().toLowerCase();
+  if (!emailsAutorizados(c.env.ADMIN_EMAILS).has(endereco)) throw new ErroDeUso(401, "E-mail ou código incorreto.");
+  const db = c.get("db");
+  if (/^\s*\d{6}\s*$/.test(codigo)) await conferirCodigo(db, endereco, "admin", codigo);
+  else await usarCodigoDoDeploy(c, codigo);
 
   const token = tokenAleatorio();
   await db

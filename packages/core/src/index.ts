@@ -2,9 +2,7 @@ export { validateCnpj, calculateDv, cleanCnpj } from "./cnpj.js";
 export {
   CREDIT_PACKAGES,
   LEVEL_CREDITS,
-  PESSOA_NATURAL_CREDITS,
   REPORT_CREDITS,
-  EXPORT_CREDITS,
   CREDITOS_BONUS,
   MAX_EMPRESAS_POR_COMPRA,
   priceInReais,
@@ -31,16 +29,6 @@ export type {
 } from "./types.js";
 export { gerarCsv, gerarXlsx } from "./planilha.js";
 export type { Celula } from "./planilha.js";
-export {
-  atividadesPorCidade,
-  cidadesPorSetor,
-  interpretar,
-  nomeDoSetor,
-  normalizar,
-  opcoesDeSetor,
-  pertenceAoSetor,
-  setoresPorCidade,
-  somar,
-} from "./contagens.js";
-export type { Contagens, LinhaContagem, OpcaoSetor, Posicao, Total } from "./contagens.js";
+export * from "./setores.js";
+export * from "./ufs.js";
 export * from "./pacote.js";

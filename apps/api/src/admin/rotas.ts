@@ -1,32 +1,38 @@
 import { gerarCsv, type Celula } from "@infotech/core";
 import { Hono } from "hono";
 import { ErroDeUso, type Contexto, type Ctx } from "../ambiente.js";
-import { carregarContagens } from "../base.js";
+import { retirar } from "../compra/optout.js";
+import { temEmail } from "../conta/email.js";
+import { chaveValida, gravarControle } from "../controle.js";
+import { brasil } from "../dados/pacote.js";
 import type { AccountUsageClient } from "../quotas/accountUsage.js";
-import { snapshotCotas } from "../quotas/counters.js";
 import { neuronsSimulados } from "../rotas/consultor.js";
-import { entrar, exigirAdmin, sair } from "./auth.js";
-import { montarPainel, tabelaDoPainel } from "./painel.js";
+import { agora } from "../visitante.js";
+import { entrar, exigirAdmin, pedirCodigo, sair } from "./auth.js";
+import { montarPainel, resumoDoDia, tabelaDoPainel, type Painel } from "./painel.js";
+
+export async function painelDe(c: Contexto, usage: AccountUsageClient): Promise<Painel> {
+  const dias = Number(c.req.query("dias"));
+  const setor = c.req.query("setor") || null;
+  const uf = c.req.query("uf") || null;
+  if (setor && !/^\d{2}$/.test(setor)) throw new ErroDeUso(400, "Setor não encontrado.");
+  if (uf && !(await brasil(c.env)).ufs[uf]) throw new ErroDeUso(400, "Estado não encontrado.");
+  const conta = await usage.getAccountAiUsage({
+    accountId: c.env.CF_ACCOUNT_ID,
+    apiToken: c.env.CF_API_TOKEN,
+    mockNeurons: neuronsSimulados(c.env),
+  });
+  return montarPainel(c.env, c.get("db"), conta, { dias: [7, 30, 90].includes(dias) ? dias : 30, setor, uf });
+}
 
 export function criarAdmin(usage: AccountUsageClient) {
-  const painel = async (c: Contexto) => {
-    const contagens = await carregarContagens(c.env);
-    const dias = Number(c.req.query("dias"));
-    const setor = c.req.query("setor") || null;
-    if (setor && !contagens.divisoes[setor]) throw new ErroDeUso(400, "Setor não encontrado.");
-    const conta = await usage.getAccountAiUsage({
-      accountId: c.env.CF_ACCOUNT_ID,
-      apiToken: c.env.CF_API_TOKEN,
-      mockNeurons: neuronsSimulados(c.env),
-    });
-    return montarPainel(c.get("db"), contagens, conta, {
-      dias: [7, 30, 90].includes(dias) ? dias : 30,
-      setor,
-      uf: c.req.query("uf") || null,
-    });
-  };
-
   return new Hono<Ctx>()
+    .get("/api/admin/acesso", (c) => c.json({ email: temEmail(c.env) }))
+    .post("/api/admin/codigo", async (c) => {
+      const { email } = await c.req.json<{ email?: unknown }>();
+      await pedirCodigo(c, email);
+      return c.json({ ok: true });
+    })
     .post("/api/admin/entrar", async (c) => {
       const { email, codigo } = await c.req.json<{ email?: unknown; codigo?: unknown }>();
       return c.json({ email: await entrar(c, String(email ?? ""), String(codigo ?? "")) });
@@ -39,11 +45,25 @@ export function criarAdmin(usage: AccountUsageClient) {
       await exigirAdmin(c);
       await next();
     })
-    .get("/api/admin/painel", async (c) => c.json(await painel(c)))
-    .get("/api/admin/cotas", async (c) => c.json(await snapshotCotas(c.get("db"))))
+    .get("/api/admin/painel", async (c) => c.json(await painelDe(c, usage)))
+    .get("/api/admin/resumo", async (c) => c.json({ texto: resumoDoDia(await painelDe(c, usage)) }))
+    /** Botões: nenhum apaga dado. Pausar vale no próximo lote do robô; reprocessar é atendido na próxima execução. */
+    .post("/api/admin/controle", async (c) => {
+      const { chave, valor } = await c.req.json<{ chave?: unknown; valor?: unknown }>();
+      const nome = String(chave ?? "");
+      if (!chaveValida(nome, Object.keys((await brasil(c.env)).ufs))) throw new ErroDeUso(400, "Controle desconhecido.");
+      const novo = nome.startsWith("reprocessar:") ? String(agora()) : valor === true ? "1" : "0";
+      await gravarControle(c.get("db"), nome, novo, await exigirAdmin(c));
+      return c.json({ chave: nome, valor: novo });
+    })
+    .post("/api/admin/optout", async (c) => {
+      const { cnpj } = await c.req.json<{ cnpj?: unknown }>();
+      await retirar(c.env, c.get("db"), cnpj, "admin");
+      return c.json({ ok: true });
+    })
     .get("/api/admin/exportar", async (c) => {
       const nome = c.req.query("tabela") ?? "";
-      const linhas = tabelaDoPainel(await painel(c), nome);
+      const linhas = tabelaDoPainel(await painelDe(c, usage), nome);
       if (!linhas) throw new ErroDeUso(400, "Tabela não encontrada.");
       const colunas = Object.keys(linhas[0] ?? {});
       const csv = gerarCsv(

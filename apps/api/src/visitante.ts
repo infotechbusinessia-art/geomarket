@@ -1,11 +1,13 @@
 import { CREDITOS_BONUS } from "@infotech/core";
-import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
-import type { BancoMedido } from "./db/medido.js";
+import { ErroDeUso, type Contexto } from "./ambiente.js";
+import { temEmail } from "./conta/email.js";
+import type { BancoMedido, ConsultaMedida } from "./db/medido.js";
 import { loteDeCredito } from "./wallet.js";
 
 const COOKIE = "gm_visitante";
 const TOKEN = /^[0-9a-f]{64}$/;
+const DURACAO = 180 * 86400;
 
 export function agora(): number {
   return Math.floor(Date.now() / 1000);
@@ -29,23 +31,23 @@ async function contaDoToken(token: string): Promise<string> {
   return `v_${(await sha256Hex(token)).slice(0, 32)}`;
 }
 
-/** Conta do visitante, se ele já tiver uma. Não grava nada. */
-export async function contaExistente(c: Context, db: BancoMedido): Promise<string | null> {
+/** Conta aberta neste navegador, por sessão ou pelo cookie com que ela nasceu. Não grava nada. */
+export async function contaExistente(c: Contexto, db: BancoMedido): Promise<string | null> {
   const token = getCookie(c, COOKIE);
   if (!token || !TOKEN.test(token)) return null;
-  const id = await contaDoToken(token);
-  const conta = await db.prepare("SELECT id FROM conta WHERE id = ?").bind(id).first();
-  return conta ? id : null;
+  const linha = await db
+    .prepare(
+      `SELECT conta_id AS id FROM sessao WHERE token_hash = ?1 AND expira_em > ?2
+       UNION ALL SELECT id FROM conta WHERE id = ?3 LIMIT 1`,
+    )
+    .bind(await sha256Hex(token), agora(), await contaDoToken(token))
+    .first<{ id: string }>();
+  return linha?.id ?? null;
 }
 
-/** Conta do visitante, criada com o bônus na primeira ação que precisa dela. */
-export async function garantirConta(c: Context, db: BancoMedido): Promise<string> {
-  const existente = await contaExistente(c, db);
-  if (existente) return existente;
-
-  const token = tokenAleatorio();
-  const id = await contaDoToken(token);
-  await db.batch([
+/** Instruções que abrem uma conta nova com os créditos de boas-vindas. */
+export function abrirConta(db: BancoMedido, id: string): ConsultaMedida[] {
+  return [
     db
       .prepare("INSERT INTO conta (id, cnpj, razao, plano, criada_em) VALUES (?, ?, ?, 'avulso', ?)")
       .bind(id, `teste:${id}`, "Visitante da versão de teste", agora()),
@@ -57,13 +59,45 @@ export async function garantirConta(c: Context, db: BancoMedido): Promise<string
       creditos: CREDITOS_BONUS,
       diasValidade: 30,
     }),
-  ]);
-  setCookie(c, COOKIE, token, {
+  ];
+}
+
+/**
+ * Conta do navegador. Sem envio de e-mail configurado, nasce na primeira ação que precisa dela;
+ * com e-mail, só quem confirmou o endereço tem conta (e recebe o bônus uma vez).
+ */
+export async function garantirConta(c: Contexto, db: BancoMedido): Promise<string> {
+  const existente = await contaExistente(c, db);
+  if (existente) return existente;
+  if (temEmail(c.env)) throw new ErroDeUso(401, "Entre com seu e-mail para continuar.", { entrar: true });
+  const token = tokenAleatorio();
+  const id = await contaDoToken(token);
+  await db.batch(abrirConta(db, id));
+  gravarCookie(c, token, DURACAO);
+  return id;
+}
+
+export async function abrirSessao(c: Contexto, db: BancoMedido, contaId: string): Promise<void> {
+  const token = tokenAleatorio();
+  await db
+    .prepare("INSERT INTO sessao (token_hash, conta_id, criada_em, expira_em) VALUES (?, ?, ?, ?)")
+    .bind(await sha256Hex(token), contaId, agora(), agora() + DURACAO)
+    .all();
+  gravarCookie(c, token, DURACAO);
+}
+
+export async function encerrarSessao(c: Contexto, db: BancoMedido): Promise<void> {
+  const token = getCookie(c, COOKIE);
+  if (token) await db.prepare("DELETE FROM sessao WHERE token_hash = ?").bind(await sha256Hex(token)).all();
+  gravarCookie(c, "", 0);
+}
+
+function gravarCookie(c: Contexto, valor: string, maxAge: number): void {
+  setCookie(c, COOKIE, valor, {
     path: "/",
     httpOnly: true,
     sameSite: "Lax",
     secure: new URL(c.req.url).protocol === "https:",
-    maxAge: 180 * 86400,
+    maxAge,
   });
-  return id;
 }

@@ -1,12 +1,15 @@
+import type { Categoria } from "@infotech/core";
 import { Hono } from "hono";
-import { emProducao, ErroDeUso, type Ctx, type Env } from "../ambiente.js";
-import { carregarContagens } from "../base.js";
-import { NEURONS_RESERVADOS, redigirComIa, responderComDados } from "../consultor.js";
+import { emProducao, ErroDeUso, type Contexto, type Ctx, type Env } from "../ambiente.js";
+import { escolherCategoria, NEURONS_RESERVADOS, redigirComIa } from "../consultor.js";
+import { iaLigada } from "../controle.js";
+import { lerJson } from "../dados/pacote.js";
 import type { AccountUsageClient } from "../quotas/accountUsage.js";
 import { gateWorkersAi, hojeUtc, somarNeurons } from "../quotas/counters.js";
 import { garantirConta } from "../visitante.js";
 
 const PERGUNTAS_POR_DIA = 5;
+const MAX_FATOS = 2500;
 
 /** Neurons da conta inteira: simulados só fora de produção ou quando o teste define. */
 export function neuronsSimulados(env: Env): number | null | undefined {
@@ -15,19 +18,15 @@ export function neuronsSimulados(env: Env): number | null | undefined {
   return emProducao(env) ? undefined : null;
 }
 
+type Chamada<T> = (ai: NonNullable<Env["AI"]>) => Promise<{ resultado: T | null; neurons: number }>;
+
 export function criarConsultor(usage: AccountUsageClient) {
-  return new Hono<Ctx>().post("/v1/ia/mensagens", async (c) => {
-    const { mensagem } = await c.req.json<{ mensagem?: unknown }>();
-    const pergunta = String(mensagem ?? "").trim().slice(0, 300);
-    if (pergunta.length < 2) throw new ErroDeUso(400, "Escreva sua pergunta.");
-
-    const { texto: fatos, acoes } = responderComDados(await carregarContagens(c.env), pergunta);
-    const comDados = (motivo: string) => c.json({ resposta: fatos, acoes, modo: "dados", motivo });
-
+  /** Passa por todas as travas antes de chamar a IA. Sem ela, o site segue com a resposta calculada da base. */
+  async function usarIa<T>(c: Contexto, chamada: Chamada<T>) {
+    const recusar = (motivo: string) => ({ resultado: null, modo: "dados" as const, motivo });
     const { AI } = c.env;
-    if (!AI) return comDados("ia_indisponivel");
-
     const db = c.get("db");
+    if (!AI || !(await iaLigada(db))) return recusar("ia_indisponivel");
     const cota = await gateWorkersAi({
       db,
       usage,
@@ -36,9 +35,15 @@ export function criarConsultor(usage: AccountUsageClient) {
       mockAccountNeurons: neuronsSimulados(c.env),
       geomarketFrac: c.env.GEOMARKET_AI_FRAC ? Number(c.env.GEOMARKET_AI_FRAC) : undefined,
     });
-    if (!cota.allowed) return comDados(cota.reason);
+    if (!cota.allowed) return recusar(cota.reason);
 
-    const conta = await garantirConta(c, db);
+    let conta: string;
+    try {
+      conta = await garantirConta(c, db);
+    } catch (erro) {
+      if (erro instanceof ErroDeUso && erro.status === 401) return recusar("entrar");
+      throw erro;
+    }
     const dia = hojeUtc();
     const uso = await db
       .prepare(
@@ -48,24 +53,36 @@ export function criarConsultor(usage: AccountUsageClient) {
       )
       .bind(conta, dia, PERGUNTAS_POR_DIA)
       .first<{ perguntas: number }>();
-    if (!uso) return comDados("limite_diario");
+    if (!uso) return recusar("limite_diario");
 
     // Reservar antes de chamar impede que perguntas simultâneas passem do teto juntas.
     if ((await somarNeurons(db, NEURONS_RESERVADOS, dia)) > cota.geomarketCap) {
       await somarNeurons(db, -NEURONS_RESERVADOS, dia);
-      return comDados("geomarket_cap");
+      return recusar("geomarket_cap");
     }
-    const { texto, neurons } = await redigirComIa(AI, pergunta, fatos);
-    if (neurons !== NEURONS_RESERVADOS) {
-      await somarNeurons(db, neurons - NEURONS_RESERVADOS, dia);
-    }
-    if (!texto) return comDados("ia_indisponivel");
-    return c.json({
-      resposta: texto,
-      acoes,
-      modo: "ia",
-      usadas: uso.perguntas,
-      limite: PERGUNTAS_POR_DIA,
+    const { resultado, neurons } = await chamada(AI);
+    if (neurons !== NEURONS_RESERVADOS) await somarNeurons(db, neurons - NEURONS_RESERVADOS, dia);
+    if (resultado === null) return recusar("ia_indisponivel");
+    return { resultado, modo: "ia" as const, usadas: uso.perguntas, limite: PERGUNTAS_POR_DIA };
+  }
+
+  return new Hono<Ctx>()
+    /** `fatos` é a resposta que o navegador já calculou da base. A IA só reescreve e não pode citar outro número. */
+    .post("/v1/ia/mensagens", async (c) => {
+      const { mensagem, fatos } = await c.req.json<{ mensagem?: unknown; fatos?: unknown }>();
+      const pergunta = String(mensagem ?? "").trim().slice(0, 300);
+      const base = String(fatos ?? "").trim().slice(0, MAX_FATOS);
+      if (pergunta.length < 2 || !base) throw new ErroDeUso(400, "Escreva sua pergunta.");
+      const { resultado, ...resto } = await usarIa(c, (ai) => redigirComIa(ai, pergunta, base));
+      return c.json({ resposta: resultado, ...resto });
+    })
+
+    .post("/v1/ia/categoria", async (c) => {
+      const { texto } = await c.req.json<{ texto?: unknown }>();
+      const produto = String(texto ?? "").trim().slice(0, 120);
+      if (produto.length < 2) throw new ErroDeUso(400, "Escreva o que você vende.");
+      const categorias = await lerJson<Categoria[]>(c.env, "categorias");
+      const { resultado, ...resto } = await usarIa(c, (ai) => escolherCategoria(ai, produto, categorias));
+      return c.json({ categoria: resultado, ...resto });
     });
-  });
 }

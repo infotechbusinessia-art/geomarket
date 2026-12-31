@@ -1,25 +1,41 @@
 import { describe, expect, it, vi } from "vitest";
 import { soCitaNumerosDe } from "../src/consultor.js";
 import { parseNeuronsFromAnalytics } from "../src/quotas/accountUsage.js";
-import { CODIGO_ADMIN, EMAIL_ADMIN, itens, montar } from "./apoio.js";
+import { CODIGO_ADMIN, EMAIL_ADMIN, item, montar, pedido } from "./apoio.js";
 
-const PERGUNTA = { mensagem: "Quantos restaurantes tem em Campinas?" };
+const PERGUNTA = {
+  mensagem: "Quantos restaurantes tem em Campinas?",
+  fatos: "Restaurantes em Campinas: 1.234 empresas à venda.",
+};
 
 function ia(content: string, usage = { prompt_tokens: 500, completion_tokens: 100 }) {
   return { run: vi.fn(async () => ({ choices: [{ message: { content } }], usage })) };
 }
 
 describe("consultor", () => {
-  it("sem IA, responde com números da base e link para a busca", async () => {
-    const { cliente } = montar();
-    const r = await cliente("/v1/ia/mensagens", PERGUNTA);
-    expect(r.json.modo).toBe("dados");
-    expect(r.json.resposta).toMatch(/Restaurantes e similares em Campinas: \d+ empresas? à venda/);
-    expect(r.json.acoes[0].href).toBe("/buscar?cidade=6291&setor=5611201");
+  it("sem IA, ou com ela desligada no painel, o site fica com a resposta da base", async () => {
+    const semIa = await montar().cliente("/v1/ia/mensagens", PERGUNTA);
+    expect(semIa.json).toEqual({ resposta: null, modo: "dados", motivo: "ia_indisponivel" });
+    const AI = ia("Resposta.");
+    const { cliente, banco } = montar({ AI });
+    banco.sql.exec("INSERT INTO controle VALUES ('ia', '0', 'dono', 1)");
+    expect((await cliente("/v1/ia/mensagens", PERGUNTA)).json.motivo).toBe("ia_indisponivel");
+    expect(AI.run).not.toHaveBeenCalled();
+  });
+
+  it("escolhe só uma categoria que existe", async () => {
+    const produto = { texto: "vendo picanha para churrascaria" };
+    const a = await montar({ AI: ia("carne_bovina") }).cliente("/v1/ia/categoria", produto);
+    const ids = (await import("../../../fixtures/pacote/dados/2026-11/categorias.json")).default.map((c) => c.id);
+    expect(a.json.categoria).toBe(ids.includes("carne_bovina") ? "carne_bovina" : null);
+    const b = await montar({ AI: ia(`${ids[0]}: é isso`) }).cliente("/v1/ia/categoria", produto);
+    expect(b.json).toMatchObject({ categoria: ids[0], modo: "ia" });
+    const c = await montar({ AI: ia("foguetes") }).cliente("/v1/ia/categoria", produto);
+    expect(c.json.categoria).toBeNull();
   });
 
   it("com IA, usa o texto dela e registra o consumo real de neurons", async () => {
-    const AI = ia("Há restaurantes em Campinas na amostra.");
+    const AI = ia("Há 1.234 restaurantes em Campinas.");
     const { cliente, banco } = montar({ AI });
     const r = await cliente("/v1/ia/mensagens", PERGUNTA);
     expect(r.json).toMatchObject({ modo: "ia", usadas: 1, limite: 5 });
@@ -77,10 +93,10 @@ describe("travas de cota e de abuso", () => {
 
   it("conta requisições e linhas em uma gravação por pedido", async () => {
     const { cliente, banco } = montar();
-    await cliente("/api/busca?setor=56");
+    await cliente("/api/previa?uf=SP&l=AQ==&q=Teste&total=1");
     const uso = banco.sql.prepare("SELECT * FROM uso_dia").get() as Record<string, number>;
     expect(uso.requisicoes).toBe(1);
-    expect(uso.d1_lidas).toBeGreaterThan(2);
+    expect(uso.d1_lidas).toBeGreaterThanOrEqual(1);
     expect(uso.d1_gravadas).toBeGreaterThanOrEqual(2);
   });
 
@@ -97,7 +113,7 @@ describe("admin", () => {
 
   it("exige sessão em todas as rotas", async () => {
     const { cliente } = montar();
-    for (const rota of ["painel", "cotas", "exportar?tabela=cidades", "qualquer"]) {
+    for (const rota of ["painel", "resumo", "exportar?tabela=uf", "qualquer"]) {
       expect((await cliente(`/api/admin/${rota}`)).status).toBe(401);
     }
   });
@@ -122,38 +138,84 @@ describe("admin", () => {
     expect(status.at(-1)).toBe(429);
   });
 
-  it("mostra números reais, filtra por setor e exporta CSV", async () => {
+  it("mostra números reais, filtra por setor e estado e exporta CSV", async () => {
     const { cliente } = montar();
-    await cliente("/v1/compras", { itens: itens(1), idem: "compra-0001" });
+    await cliente("/v1/compras", pedido([item([1])]));
     const pix = await cliente("/v1/pagamentos/pix", { pacoteId: "inicial" });
     await cliente(`/v1/pagamentos/${pix.json.pagamentoId}/simular-aprovacao`, {});
     await cliente("/api/admin/entrar", entrar);
 
     const { json, texto } = await cliente("/api/admin/painel?dias=7");
-    expect(json.base.total).toMatchObject({ pj: 2088, ei: 573, mei: 104 });
+    expect(json.base.total).toMatchObject({ total: 677 });
+    expect(json.base.por_uf.map((u: { uf: string; total: number }) => [u.uf, u.total])).toEqual([["SP", 471], ["RJ", 206]]);
     expect(json.negocio).toMatchObject({ creditos_vendidos: 500, empresas_entregues: 1, contas: 1 });
     expect(json.negocio.por_dia).toHaveLength(7);
-    expect(texto).not.toMatch(/EMPRESA \d|@a\.com|\d{14}/);
+    expect(texto).not.toMatch(/EMPRESA \d|@empresa|\d{14}/);
 
-    const filtrado = await cliente("/api/admin/painel?setor=56");
-    expect(filtrado.json.base.total).toMatchObject({ pj: 232, ei: 179, mei: 39 });
-    const csv = await cliente("/api/admin/exportar?tabela=cidades&setor=56");
-    expect(csv.texto).toContain("codigo;nome;pj;ei;mei");
-    expect(csv.texto).toContain("7107;São Paulo;");
+    const rj = await cliente("/api/admin/painel?setor=56&uf=RJ");
+    expect(rj.json.base.total.total).toBe(rj.json.base.por_uf[0].total);
+    expect(rj.json.base.por_setor).toHaveLength(1);
+    expect((await cliente("/api/admin/painel?uf=XX")).status).toBe(400);
+    const csv = await cliente("/api/admin/exportar?tabela=uf&setor=56");
+    expect(csv.texto).toContain("uf;mei;total;pessoa_natural;telefone");
+  });
+
+  it("entra com o código do e-mail, que só vai para quem é admin", async () => {
+    const enviados: string[] = [];
+    vi.stubGlobal("fetch", async (_: string, r: RequestInit) => {
+      enviados.push(JSON.parse(String(r.body)).text);
+      return new Response("{}");
+    });
+    const { cliente } = montar({ EMAIL_PROVIDER: "resend", EMAIL_API_KEY: "k", EMAIL_FROM: "a@b.com" });
+    expect((await cliente("/api/admin/codigo", { email: "x@x.com" })).json).toEqual({ ok: true });
+    expect(enviados).toEqual([]);
+    await cliente("/api/admin/codigo", { email: EMAIL_ADMIN });
+    const codigo = enviados[0]!.match(/\d{6}/)![0];
+    expect((await cliente("/api/admin/entrar", { email: "x@x.com", codigo })).status).toBe(401);
+    expect((await cliente("/v1/entrar", { email: EMAIL_ADMIN, codigo })).status).toBe(401);
+    expect((await cliente("/api/admin/entrar", { email: EMAIL_ADMIN, codigo })).status).toBe(200);
+    vi.unstubAllGlobals();
+  });
+
+  it("botões gravam só controles conhecidos e o pedido de remoção aparece sem o CNPJ inteiro", async () => {
+    const { cliente } = montar();
+    await cliente("/api/admin/entrar", entrar);
+    expect((await cliente("/api/admin/controle", { chave: "apagar:tudo", valor: true })).status).toBe(400);
+    await cliente("/api/admin/controle", { chave: "fonte:google_maps", valor: false });
+    await cliente("/api/admin/controle", { chave: "reprocessar:SP" });
+    await cliente("/api/admin/optout", { cnpj: "20000036000182" });
+    const { json, texto } = await cliente("/api/admin/painel");
+    expect(json.fontes.find((f: { fonte: string }) => f.fonte === "google_maps").ligado).toBe(false);
+    expect(Number(json.controles["reprocessar:SP"])).toBeGreaterThan(0);
+    expect(json.optout.pedidos[0]).toMatchObject({ cnpj: "20.•••.•••/0001-••", canal: "admin" });
+    expect(texto).not.toContain("20000036000182");
   });
 });
 
-describe("respostas calculadas", () => {
-  it.each([
-    ["como baixo a planilha em excel?", "/compras"],
-    ["vocês vendem MEI?", "setor=56"],
-    ["o pix é de verdade?", "/creditos"],
-    ["quero tirar minha empresa da base", "/privacidade"],
-    ["já tenho uma lista de clientes, como não comprar repetido?", "/minha-base"],
-  ])("%s", async (mensagem, destino) => {
-    const { cliente } = montar();
-    const r = await cliente("/v1/ia/mensagens", { mensagem });
-    expect(r.json.acoes[0].href).toContain(destino);
+describe("robôs", () => {
+  const ROBO_TOKEN = "segredo-dos-robos-com-24-letras";
+  const cabecalho = { authorization: `Bearer ${ROBO_TOKEN}` };
+
+  it("exige o segredo", async () => {
+    expect((await montar().cliente("/api/robos/controle", undefined, { authorization: "Bearer " })).status).toBe(401);
+    const { cliente } = montar({ ROBO_TOKEN });
+    expect((await cliente("/api/robos/optout")).status).toBe(401);
+    expect((await cliente("/api/robos/optout", undefined, cabecalho)).json).toEqual({ cnpjs: [] });
   });
 
+  it("o progresso aparece no painel e devolve o que o dono pausou", async () => {
+    const { cliente } = montar({ ROBO_TOKEN });
+    await cliente("/api/admin/entrar", { email: EMAIL_ADMIN, codigo: CODIGO_ADMIN });
+    await cliente("/api/admin/controle", { chave: "fonte:sites", valor: false });
+    const p = { frente: "B", uf: "SP", estado: "rodando", fila: 100, feitos: 40, achados: 12, erros: 1, por_minuto: 55.5 };
+    const r = await cliente("/api/robos/progresso", p, cabecalho);
+    expect(r.json.controles).toEqual({ "fonte:sites": "0" });
+    await cliente("/api/robos/progresso", { ...p, estado: "erro", detalhe: "sem rede" }, cabecalho);
+    const { json } = await cliente("/api/admin/painel");
+    expect(json.robos).toMatchObject([{ frente: "B", uf: "SP", estado: "erro", feitos: 40 }]);
+    expect(json.robos[0].ultimo_sucesso).toBeGreaterThan(0);
+    const resumo = await cliente("/api/robos/resumo", {}, cabecalho);
+    expect(resumo.json.enviado).toBe(false);
+    expect(resumo.json.texto).toContain("B SP (sem rede)");
+  });
 });

@@ -1,23 +1,33 @@
 import { Hono } from "hono";
 import { criarAdmin } from "./admin/rotas.js";
 import { ErroDeUso, type Ctx } from "./ambiente.js";
+import { atual } from "./dados/pacote.js";
 import { BancoMedido } from "./db/medido.js";
 import { LimitePorMinuto } from "./limite.js";
 import { createAccountUsageClient } from "./quotas/accountUsage.js";
 import { lerUso, registrarRequisicao, travaDeServico } from "./quotas/counters.js";
-import { busca } from "./rotas/busca.js";
 import { carteira } from "./rotas/carteira.js";
 import { compras } from "./rotas/compras.js";
+import { conta } from "./rotas/conta.js";
 import { criarConsultor } from "./rotas/consultor.js";
 import { listas } from "./rotas/listas.js";
+import { previa } from "./rotas/previa.js";
+import { criarRobos } from "./rotas/robos.js";
 
 const TETO_POR_MINUTO = 60;
 /** Rotas caras ou sensíveis têm um teto próprio, menor. */
 const TETOS: Record<string, number> = {
   "/api/admin/entrar": 5,
+  "/api/admin/codigo": 3,
+  "/v1/entrar": 8,
+  "/v1/entrar/codigo": 4,
+  "/v1/entrar/codigo-pessoal": 5,
+  "/v1/conta/codigo-pessoal": 5,
   "/v1/optout": 5,
   "/v1/dedupe": 10,
   "/v1/ia/mensagens": 10,
+  "/v1/ia/categoria": 10,
+  "/v1/compras": 10,
 };
 const CORPO_MAXIMO = 200_000;
 
@@ -34,9 +44,13 @@ export function criarApp({
     return c.json({ error: "Algo deu errado do nosso lado. Tente de novo em instantes." }, 500);
   });
 
-  app.get("/health", (c) =>
-    c.json({ ok: true, service: "geomarket-api", version: c.env.DATA_VERSION, prefix: "geomarket-" }),
-  );
+  app.get("/health", async (c) => {
+    const versao = await atual(c.env).then((a) => a.versao, () => null);
+    return c.json({ ok: versao !== null, service: "geomarket-api", version: versao, prefix: "geomarket-" });
+  });
+
+  // Contatos: só saem por /v1/compras. O conteúdo já é cifrado; o endereço direto também fica fechado.
+  app.all("/privado/*", (c) => c.json({ error: "Endereço não encontrado." }, 404));
 
   app.use("*", async (c, next) => {
     const { path, method } = c.req;
@@ -76,21 +90,23 @@ export function criarApp({
     try {
       await next();
     } finally {
-      const conta = registrarRequisicao(db).catch((e) => console.error("contador de uso", e));
+      const registro = registrarRequisicao(db).catch((e) => console.error("contador de uso", e));
       try {
-        c.executionCtx.waitUntil(conta);
+        c.executionCtx.waitUntil(registro);
       } catch {
-        await conta;
+        await registro;
       }
     }
   });
 
-  app.route("/", busca);
+  app.route("/", conta);
+  app.route("/", previa);
   app.route("/", carteira);
   app.route("/", compras);
   app.route("/", listas);
   app.route("/", criarConsultor(usage));
   app.route("/", criarAdmin(usage));
+  app.route("/", criarRobos(usage));
 
   app.all("*", async (c) => {
     if (c.req.path.startsWith("/v1/") || c.req.path.startsWith("/api/")) {

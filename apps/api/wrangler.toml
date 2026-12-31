@@ -7,13 +7,15 @@ compatibility_date = "2025-07-18"
 # Só *.workers.dev: sem rotas, domínios, DNS, Pages ou Access. Nenhum cron.
 workers_dev = true
 
-# Páginas, mapa e contagens saem direto dos arquivos e não gastam requisições do Worker.
-# Ele só é chamado para /v1, /api, /health e endereços que não existem.
+# Páginas, mapa e dados anônimos saem direto dos arquivos e não gastam requisições do Worker.
+# Ele só é chamado para /v1, /api, /health, endereços que não existem e /privado, onde ficam os
+# contatos cifrados: esse caminho sempre responde 404 para quem está de fora.
 [assets]
 directory = "../web/dist"
 binding = "ASSETS"
 html_handling = "auto-trailing-slash"
 not_found_handling = "none"
+run_worker_first = ["/privado/*"]
 
 [[d1_databases]]
 binding = "DB"
@@ -26,7 +28,6 @@ binding = "AI"
 [vars]
 ENVIRONMENT = "production"
 PAYMENT_PROVIDER = "mock"
-DATA_VERSION = "2026-11-real"
 ADMIN_EMAILS = "infotech.business.ia@gmail.com"
 GEOMARKET_AI_FRAC = "0.15"
 PUBLIC_RATE_LIMIT_PER_MIN = "60"

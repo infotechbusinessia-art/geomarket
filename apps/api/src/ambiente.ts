@@ -9,7 +9,6 @@ export type Env = {
   AI?: { run(modelo: string, entrada: unknown): Promise<unknown> };
   ENVIRONMENT?: string;
   PAYMENT_PROVIDER?: string;
-  DATA_VERSION?: string;
   MOCK_WEBHOOK_SECRET?: string;
   ADMIN_EMAILS?: string;
   /** Código de acesso do /admin gerado no deploy; vale um login. */
@@ -21,6 +20,24 @@ export type Env = {
   MOCK_ACCOUNT_AI_NEURONS?: string;
   GEOMARKET_AI_FRAC?: string;
   PUBLIC_RATE_LIMIT_PER_MIN?: string;
+
+  /** Segredo: 64 hexadecimais. Decifra os contatos e gera as etiquetas dos CNPJs. */
+  GEOMARKET_DATA_KEY?: string;
+  /** Repositório privado com as releases de dados (dono/nome). Sem ele, vale o que foi no deploy. */
+  GITHUB_DATA_REPO?: string;
+  /** Segredo: token só de leitura (Contents: read) desse repositório. */
+  GITHUB_DATA_TOKEN?: string;
+
+  /** "brevo" ou "resend". Sem provedor, o acesso é por aparelho e código pessoal. */
+  EMAIL_PROVIDER?: string;
+  EMAIL_FROM?: string;
+  /** Segredo. */
+  EMAIL_API_KEY?: string;
+  /** Cloudflare Turnstile, opcional: chave pública e segredo. */
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET?: string;
+  /** Segredo dos robôs do GitHub Actions. */
+  ROBO_TOKEN?: string;
 };
 
 export type Ctx = { Bindings: Env; Variables: { db: BancoMedido } };
@@ -33,7 +50,7 @@ export function emProducao(env: Env): boolean {
 /** Erro que pode ser mostrado a quem usa o site, com o texto como está. */
 export class ErroDeUso extends Error {
   constructor(
-    readonly status: 400 | 401 | 402 | 404 | 409 | 413 | 429 | 503,
+    readonly status: 400 | 401 | 402 | 403 | 404 | 409 | 413 | 429 | 502 | 503,
     mensagem: string,
     readonly detalhes: Record<string, unknown> = {},
   ) {

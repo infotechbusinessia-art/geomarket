@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CREDIT_PACKAGES,
-  EXPORT_CREDITS,
   LEVEL_CREDITS,
-  PESSOA_NATURAL_CREDITS,
   REPORT_CREDITS,
   priceInReais,
 } from "../src/pricing.js";
@@ -21,9 +19,7 @@ describe("pricing", () => {
     expect(LEVEL_CREDITS.essencial).toBe(1);
     expect(LEVEL_CREDITS.completo).toBe(3);
     expect(LEVEL_CREDITS.vertical).toBe(8);
-    expect(PESSOA_NATURAL_CREDITS).toBe(1);
     expect(REPORT_CREDITS).toBe(490);
-    expect(EXPORT_CREDITS).toBe(50);
   });
 
   it("priceInReais proporcional ao pacote", () => {

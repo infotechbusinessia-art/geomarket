@@ -12,12 +12,19 @@
   "dependencies": {
     "@fontsource-variable/figtree": "^6.0.1",
     "@infotech/core": "workspace:*",
+    "@infotech/mercado": "workspace:^",
+    "fflate": "^0.8.4",
+    "jspdf": "^4.2.1",
+    "leaflet": "^1.9.4",
+    "pmtiles": "^4.5.0",
+    "protomaps-leaflet": "^5.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",
     "read-excel-file": "^9.3.34"
   },
   "devDependencies": {
+    "@types/leaflet": "^1.9.23",
     "@types/node": "^26.6.12",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",

@@ -1,55 +1,48 @@
-import {
-  cidadesPorSetor,
-  CREDIT_PACKAGES,
-  setoresPorCidade,
-  somar,
-  type Contagens,
-  type PacoteId,
-} from "@infotech/core";
+import { CREDIT_PACKAGES, FREE_DAILY, type PacoteId } from "@infotech/core";
+import type { Env } from "../ambiente.js";
+import { FONTES, lerControles } from "../controle.js";
+import { atual, lerJson } from "../dados/pacote.js";
 import type { BancoMedido } from "../db/medido.js";
 import type { AccountAiUsage } from "../quotas/accountUsage.js";
 import { snapshotCotas } from "../quotas/counters.js";
 import { agora } from "../visitante.js";
+import { temEmail } from "../conta/email.js";
 
-/** Métricas da carga, gravadas no D1 por scripts/gerar_dados_site.py. */
-type Metricas = {
-  gerado_em: string;
-  carga: { versao: string; fonte: string; uf_filtro: string; receita_competencia: string };
-  base: { por_uf: Record<string, number> };
-  cobertura: {
-    leads_vitrine: number;
-    niveis: Record<string, { count: number; pct: number }>;
-    campos: Record<string, { count: number; pct: number; status: string }>;
-  };
-  evolucao: {
-    fila: Array<{ pendentes: number; processados: number; erro: number; nota?: string }>;
-    cargas: Array<{
-      em: string;
-      versao: string;
-      tempo_s: number;
-      linhas_vendaveis: number;
-      mei_agregados: number;
-      portas: Record<string, string>;
-    }>;
-  };
-  saude: {
-    workflow_mensal: { status: string; ultima_execucao: string | null; nota?: string };
-    fontes: Record<
-      string,
-      { ligado: boolean; motivo?: string; ultimo_sucesso: string | null; bloqueios_429: number }
-    >;
-  };
+/** `privado/{versao}/admin.json`, gravado pela carga. Só contagens. */
+export type DadosDaCarga = {
+  versao: string;
+  contadores: string[];
+  historico: Array<Record<string, number> & { mes: string }>;
+  ufs: Record<string, { mei: number; segundos: number; div: Record<string, number[]> }>;
 };
 
 export type FiltrosPainel = { dias: number; setor: string | null; uf: string | null };
-
 type Dia = { dia: string; contas: number; compras: number; empresas: number; creditos: number; buscas: number };
+export type Robo = {
+  frente: string;
+  uf: string;
+  estado: string;
+  fila: number;
+  feitos: number;
+  achados: number;
+  erros: number;
+  bloqueios: number;
+  por_minuto: number;
+  detalhe: string;
+  ultimo_sucesso: number | null;
+  atualizado_em: number;
+};
+
+export async function dadosDaCarga(env: Env): Promise<DadosDaCarga | null> {
+  const { versao } = await atual(env);
+  const r = await env.ASSETS.fetch(`https://geomarket.local/privado/${versao}/admin.json`);
+  return r.ok ? ((await r.json()) as DadosDaCarga) : null;
+}
 
 async function negocio(db: BancoMedido, dias: number) {
   const inicio = agora() - dias * 86400;
   const desde = new Date(inicio * 1000).toISOString().slice(0, 10);
-  const lista = async <T>(sql: string, ...p: unknown[]) =>
-    (await db.prepare(sql).bind(...p).all<T>()).results;
+  const lista = async <T>(sql: string, ...p: unknown[]) => (await db.prepare(sql).bind(...p).all<T>()).results;
 
   const contas = await lista<{ dia: string; n: number }>(
     "SELECT date(criada_em, 'unixepoch') AS dia, COUNT(*) AS n FROM conta WHERE criada_em >= ? GROUP BY dia",
@@ -60,14 +53,11 @@ async function negocio(db: BancoMedido, dias: number) {
     inicio,
   );
   const compras = await lista<{ dia: string; n: number; empresas: number; creditos: number }>(
-    `SELECT date(criada_em, 'unixepoch') AS dia, COUNT(*) AS n, SUM(qtd_leads) AS empresas, SUM(creditos) AS creditos
-       FROM compra WHERE criada_em >= ? GROUP BY dia`,
+    `SELECT date(criada_em, 'unixepoch') AS dia, COUNT(*) AS n, SUM(qtd) AS empresas, SUM(creditos) AS creditos
+       FROM pedido WHERE criada_em >= ? GROUP BY dia`,
     inicio,
   );
-  const [ia] = await lista<{ n: number }>(
-    "SELECT COALESCE(SUM(perguntas), 0) AS n FROM ia_uso WHERE dia >= ?",
-    desde,
-  );
+  const [ia] = await lista<{ n: number }>("SELECT COALESCE(SUM(perguntas), 0) AS n FROM ia_uso WHERE dia >= ?", desde);
   const buscas = await lista<{ busca: string; total: number; vazias: number }>(
     `SELECT query_norm AS busca, COUNT(*) AS total, SUM(resultados = 0) AS vazias
        FROM busca_evento WHERE dia >= ? GROUP BY query_norm ORDER BY total DESC`,
@@ -95,10 +85,7 @@ async function negocio(db: BancoMedido, dias: number) {
   return {
     contas: soma("contas"),
     pix_aprovados: pagamentos.reduce((s, p) => s + p.n, 0),
-    creditos_vendidos: pagamentos.reduce(
-      (s, p) => s + p.n * (CREDIT_PACKAGES[p.pacote]?.credits ?? 0),
-      0,
-    ),
+    creditos_vendidos: pagamentos.reduce((s, p) => s + p.n * (CREDIT_PACKAGES[p.pacote]?.credits ?? 0), 0),
     valor_simulado_centavos: pagamentos.reduce((s, p) => s + p.centavos, 0),
     compras: soma("compras"),
     empresas_entregues: soma("empresas"),
@@ -114,77 +101,87 @@ async function negocio(db: BancoMedido, dias: number) {
   };
 }
 
+function somar(colunas: string[], partes: number[][]): Record<string, number> {
+  const s = colunas.map((_, i) => partes.reduce((t, p) => t + p[i]!, 0));
+  return Object.fromEntries(colunas.map((c, i) => [c, s[i]!]));
+}
+
+/** Contagens da base no recorte pedido: por UF, por setor e no total. MEI não é separado por setor. */
+function base(d: DadosDaCarga, nomes: Record<string, string>, f: FiltrosPainel) {
+  const ufs = Object.entries(d.ufs).filter(([uf]) => !f.uf || uf === f.uf);
+  const doSetor = (div: Record<string, number[]>) =>
+    f.setor ? (div[f.setor] ? [div[f.setor]!] : []) : Object.values(div);
+  return {
+    total: somar(d.contadores, ufs.flatMap(([, u]) => doSetor(u.div))),
+    mei: f.setor ? null : ufs.reduce((s, [, u]) => s + u.mei, 0),
+    por_uf: ufs.map(([uf, u]) => ({ uf, mei: f.setor ? null : u.mei, ...somar(d.contadores, doSetor(u.div)) })),
+    por_setor: Object.keys(nomes)
+      .filter((dv) => !f.setor || dv === f.setor)
+      .map((dv) => ({
+        setor: dv,
+        nome: nomes[dv]!,
+        ...somar(d.contadores, ufs.flatMap(([, u]) => (u.div[dv] ? [u.div[dv]!] : []))),
+      }))
+      .filter((s) => (s as unknown as { total: number }).total > 0)
+      .sort((a, b) => (b as unknown as { total: number }).total - (a as unknown as { total: number }).total),
+  };
+}
+
 /** Só agregados: nenhuma linha daqui identifica empresa ou pessoa. MEI aparece em contagem. */
-export async function montarPainel(
-  db: BancoMedido,
-  contagens: Contagens,
-  conta: AccountAiUsage,
-  f: FiltrosPainel,
-) {
-  const carga = await db
-    .prepare("SELECT payload_json FROM metrica_carga LIMIT 1")
-    .first<{ payload_json: string }>();
-  const m: Metricas | null = carga && JSON.parse(carga.payload_json);
+export async function montarPainel(env: Env, db: BancoMedido, conta: AccountAiUsage, f: FiltrosPainel) {
+  const [dados, { divisoes }] = await Promise.all([
+    dadosDaCarga(env),
+    lerJson<{ divisoes: Record<string, string> }>(env, "cnae"),
+  ]);
   const cotas = await snapshotCotas(db);
-  const ufSemDados = Boolean(f.uf && f.uf !== contagens.uf);
-  const total = somar(contagens, ufSemDados ? "nenhuma" : null, f.setor);
+  const controles = await lerControles(db);
+  const { results: robos } = await db.prepare("SELECT * FROM robo ORDER BY frente, uf").all<Robo>();
+  const { results: optout } = await db
+    .prepare("SELECT cnpj, pedido_em, canal FROM optout ORDER BY pedido_em DESC LIMIT 100")
+    .all<{ cnpj: string; pedido_em: number; canal: string }>();
 
   return {
     filtros: f,
-    setores: Object.entries(contagens.divisoes).map(([codigo, nome]) => ({ codigo, nome })),
-    ufs: [contagens.uf],
-    carga: m && {
-      versao: m.carga.versao,
-      competencia: m.carga.receita_competencia,
-      fonte: m.carga.fonte,
-      gerado_em: m.gerado_em,
+    setores: Object.entries(divisoes).map(([codigo, nome]) => ({ codigo, nome })),
+    ufs: Object.keys(dados?.ufs ?? {}),
+    versao: dados?.versao ?? null,
+    base: dados && base(dados, divisoes, f),
+    historico: dados?.historico ?? [],
+    robos,
+    fontes: FONTES.map((fonte) => ({
+      fonte,
+      ligado: controles[`fonte:${fonte}`] !== "0",
+      ...(({ estado, ultimo_sucesso, bloqueios, detalhe }) => ({ estado, ultimo_sucesso, bloqueios, detalhe }))(
+        robos.find((r) => r.frente === `fonte:${fonte}`) ?? {
+          estado: "nunca_rodou",
+          ultimo_sucesso: null,
+          bloqueios: 0,
+          detalhe: "",
+        },
+      ),
+    })),
+    controles,
+    optout: {
+      total: optout.length,
+      // Pode ser de empresário individual: aparece só o começo e o fim.
+      pedidos: optout.map((o) => ({ cnpj: `${o.cnpj.slice(0, 2)}.•••.•••/${o.cnpj.slice(8, 12)}-••`, em: o.pedido_em, canal: o.canal })),
     },
-    base: {
-      total,
-      por_uf: ufSemDados ? [] : [{ uf: contagens.uf, ...total }],
-      por_setor: ufSemDados
-        ? []
-        : setoresPorCidade(contagens).filter((s) => !f.setor || s.codigo === f.setor),
-      por_cidade: ufSemDados ? [] : cidadesPorSetor(contagens, f.setor),
+    cotas: Object.entries(cotas.recursos).map(([recurso, v]) => ({
+      recurso,
+      usado: v.usado,
+      teto: v.cap,
+      cota_gratis: v.free_daily,
+      pct: v.pct_cap,
+      alerta: v.pct_cap >= 80,
+    })),
+    ia: {
+      ligada: controles.ia !== "0",
+      conta_neurons: conta.neuronsUsed,
+      conta_cota: FREE_DAILY.ai_neurons,
+      trava_da_conta: conta.ok,
+      limite_da_conta_pct: Math.round(cotas.account_ai_soft_limit * 100),
     },
-    cobertura: m && {
-      total: m.cobertura.leads_vitrine,
-      niveis: Object.entries(m.cobertura.niveis).map(([nivel, v]) => ({
-        nivel,
-        qtd: v.count,
-        pct: v.pct,
-      })),
-      campos: Object.entries(m.cobertura.campos).map(([campo, v]) => ({
-        campo,
-        qtd: v.count,
-        pct: v.pct,
-        status: v.status,
-      })),
-    },
-    cargas: m?.evolucao.cargas ?? [],
-    fila: m?.evolucao.fila.at(-1) ?? null,
-    saude: {
-      workflow: m?.saude.workflow_mensal ?? null,
-      fontes: Object.entries(m?.saude.fontes ?? {}).map(([fonte, v]) => ({
-        fonte,
-        ligado: v.ligado,
-        motivo: v.motivo ?? null,
-        ultimo_sucesso: v.ultimo_sucesso,
-        bloqueios_429: v.bloqueios_429,
-      })),
-      cotas: Object.entries(cotas.recursos).map(([recurso, v]) => ({
-        recurso,
-        usado: v.usado,
-        teto: v.cap,
-        cota_gratis: v.free_daily,
-        pct: v.pct_cap,
-      })),
-      ia_conta: {
-        neurons: conta.neuronsUsed,
-        trava_ativa: conta.ok,
-        limite_pct: Math.round(cotas.account_ai_soft_limit * 100),
-      },
-    },
+    email_configurado: temEmail(env),
     negocio: await negocio(db, f.dias),
   };
 }
@@ -194,16 +191,41 @@ export type Painel = Awaited<ReturnType<typeof montarPainel>>;
 /** Tabelas que o painel exporta em CSV. */
 export function tabelaDoPainel(p: Painel, nome: string): Array<Record<string, unknown>> | null {
   const tabelas: Record<string, Array<Record<string, unknown>>> = {
-    uf: p.base.por_uf,
-    setores: p.base.por_setor,
-    cidades: p.base.por_cidade,
-    cobertura: p.cobertura?.campos ?? [],
-    cargas: p.cargas.map(({ portas, ...c }) => ({ ...c, ...portas })),
-    fontes: p.saude.fontes,
-    cotas: p.saude.cotas,
+    uf: p.base?.por_uf ?? [],
+    setores: p.base?.por_setor ?? [],
+    cargas: p.historico,
+    robos: p.robos,
+    fontes: p.fontes,
+    cotas: p.cotas,
+    optout: p.optout.pedidos,
     dias: p.negocio.por_dia,
     buscas: p.negocio.buscas_top,
     buscas_vazias: p.negocio.buscas_sem_resultado,
   };
   return tabelas[nome] ?? null;
+}
+
+/** Resumo do dia em texto, para o e-mail do dono e para o próprio painel. */
+export function resumoDoDia(p: Painel): string {
+  const n = (v: number) => v.toLocaleString("pt-BR");
+  const hoje = p.negocio.por_dia.at(-1)!;
+  const ontem = p.negocio.por_dia.at(-2) ?? hoje;
+  const parados = p.robos.filter((r) => r.estado === "erro" || r.estado === "bloqueada");
+  const cotas = p.cotas.filter((c) => c.alerta);
+  return [
+    `Geo Market, resumo de ${ontem.dia.split("-").reverse().join("/")}`,
+    "",
+    `Cadastros: ${n(ontem.contas)}. Buscas: ${n(ontem.buscas)}. Compras: ${n(ontem.compras)}, com ${n(ontem.empresas)} empresas e ${n(ontem.creditos)} créditos.`,
+    `Base no ar: ${p.versao ?? "nenhuma"}${p.base ? `, ${n(p.base.total.total!)} empresas à venda` : ""}.`,
+    p.negocio.buscas_sem_resultado.length
+      ? `Buscas sem resultado no período: ${p.negocio.buscas_sem_resultado.slice(0, 5).map((b) => b.busca).join("; ")}.`
+      : "Nenhuma busca ficou sem resultado no período.",
+    parados.length
+      ? `Robôs com problema: ${parados.map((r) => `${r.frente}${r.uf ? ` ${r.uf}` : ""} (${r.detalhe || r.estado})`).join("; ")}.`
+      : "Nenhum robô com problema.",
+    cotas.length
+      ? `Atenção, cota perto do limite: ${cotas.map((c) => `${c.recurso} ${c.pct}%`).join("; ")}.`
+      : "Cotas do dia dentro do limite.",
+    `Pedidos de remoção: ${n(p.optout.total)}.`,
+  ].join("\n");
 }

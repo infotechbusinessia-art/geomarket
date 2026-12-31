@@ -13,15 +13,14 @@ export const LEVEL_CREDITS: Record<Nivel, number> = {
   vertical: 8,
 };
 
-/** Créditos fixos por tipo de operação */
-export const PESSOA_NATURAL_CREDITS = 1;
+/** Relatório de mercado em PDF. */
 export const REPORT_CREDITS = 490;
-export const EXPORT_CREDITS = 50;
 
 /** Créditos de boas-vindas da versão de teste */
 export const CREDITOS_BONUS = 25;
 
-export const MAX_EMPRESAS_POR_COMPRA = 200;
+/** Cabe no tempo de processamento do Workers grátis; acima disso o cliente divide a compra. */
+export const MAX_EMPRESAS_POR_COMPRA = 10_000;
 
 /**
  * Preço em reais para uma quantidade de créditos usando a tarifa do pacote.

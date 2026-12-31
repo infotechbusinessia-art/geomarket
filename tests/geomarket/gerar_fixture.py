@@ -86,6 +86,8 @@ def main() -> None:
         m.admin(ufs, [], {"ativos": sum(c[5] for c in CIDADES), "segundos_base": 1})
         (SAIDA / "privado").mkdir(parents=True)
         shutil.move(SAIDA / "dados" / MES / "privado", SAIDA / "privado" / MES)
+        # Recorte do consumo.json real, só com tabelas públicas da POF.
+        shutil.copy(Path(__file__).with_name("consumo_sp_rj.json"), SAIDA / "dados" / MES / "consumo.json")
         (SAIDA / "dados" / "atual.json").write_text(json.dumps({"versao": MES, "dados": f"/dados/{MES}"}))
         print({uf: r["linhas"] for uf, r in ufs.items()}, sum(p.stat().st_size for p in SAIDA.rglob("*") if p.is_file()), "bytes")
 
