@@ -2,41 +2,35 @@
 
 ## Visão
 
-Portal de leads CNPJ + inteligência de mercado. Vertical inicial: **food service em SP**.  
-Infra de lançamento: **Cloudflare Free** (Workers, R2, D1, KV, Workers AI) + **GitHub Actions** como motor mensal.
-
-## O que mudou (dez/2026)
-
-- **Oracle Free Tier fora do plano** — Oracle não aceita pessoa física no Brasil e ainda não há CNPJ.
-- Motor mensal: **GitHub Actions** (`ubuntu-latest`, cron + `workflow_dispatch`), streaming, apaga cada ZIP após processar, publica no **R2** via API S3.
-- Contêiner **multi-arch** (amd64/arm64) permanece como **motor reserva** (PC do dono / outra VM).
-- Deploy Cloudflare: **não automatizado neste ambiente** — ver `docs/DEPLOY.md`.
+Portal de empresas (CNPJ) por setor e cidade. Primeira vertical: **food service em São Paulo**. Roda no plano
+gratuito da Cloudflare; o tratamento dos dados é feito fora dela, em Python.
 
 ```text
-Receita Federal (WebDAV)
-        │
-        ▼
-GitHub Actions (ETL Python + DuckDB)
-        │  Parquet / blobs / cubos / SEO HTML
-        ▼
-Cloudflare R2  ←── range requests ──→  Navegador (React + MapLibre)
-        ▲
-Worker Hono (auth, carteira, Pix mock, HKDF, IA grátis)
-        │
-       D1 (contas, lotes, ledger)
+Receita Federal
+      │
+      ▼
+Pipeline Python + DuckDB ── GitHub Actions (rotina mensal, ainda não executada) ou máquina local
+      │
+      ├── contagens, bairros e mapa (públicos) ──► arquivos do site
+      └── carga.sql (contatos, reservada) ───────► D1 geomarket-db
+                                                        ▲
+Navegador ── páginas e mapa ──► arquivos estáticos      │
+          └─ /v1 e /api ──────► Worker geomarket-api ───┘──► Workers AI
 ```
 
-## Pacotes do monorepo
+## Decisões
 
-| Caminho | Papel |
-| --- | --- |
-| `src/cnpj_etl/` | Pipeline Python (Sprint 1–2) |
-| `packages/core` | CNPJ, preços, cripto HKDF/AES-GCM, regra MEI |
-| `packages/mercado` | Estimativa de consumo |
-| `apps/api` | Worker Hono |
-| `apps/web` | Front React + Vite |
-| `fixtures/` | Amostras compactas RFB + Censo/POF |
-| `.github/workflows/monthly-etl.yml` | Carga mensal → R2 |
+- **Um Worker só.** Os arquivos são servidos sem acionar o Worker, então navegar, ver o mapa e abrir páginas de
+  cidade não gasta cota. O Worker cuida de busca, créditos, compras, comparação de base, consultor e admin.
+- **O contato só sai do banco depois da compra.** A busca devolve nome e CNPJ parciais e se existe telefone ou
+  e-mail. Contato e CNPJ completo ficam em outra tabela, lida apenas para montar o arquivo de quem comprou.
+- **Sem cadastro.** Cada navegador recebe um código aleatório em cookie, ligado ao saldo e às compras.
+- **Páginas em HTML no build.** Uma por rota e uma por cidade com empresas. As de cidade não carregam
+  JavaScript.
+- **A IA só redige.** Os números da resposta são calculados da base; texto da IA com número que não está no
+  cálculo é descartado.
+- **Motor mensal no GitHub Actions**, com contêiner amd64/arm64 de reserva. Oracle ficou fora do plano por
+  exigir CNPJ.
 
 ## Regras LGPD inegociáveis
 

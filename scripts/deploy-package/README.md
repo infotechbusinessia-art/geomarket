@@ -1,74 +1,66 @@
-# Geo Market — pacote de deploy TESTE (Pix simulado)
+# Geo Market: pacote de deploy de teste
 
-Conta alvo: **Infotech.business.ia@gmail.com's Account** (o script resolve o account id via `GET /accounts`).
+Publica o portal em `https://geomarket-api.<subdomínio>.workers.dev`, no plano gratuito, com Pix simulado.
 
-## Pré-requisitos (máquina Linux)
-
-O `deploy.sh` restaura `chmod +x` em `node_modules/.bin` se o tar perder o bit de execução.
-
-- Node.js 20+
-- `curl`
-- Token com: Workers Scripts, D1, R2 Storage, KV Storage, Workers AI = **Edit**; Account Settings = **Read**
-- Token **somente** inline — nunca em `.env`, `wrangler.toml`, arquivo ou log
-
-## Comandos
+Precisa de Linux x64, Node 20 ou mais novo e um token com **Workers Scripts, D1 e Workers AI: Edit** e
+**Account Settings: Read**. O token vai só no comando; o pacote não o grava nem mostra.
 
 ```bash
-# 1) Dry-run (lista nomes; falha se for tocar fora de geomarket- / investx|einstein)
-CLOUDFLARE_API_TOKEN=… ./deploy.sh plan
-
-# 2) Criar/reutilizar recursos + schema + carga SP + deploy workers.dev
-CLOUDFLARE_API_TOKEN=… ./deploy.sh apply
-
-# 3) Smoke HTTP
-./deploy.sh smoke https://geomarket-api.<seu-subdomain>.workers.dev
+CLOUDFLARE_API_TOKEN='…' ./deploy.sh plan     # mostra o que mudaria, sem alterar nada
+CLOUDFLARE_API_TOKEN='…' ./deploy.sh apply    # publica
+./deploy.sh smoke https://geomarket-api.<subdomínio>.workers.dev
 ```
 
-## Recursos (`geomarket-*` apenas)
+## O que o `apply` faz
 
-| Tipo | Nome |
-| --- | --- |
-| Worker | `geomarket-api` |
-| D1 | `geomarket-db` |
-| KV | `geomarket-kv` |
-| R2 | `geomarket-public` (só se já habilitado sem cartão; senão pulado) |
+1. Cria ou reaproveita o D1 `geomarket-db`.
+2. Aplica o schema, que só cria o que falta.
+3. Aplica a carga de São Paulo se ela for diferente da que já está no banco. Contas, saldos, compras e
+   pedidos de remoção são mantidos.
+4. Grava os segredos `MOCK_WEBHOOK_SECRET` e `ADMIN_BOOTSTRAP_CODE` no Worker.
+5. Publica o Worker `geomarket-api` com o site.
+6. Mostra **uma vez** o código do `/admin`.
 
-**Nunca toca:** Pages `investx-app`, `investx-app-staging`, `einstein-core`, nem qualquer recurso com `investx`/`einstein`.
+Rodar de novo é seguro. Cada `apply` gera um código novo e encerra as sessões abertas do admin.
 
-## Limites configurados
+## Entrar no `/admin`
+
+Use `infotech.business.ia@gmail.com` e o código mostrado. Ele vale um login e a sessão dura 7 dias. Para
+gerar outro sem publicar de novo, na mesma pasta em que rodou o `apply`:
+
+```bash
+CLOUDFLARE_API_TOKEN='…' ./deploy.sh novo-codigo
+```
+
+## O que não é tocado
+
+Workers e bancos sem o prefixo `geomarket-`, Pages, DNS, zonas, Access, cobrança, KV e R2. O `deploy.sh` para
+antes de publicar se a configuração tiver rota, domínio, cron ou recurso fora do prefixo.
+
+O KV `geomarket-kv` e as tabelas antigas `lead_vitrine`, `cota_uso_dia`, `metrica_evento`, `fonte_saude` e
+`admin_login_codigo`, criados por versões anteriores, não são mais usados e ficam como estão.
+
+## Limites
 
 | Trava | Valor |
 | --- | --- |
-| Workers AI Geo Market | **15%** via `cota_uso_dia` (cap 1500/10000) — sem precisar de CF_API_TOKEN |
-| Soft limit conta AI | **70%** só com Account Analytics Read; **sem token fica inativo** |
-| Workers / KV / D1 / R2 | **20%** da cota Free diária → 429 / somente leitura |
-| Rate limit público | **60 req/min/IP** (KV) |
-| Cron | nenhum &lt; 15 min (nenhum cron neste pacote de teste) |
-| Pagamento | Pix **simulado** (`PAYMENT_PROVIDER=mock`) |
-| Admin | `ADMIN_EMAILS=infotech.business.ia@gmail.com` |
+| IA do Geo Market | 15% da cota diária de neurons da conta; depois disso o consultor responde sem IA |
+| Requisições e D1 (leitura e gravação) | 20% da cota diária cada; depois disso a API responde 429 até as 21h |
+| IA na conta inteira | trava de 70%, **desligada** sem um token com Account Analytics: Read |
+| Pedidos por visitante | 60 por minuto, e menos em login, remoção, comparação de base e IA |
 
-## Login admin sem e-mail (modo teste)
+O portal mede o próprio consumo. Ele não enxerga o que outros projetos da conta gastam.
 
-Não há provedor de e-mail Free configurado. No `apply`, um código de **6 dígitos** é gerado, gravado no secret `ADMIN_BOOTSTRAP_CODE` e **impresso uma vez** no terminal. Em `/admin`, informe o e-mail `infotech.business.ia@gmail.com` e esse código (também aceito via `request-code` em ambiente de teste).
+## O que o `smoke` deixa no site
 
-## Conteúdo D1
+Cada execução cria um visitante de teste, um Pix simulado aprovado e uma compra de 1 crédito, que entram nos
+números do painel.
 
-Schema + carga da amostra real SP **filtrada**:
-
-- sem MEI vendável
-- EI (`pessoa_natural`) sem telefone/e-mail/sócio PF
-- dentro do Free D1 (milhares de linhas, &lt; poucos MB)
-
-## Local
+## Testar sem conta na Cloudflare
 
 ```bash
-./deploy.sh local
-npx wrangler dev --config wrangler.runtime.toml --port 8788 --local
-./deploy.sh smoke http://127.0.0.1:8788
+./deploy.sh local                          # sobe em http://127.0.0.1:8788
+./deploy.sh smoke http://127.0.0.1:8788    # em outro terminal
 ```
 
-## Secrets
-
-`apply` grava `VERSION_SECRET`, `MOCK_WEBHOOK_SECRET`, `ADMIN_BOOTSTRAP_CODE`.
-**Não** grava `CF_API_TOKEN` no Worker (token de deploy ≠ analytics). Soft 70% da conta
-fica inativo até existir token com Account Analytics Read; o cap 15% Geo Market usa só D1.
+Localmente a IA fica desligada e o consultor responde direto da base.

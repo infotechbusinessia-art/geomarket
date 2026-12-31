@@ -9,7 +9,6 @@ export {
   MAX_EMPRESAS_POR_COMPRA,
   priceInReais,
 } from "./pricing.js";
-export { deriveLeadKey, encryptSegment, decryptSegment, utf8ToBytes, bytesToUtf8 } from "./crypto.js";
 export { isMeiActive } from "./mei.js";
 export {
   QUOTA_PREFIX,

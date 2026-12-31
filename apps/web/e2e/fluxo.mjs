@@ -207,11 +207,10 @@ async function percorrer(aparelho, opcoes) {
     assert.match(p.url(), /cidade=6291/, "arrastar não pode trocar a cidade");
   });
 
-  let total;
   await passo("lista da cidade com preço e filtros", async () => {
     if (toque) await acionar(p.getByRole("button", { name: "Ver lista" }));
     await p.locator(".empresa").first().waitFor();
-    total = Number((await p.locator(".resumo h2").innerText()).replace(/\D/g, ""));
+    const total = Number((await p.locator(".resumo h2").innerText()).replace(/\D/g, ""));
     const cidades = await p.locator(".empresa .apagado").allInnerTexts();
     assert.ok(cidades.every((t) => t.includes("Campinas")), "empresa de outra cidade na lista");
     await conferirTela("05-lista");
@@ -233,7 +232,7 @@ async function percorrer(aparelho, opcoes) {
   });
 
   await passo("carrinho com preço sempre visível", async () => {
-    await ir("/buscar?setor=56&cidade=6291&contato=telefone");
+    await ir("/buscar?setor=56&cidade=7107&contato=telefone");
     for (let i = 0; i < 3; i++) await acionar(p.getByRole("button", { name: /^Adicionar .+ ao carrinho/ }).first());
     await p.locator(".barra-carrinho", { hasText: "3 créditos" }).waitFor();
     await p.locator(".empresa").nth(1).scrollIntoViewIfNeeded();
@@ -348,8 +347,9 @@ async function percorrer(aparelho, opcoes) {
     await acionar(p.getByRole("button", { name: "Quantos restaurantes há em Campinas?" }));
     const resposta = p.locator("div.fala-consultor").first();
     await resposta.waitFor();
-    const { total: real } = await (await contexto.request.get(`${SITE}/api/busca?cidade=6291&setor=5611201`)).json();
-    assert.match(await resposta.innerText(), new RegExp(`\\b${real}\\b`), "número diferente da busca");
+    const pagina = await (await contexto.request.get(`${SITE}/cidades/campinas`)).text();
+    const [, real] = pagina.match(/Restaurantes e similares<\/span><strong>(\d+)/);
+    assert.match(await resposta.innerText(), new RegExp(`\\b${real} empresas`), "número diferente da página da cidade");
     await p.locator("#pergunta").fill("quais cidades têm mais padarias?");
     await p.keyboard.press("Enter");
     await p.locator("div.fala-consultor").nth(1).waitFor();
@@ -386,12 +386,13 @@ async function percorrer(aparelho, opcoes) {
   await passo("empresa pede remoção e some da base", async () => {
     await ir("/privacidade");
     await conferirTela("21-privacidade", { inteira: true });
-    const cnpj = p.compradas?.[0];
-    await p.locator("#cnpj").fill(cnpj);
+    const aVenda = async () =>
+      (await (await contexto.request.get(`${SITE}/api/busca?cidade=7107&setor=56`)).json()).total;
+    const antes = await aVenda();
+    await p.locator("#cnpj").fill(p.compradas[0]);
     await acionar(p.getByRole("button", { name: "Remover da base" }));
     await p.getByText("Pedido registrado").waitFor();
-    const { total: agora } = await (await contexto.request.get(`${SITE}/api/busca?cidade=6291&setor=56`)).json();
-    assert.equal(agora, total - 1);
+    assert.equal(await aVenda(), antes - 1);
   });
 
   await passo("admin: só entra com código, uma vez", async () => {

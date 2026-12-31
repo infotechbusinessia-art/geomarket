@@ -3,15 +3,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "pnpm -r run test && node scripts/test_predeploy.mjs",
+    "test": "pnpm -r run test && node --test scripts/test_deploy.mjs",
     "typecheck": "pnpm -r run typecheck",
     "build:web": "pnpm --filter @infotech/web build",
-    "start:web": "pnpm --filter @infotech/web start",
+    "preparar": "node scripts/preparar-local.mjs",
     "dev:api": "pnpm --filter @infotech/api dev",
     "dev:web": "pnpm --filter @infotech/web dev",
+    "e2e": "pnpm --filter @infotech/web e2e",
     "metrics": "PYTHONPATH=. python3 scripts/gerar_metricas_admin.py --version 2026-11-real",
-    "predeploy": "node scripts/predeploy_geomarket.mjs",
-    "pack:deploy": "PYTHONPATH=. python3 scripts/build_deploy_package.py"
+    "pack:deploy": "python3 scripts/build_deploy_package.py"
   },
   "engines": {
     "node": ">=20"

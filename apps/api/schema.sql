@@ -106,13 +106,6 @@ CREATE TABLE IF NOT EXISTS metrica_carga (
   payload_json TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS admin_login_codigo (
-  email TEXT PRIMARY KEY,
-  codigo_hash TEXT NOT NULL,
-  expira_em INTEGER NOT NULL,
-  tentativas INTEGER NOT NULL DEFAULT 0
-);
-
 CREATE TABLE IF NOT EXISTS admin_sessao (
   token_hash TEXT PRIMARY KEY,
   email TEXT NOT NULL,

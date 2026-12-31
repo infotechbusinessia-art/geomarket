@@ -1,5 +1,9 @@
 # Relatório — Área admin + travas de cota (amostra real SP)
 
+> **Registro da versão de 30/12, substituída em 31/12.** O painel e as travas foram refeitos: rotas, login e
+> comandos citados abaixo não valem mais, e a "coordenada 100%" era sintética (duas posições fixas). O que está
+> em uso hoje é descrito em `DEPLOY.md`.
+
 Gerado a partir de `data/public/v/2026-11-real/metrics.json` e do painel `/admin` em runtime local. **Nenhum número inventado.**
 
 ## Como foi medido

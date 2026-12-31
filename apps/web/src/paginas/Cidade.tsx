@@ -126,7 +126,7 @@ function Ranking({
             <a href={link(i.codigo)}>
               <span>{i.nome}</span>
               <strong>{numero(i.pj)}</strong>
-              <i style={{ width: `${(100 * i.pj) / maior}%` }} />
+              <i style={{ width: `${Math.round((100 * i.pj) / maior)}%` }} />
             </a>
           </li>
         ))}
