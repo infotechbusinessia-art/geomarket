@@ -47,12 +47,14 @@ export function parseNeuronsFromAnalytics(payload: unknown): number | null {
   const viewer = data?.viewer as Record<string, unknown> | undefined;
   const accounts = viewer?.accounts as Array<Record<string, unknown>> | undefined;
   const first = accounts?.[0];
-  const workersAi = first?.workersAiAdaptiveGroups as Array<Record<string, unknown>> | undefined;
+  const workersAi = (first?.aiInferenceAdaptiveGroups ?? first?.workersAiAdaptiveGroups) as
+    | Array<Record<string, unknown>>
+    | undefined;
   if (Array.isArray(workersAi) && workersAi.length) {
     let sum = 0;
     for (const g of workersAi) {
       const sumObj = g.sum as Record<string, unknown> | undefined;
-      const n = Number(sumObj?.neurons ?? g.neurons ?? 0);
+      const n = Number(sumObj?.totalNeurons ?? sumObj?.neurons ?? g.neurons ?? 0);
       if (Number.isFinite(n)) sum += n;
     }
     return sum;
@@ -104,13 +106,20 @@ export function parseAccountDayFromAnalytics(payload: unknown): Partial<Record<Q
     );
   }
 
-  const kv = somarGrupos(a.kvOperationsAdaptiveGroups as Array<Record<string, unknown>> | undefined, [
-    "requests",
-    "readRequests",
-    "writeRequests",
-  ]);
-  out.kv_reads = kv;
-  out.kv_writes = kv;
+  const kvGrupos = a.kvOperationsAdaptiveGroups as Array<Record<string, unknown>> | undefined;
+  if (Array.isArray(kvGrupos)) {
+    let leituras = 0;
+    let escritas = 0;
+    for (const g of kvGrupos) {
+      const tipo = String((g.dimensions as Record<string, unknown> | undefined)?.actionType ?? "");
+      const n = Number((g.sum as Record<string, unknown> | undefined)?.requests ?? 0) || 0;
+      // write/delete/list contam na cota de escrita do Free (1.000/dia); read na de leitura.
+      if (tipo === "read") leituras += n;
+      else escritas += n;
+    }
+    out.kv_reads = leituras;
+    out.kv_writes = escritas;
+  }
 
   const d1 = a.d1AnalyticsAdaptiveGroups as Array<Record<string, unknown>> | undefined;
   out.d1_reads = somarGrupos(d1, ["rowsRead", "readQueries"]);
@@ -153,10 +162,10 @@ export function createAccountUsageClient(opts?: {
     const query = `query {
       viewer {
         accounts(filter: { accountTag: "${accountId}" }) {
-          workersAiAdaptiveGroups(
+          aiInferenceAdaptiveGroups(
             limit: 1000
             filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z" }
-          ) { sum { neurons } }
+          ) { sum { totalNeurons } }
           workersInvocationsAdaptive(
             limit: 1000
             filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z" }
@@ -164,7 +173,7 @@ export function createAccountUsageClient(opts?: {
           kvOperationsAdaptiveGroups(
             limit: 1000
             filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z" }
-          ) { sum { requests } }
+          ) { dimensions { actionType } sum { requests } }
           d1AnalyticsAdaptiveGroups(
             limit: 1000
             filter: { datetime_geq: "${today}T00:00:00Z", datetime_lt: "${today}T23:59:59Z" }
@@ -189,8 +198,9 @@ export function createAccountUsageClient(opts?: {
         recursos: {},
       };
     }
-    const json = await res.json();
+    const json = (await res.json()) as { errors?: Array<{ message?: string }> | null };
     const recursos = parseAccountDayFromAnalytics(json);
+    const erroGql = Array.isArray(json?.errors) && json.errors.length ? String(json.errors[0]?.message ?? "graphql").slice(0, 120) : "";
     // Exige pelo menos neurons ou requests para considerar ok.
     const temSinal =
       recursos.ai_neurons != null ||
@@ -202,7 +212,7 @@ export function createAccountUsageClient(opts?: {
         ok: false,
         fetchedAt: now(),
         source: "unavailable",
-        error: "payload sem métricas de conta",
+        error: erroGql ? `GraphQL: ${erroGql}` : "payload sem métricas de conta",
         recursos,
       };
     }
