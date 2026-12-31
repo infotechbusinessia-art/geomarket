@@ -99,6 +99,10 @@ importers:
         version: 2.1.9(@types/node@26.6.12)
 
   packages/mercado:
+    dependencies:
+      '@infotech/core':
+        specifier: workspace:*
+        version: link:../core
     devDependencies:
       typescript:
         specifier: ^5.7.2
