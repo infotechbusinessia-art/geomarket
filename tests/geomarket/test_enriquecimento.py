@@ -139,7 +139,7 @@ def test_c_reusa_html_de_b_e_cai_no_groq(monkeypatch):
         def get(self, *a, **k):
             raise AssertionError("não deve baixar — HTML já veio de B")
 
-    htmls = {"11222333000181": "<html>padaria</html>"}
+    htmls = {"11222333000181": "<html><body>Padaria com pão artesanal, almoço executivo e café da manhã</body></html>"}
     df = pd.DataFrame([{"cnpj": "11222333000181", "site": "https://ja-tem.test"}])
     out, stats = c_ia.enriquecer_sites(df, htmls, limite=1, sessao=S())  # type: ignore[arg-type]
     assert stats["html_reusado"] == 1 and stats["html_baixado"] == 0

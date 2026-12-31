@@ -6,6 +6,8 @@
   python -m geomarket publicar | trazer        release do repositório privado de dados (ver publicar.py)
   python -m geomarket montar-release --para DIR   grava assets cifrados sem subir
   python -m geomarket publicar --de DIR           sobe assets já montados/cifrados
+  python -m geomarket trazer-enriquecimento    decifra o resultado dos robôs para a carga do mês; para se existir e não abrir
+  python -m geomarket robo-planejar | robo-trazer | robo-enviar | robo-juntar   passos do workflow de enriquecimento
   python -m geomarket mes                      mês mais novo da Receita que ainda não foi publicado, ou nada
 """
 
@@ -21,10 +23,13 @@ from pathlib import Path
 
 from . import cempre, fontes, geo, mapa, pacotes, pof, publicar, receita, setores
 from .baixar import baixar_varios
+from .enriquecimento import deposito
 from .enriquecimento import orquestra as enriq
+from .enriquecimento.d_reputacao import ufs_rodizio
 
 REF = Path(__file__).resolve().parents[2] / "data" / "ref"
-SOLTOS = ["publicar", "trazer", "mes", "enriquecer", "montar-release"]
+ROBO = ["robo-planejar", "robo-trazer", "robo-enviar", "robo-juntar"]
+SOLTOS = ["publicar", "trazer", "mes", "enriquecer", "montar-release", "trazer-enriquecimento", *ROBO]
 PASSOS = ["baixar", "base", "consumo", "local", "malha", "pacotes", "mapa", "conferir"]
 
 
@@ -132,11 +137,40 @@ class Carga:
         print(json.dumps(r, indent=1))
 
 
+def robo(passo: str, mes: str, ufs: list[str], acesso: tuple[str, str]) -> None:
+    """Passos do workflow de enriquecimento. As UFs rodam em paralelo; só `robo-juntar` grava o resultado comum."""
+    d = deposito.abrir_deposito(*acesso, criar=True)
+    assert d
+    pasta, execucao = fontes.DADOS / "enriquecimento", deposito.execucao_atual()
+    if passo == "robo-planejar":
+        matriz = json.dumps(deposito.planejar(d, execucao, ufs))
+        print(matriz)
+        if saida := os.environ.get("GITHUB_OUTPUT"):
+            with open(saida, "a", encoding="utf-8") as f:
+                f.write(f"matriz={matriz}\n")
+    elif passo == "robo-trazer":
+        d.trazer(pasta)
+        r = publicar.Release(*acesso, f"dados-{mes}")
+        if not r.abrir(criar=False):
+            raise SystemExit(f"A release dados-{mes} não existe.")
+        (fontes.DADOS / "release").mkdir(parents=True, exist_ok=True)
+        for uf in ufs:
+            for nome in (f"privado-{uf}.bin", f"privado-{uf}.indice"):
+                if nome not in r.arquivos:
+                    raise SystemExit(f"Falta {nome} na release dados-{mes}.")
+                r.trazer(nome, fontes.DADOS / "release" / nome)
+    elif passo == "robo-enviar":
+        for uf in ufs:
+            d.enviar_parte(pasta, execucao, uf)
+    else:
+        print(json.dumps(d.juntar(execucao), ensure_ascii=False))
+
+
 def main() -> None:
     a = argparse.ArgumentParser(prog="geomarket", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("passos", nargs="+", choices=["tudo", *PASSOS, *SOLTOS])
     a.add_argument("--mes", default=fontes.MES)
-    a.add_argument("--ufs", default=",".join(fontes.UFS))
+    a.add_argument("--ufs", default="", help="siglas separadas por vírgula; vazio são todas (em robo-planejar, o rodízio)")
     a.add_argument("--memoria", default="10GB")
     a.add_argument("--economizar-disco", action="store_true", help="apaga cada ZIP da Receita depois de usar")
     a.add_argument("--frentes", default="A,B,C,D", help="enriquecer: frentes A–D")
@@ -147,7 +181,8 @@ def main() -> None:
     x = a.parse_args()
     if not re.fullmatch(r"\d{4}-\d{2}", x.mes):
         a.error("--mes no formato AAAA-MM")
-    ufs = [u for u in x.ufs.upper().split(",") if u]
+    x.ufs_pedidas = [u.strip() for u in x.ufs.upper().split(",") if u.strip()]
+    ufs = x.ufs_pedidas or list(fontes.UFS)
     if set(ufs) - set(fontes.UFS):
         a.error(f"UF desconhecida: {set(ufs) - set(fontes.UFS)}")
     acesso = os.environ.get("GEOMARKET_REPO_DADOS", ""), os.environ.get("GITHUB_DATA_TOKEN", "")
@@ -155,6 +190,13 @@ def main() -> None:
         meses = fontes.meses_da_receita()
         if meses and not publicar.existe(meses[-1], *acesso):
             print(meses[-1])
+        return
+    if len(x.passos) == 1 and x.passos[0] in ROBO:
+        if x.passos == ["robo-planejar"] and not x.ufs_pedidas:
+            ufs = ufs_rodizio(3)
+        return robo(x.passos[0], x.mes, ufs, acesso)
+    if x.passos == ["trazer-enriquecimento"]:
+        deposito.trazer_para_carga(deposito.abrir_deposito(*acesso), fontes.DADOS / "enriquecimento" / "atual.parquet")
         return
     if x.passos == ["montar-release"]:
         if not x.para:

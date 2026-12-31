@@ -126,7 +126,8 @@ def ler_uf(binario: Path, indice: Path, *, versao: str, uf: str, chave: bytes | 
 def para_vendaveis(df: pd.DataFrame, destino: Path) -> Path:
     """Parquet compatível com `carregar_amostra` (colunas uf/cnae/pn/email/tom). Só uso local."""
     destino.parent.mkdir(parents=True, exist_ok=True)
-    cols = ["cnpj", "razao", "fantasia", "email", "email_tipo", "tom", "municipio", "cnae", "site", "uf", "pn"]
+    cols = ["cnpj", "razao", "fantasia", "email", "email_tipo", "tom", "municipio", "cnae", "site", "uf", "pn",
+            "linha", "email_contador"]  # fmt: skip
     out = df.copy()
     if "tom" not in out.columns:
         out["tom"] = out["municipio"]

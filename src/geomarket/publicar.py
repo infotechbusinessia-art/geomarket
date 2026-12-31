@@ -80,6 +80,13 @@ class Release:
                 for pedaco in r.iter_content(1 << 20):
                     f.write(pedaco)
 
+    def apagar(self, nome: str) -> None:
+        self._pedir("DELETE", f"/releases/assets/{self.arquivos.pop(nome)['id']}")
+
+    def renomear(self, de: str, para: str) -> None:
+        self._pedir("PATCH", f"/releases/assets/{self.arquivos[de]['id']}", json={"name": para})
+        self.arquivos[para] = self.arquivos.pop(de) | {"name": para}
+
 
 def _blocos(pasta: Path) -> list[Path]:
     return sorted((p for p in pasta.glob("*.bin") if p.stem.isdigit()), key=lambda p: int(p.stem))

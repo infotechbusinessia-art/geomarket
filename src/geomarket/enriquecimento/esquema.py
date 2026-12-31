@@ -7,6 +7,8 @@ from typing import Any
 
 import pandas as pd
 
+from geomarket import cnpj as _cnpj
+
 COLUNAS = ["cnpj", "site", "sancao", "divida", "nota_faixa", "redes", "cardapio", "extra"]
 
 
@@ -19,8 +21,8 @@ def normalizar(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return vazio()
     out = df.copy()
-    out["cnpj"] = out["cnpj"].astype(str).str.replace(r"\D", "", regex=True).str.zfill(14)
-    out = out[out["cnpj"].str.fullmatch(r"\d{14}")].drop_duplicates("cnpj", keep="last")
+    out["cnpj"] = _cnpj.coluna(out["cnpj"])
+    out = out[out["cnpj"].ne("")].drop_duplicates("cnpj", keep="last")
     for c in ("sancao", "divida", "redes", "cardapio"):
         out[c] = out[c].fillna(False).astype(bool)
     out["nota_faixa"] = pd.to_numeric(out.get("nota_faixa", 0), errors="coerce").fillna(0).clip(0, 7).astype("int8")

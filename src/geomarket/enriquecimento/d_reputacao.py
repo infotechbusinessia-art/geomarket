@@ -18,6 +18,9 @@ from urllib.parse import quote
 import pandas as pd
 import requests
 
+from geomarket import cnpj as _limpo
+
+from . import cota_busca, estado
 from .esquema import normalizar
 
 UA = (
@@ -35,13 +38,14 @@ LIMITE_CONSULTAS_UF = 15
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 TAVILY_URL = "https://api.tavily.com/search"
 COMPOUND_PREFERIDOS = ["groq/compound-mini", "groq/compound"]
-# Plano grátis Tavily ~1000/mês; para com folga.
-TAVILY_BUDGET_MES = int(os.environ.get("TAVILY_BUDGET_MES", "900") or "900")
+# Plano grátis Tavily ~1000/mês; para em 900. A variável só pode baixar esse teto.
+TAVILY_BUDGET_MES = cota_busca.teto_mes()
 
 _CACHE_COMPOUND: str | None | bool = False  # False=não consultou; None=indisponível; str=id
 _MODELOS_SEM_COTA: set[str] = set()
 _TAVILY_BASE_MES: int | None = None
 _TAVILY_USADAS_SESSAO = 0
+_TAVILY_ESGOTADA = False
 
 
 def fontes_ligadas() -> dict[str, bool]:
@@ -104,7 +108,16 @@ def tavily_usadas_mes() -> int:
     return _tavily_base_mes() + _TAVILY_USADAS_SESSAO
 
 
+def tavily_sessao() -> dict[str, Any]:
+    """O que este processo gastou, para o job que junta as UFs somar no contador do mês."""
+    return {"tavily": _TAVILY_USADAS_SESSAO, "tavily_esgotada": _TAVILY_ESGOTADA}
+
+
 def tavily_budget_ok() -> bool:
+    """Teto do mês e, nos robôs, a parte desta UF (TAVILY_LIMITE_JOB), reservada antes de começar."""
+    limite = os.environ.get("TAVILY_LIMITE_JOB", "").strip()
+    if _TAVILY_ESGOTADA or (limite.isdigit() and _TAVILY_USADAS_SESSAO >= int(limite)):
+        return False
     return tavily_usadas_mes() < TAVILY_BUDGET_MES
 
 
@@ -115,9 +128,11 @@ def _tavily_registrar_uso(qtd: int = 1) -> int:
     mes = datetime.now(timezone.utc).strftime("%Y-%m")
     usadas = tavily_usadas_mes()
     try:
+        antes = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        antes = antes if isinstance(antes, dict) and antes.get("mes") == mes else {}
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"mes": mes, "usadas": usadas}, ensure_ascii=False), encoding="utf-8")
-    except OSError:
+        path.write_text(json.dumps({**antes, "mes": mes, "usadas": usadas}, ensure_ascii=False), encoding="utf-8")
+    except (OSError, ValueError):
         pass
     return usadas
 
@@ -296,6 +311,8 @@ def buscar_nota_tavily(
                 tavily_usadas_mes=usadas,
             )
             # 432/433 = limite do plano grátis do Tavily esgotado: para antes das 900 se a cota acabar.
+            if r.status_code in (432, 433):
+                globals()["_TAVILY_ESGOTADA"] = True
             if r.status_code in (401, 403, 429, 432, 433):
                 guarda.parar("tavily", f"HTTP {r.status_code}")
             return None
@@ -900,6 +917,7 @@ def enriquecer(
     pausa: float | None = None,
     busca_maps: Callable[..., dict | None] | None = None,
     pular_autoteste: bool = False,
+    marcas: list[dict] | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     ligadas = fontes_ligadas()
     limite = min(int(limite), LIMITE_CONSULTAS_UF)
@@ -988,7 +1006,7 @@ def enriquecer(
     for i, row in enumerate(empresas.itertuples(index=False)):
         if i >= limite or consultas >= LIMITE_CONSULTAS_UF:
             break
-        cnpj = re.sub(r"\D", "", str(row.cnpj)).zfill(14)
+        cnpj = _limpo.limpar(row.cnpj)
         nome = getattr(row, "fantasia", None) or getattr(row, "razao", None) or ""
         cidade = getattr(row, "municipio_nome", None) or getattr(row, "cidade", None) or ""
         extra: dict = {}
@@ -1037,6 +1055,11 @@ def enriquecer(
                 faixa = max(faixa, nota_faixa(ag["nota"]))
                 stats["achados_por_fonte"]["reclame_aqui"] = stats["achados_por_fonte"].get("reclame_aqui", 0) + 1
             time.sleep(2.0)
+        if marcas is not None and nome:
+            # Fonte parada por cota ou bloqueio não respondeu: a empresa volta na próxima execução.
+            parou = bool(guarda.paradas) and not extra
+            marcas.append(estado.marca(cnpj, "D", "achou" if extra else "pendente" if parou else "nao_achou",
+                                       "fonte parada: " + ", ".join(sorted(guarda.paradas)) if parou else "", str(extra.get("nota_fonte") or "")))  # fmt: skip
         if not extra:
             continue
         linhas.append(

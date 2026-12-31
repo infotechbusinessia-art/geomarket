@@ -1,7 +1,9 @@
 name: Enriquecimento (matriz por UF)
 
-# Lê privado-UF.bin da release dados-AAAA-MM (cifra AES), decifra só no runner.
-# Nunca baixa/sobe vendaveis.parquet em claro. Resultado sobe cifrado (atual.parquet.aes).
+# escolher: sorteia as UFs do dia e reserva a parte de cada uma na cota de busca.
+# matriz:   uma UF por job. Lê privado-UF.bin (AES), decifra só no runner e sobe só a própria parte, cifrada.
+# juntar:   único que grava o resultado comum (atual.parquet.aes), mesmo que alguma UF tenha falhado.
+# Tudo fica no repositório PRIVADO de dados; nada vira artefato deste repositório, que é público.
 on:
   schedule:
     - cron: "23 2,8,14,20 * * *"
@@ -18,7 +20,8 @@ on:
         default: "80"
 
 concurrency:
-  group: enriquecimento-${{ github.event.inputs.ufs || 'BR' }}
+  # Uma execução por vez, agendada ou manual: duas juntando ao mesmo tempo perderiam dados.
+  group: enriquecimento
   cancel-in-progress: false
 
 permissions:
@@ -39,51 +42,40 @@ env:
   SCRAPE_INSTAGRAM: ${{ vars.SCRAPE_INSTAGRAM }}
   GEOMARKET_DADOS: ${{ github.workspace }}/dados
   PYTHONPATH: src
-  GEOMARKET_MES: "2026-11"
+  GEOMARKET_MES: ${{ vars.GEOMARKET_MES || '2026-11' }}
 
 jobs:
   escolher:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
-      ufs: ${{ steps.lista.outputs.ufs }}
+      matriz: ${{ steps.lista.outputs.matriz }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -e .
       - id: lista
         env:
-          PEDIDO: ${{ github.event.inputs.ufs }}
-          EVENTO: ${{ github.event_name }}
-        run: |
-          ALL="AC,AL,AM,AP,BA,CE,DF,ES,GO,MA,MG,MS,MT,PA,PB,PE,PI,PR,RJ,RN,RO,RR,RS,SC,SE,SP,TO"
-          if [ "$EVENTO" = "schedule" ]; then
-            # 3 UFs por execução (rodízio por dia do ano × slot do cron) — teto Tavily grátis.
-            python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, sys
-          sys.path.insert(0, "src")
-          from geomarket.enriquecimento.d_reputacao import ufs_rodizio
-          ufs = ufs_rodizio(3)
-          print(f"ufs={json.dumps(ufs)}")
-          print(f"Rodízio D/Tavily: {','.join(ufs)}", file=sys.stderr)
-          PY
-          else
-            export LIST="${PEDIDO:-SP}"
-            python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
-          ufs = [u.strip().upper() for u in os.environ["LIST"].split(",") if u.strip()]
-          if not ufs:
-              raise SystemExit("Nenhuma UF pedida.")
-          print(f"ufs={json.dumps(ufs)}")
-          PY
-          fi
+          # No agendamento fica vazio e o rodízio escolhe 3 UFs por execução.
+          UFS: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.ufs || 'SP') || '' }}
+        run: python -m geomarket robo-planejar --ufs "$UFS"
 
   matriz:
     needs: escolher
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        uf: ${{ fromJson(needs.escolher.outputs.ufs) }}
+        include: ${{ fromJson(needs.escolher.outputs.matriz) }}
+    env:
+      UF: ${{ matrix.uf }}
+      TAVILY_LIMITE_JOB: ${{ matrix.tavily }}
+      D_AUTOTESTE: ${{ matrix.autoteste }}
     steps:
       - uses: actions/checkout@v4
 
@@ -95,90 +87,36 @@ jobs:
       - name: Dependências
         run: pip install -q -e .
 
-      - name: Trazer privado cifrado da release
-        env:
-          GH_TOKEN: ${{ secrets.DADOS_TOKEN }}
-          UF: ${{ matrix.uf }}
-        run: |
-          set -euo pipefail
-          test -n "$GEOMARKET_REPO_DADOS"
-          test -n "$GEOMARKET_DATA_KEY"
-          mkdir -p dados/release dados/enriquecimento dados/base/"$GEOMARKET_MES"
-          gh release download "dados-$GEOMARKET_MES" --repo "$GEOMARKET_REPO_DADOS" \
-            --pattern "privado-${UF}.bin" --pattern "privado-${UF}.indice" --dir dados/release
-          test -f "dados/release/privado-${UF}.bin"
-          test -f "dados/release/privado-${UF}.indice"
-          # Enriquecimento anterior (cifrado). Ignora se a release ainda não existe.
-          gh release download enriquecimento --repo "$GEOMARKET_REPO_DADOS" \
-            --pattern "atual.parquet.aes" --pattern "tavily_mes.json" --dir "$RUNNER_TEMP" || true
-          if [ -f "$RUNNER_TEMP/atual.parquet.aes" ]; then
-            python - <<'PY'
-          import os
-          from pathlib import Path
-          from geomarket.enriquecimento.de_privado import chave_de_env, decifrar_bytes
-          raw = Path(os.environ["RUNNER_TEMP"], "atual.parquet.aes").read_bytes()
-          Path("dados/enriquecimento/atual.parquet").write_bytes(
-              decifrar_bytes(raw, chave_de_env(), "enriquecimento/atual.parquet")
-          )
-          print("atual.parquet restaurado (decifrado só no runner)")
-          PY
-          fi
-          if [ -f "$RUNNER_TEMP/tavily_mes.json" ]; then
-            cp "$RUNNER_TEMP/tavily_mes.json" dados/enriquecimento/tavily_mes.json
-            echo "tavily_mes.json restaurado"
-          fi
+      - name: Trazer a base cifrada e o que já foi feito
+        run: python -m geomarket robo-trazer --mes "$GEOMARKET_MES" --ufs "$UF"
 
       - name: Rodar frentes
+        # Menor que o limite do job: se estourar, o passo de envio ainda roda e salva as frentes prontas.
+        timeout-minutes: 90
         env:
-          UF: ${{ matrix.uf }}
           FRENTES: ${{ github.event.inputs.frentes || 'A,B,C,D' }}
           LIMITE_B: ${{ github.event.inputs.limite_b || '80' }}
           GEOMARKET_RESUMO_JSON: ${{ runner.temp }}/resumo.json
-          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
         run: |
-          set -euo pipefail
           python -u -m geomarket enriquecer --mes "$GEOMARKET_MES" --ufs "$UF" \
             --frentes "$FRENTES" --limite-b "$LIMITE_B"
-          test -f "$GEOMARKET_RESUMO_JSON"
-          python - <<'PY'
-          import json, os, sys
-          r = json.loads(open(os.environ["GEOMARKET_RESUMO_JSON"], encoding="utf-8").read())
-          if isinstance(r, list):
-              r = r[0]
-          print("resumo", json.dumps(r, ensure_ascii=False))
-          if int(r.get("amostra") or 0) == 0 and int(r.get("empresas") or 0) > 0:
-              sys.exit(f"amostra=0 com empresas={r.get('empresas')}")
-          c = r.get("C") or {}
-          if c.get("estado") == "ok":
-              print(
-                  f"C: chamadas_ia={c.get('chamadas_ia')} provedor={c.get('provedor')} "
-                  f"sem_html={c.get('sem_html')} html_baixado={c.get('html_baixado')} achados={c.get('achados')}"
-              )
-          PY
-          # Apaga o parquet claro antes de qualquer upload/artefato.
-          rm -f "dados/base/$GEOMARKET_MES/vendaveis.parquet"
 
-      - name: Publicar atual.parquet.aes
-        env:
-          GH_TOKEN: ${{ secrets.DADOS_TOKEN }}
+      - name: Enviar a parte desta UF
+        if: always()
         run: |
-          set -euo pipefail
-          test -f dados/enriquecimento/atual.parquet
-          python - <<'PY'
-          from pathlib import Path
-          from geomarket.enriquecimento.de_privado import chave_de_env, cifrar_bytes
-          p = Path("dados/enriquecimento/atual.parquet")
-          out = Path("dados/enriquecimento/atual.parquet.aes")
-          out.write_bytes(cifrar_bytes(p.read_bytes(), chave_de_env(), "enriquecimento/atual.parquet"))
-          p.unlink()
-          print(out, out.stat().st_size)
-          PY
-          UPLOADS="dados/enriquecimento/atual.parquet.aes"
-          if [ -f dados/enriquecimento/tavily_mes.json ]; then
-            UPLOADS="$UPLOADS dados/enriquecimento/tavily_mes.json"
-          fi
-          # shellcheck disable=SC2086
-          gh release upload enriquecimento $UPLOADS \
-            --repo "$GEOMARKET_REPO_DADOS" --clobber || \
-          gh release create enriquecimento $UPLOADS \
-            --repo "$GEOMARKET_REPO_DADOS" --title "Enriquecimento" --notes "atual.parquet.aes (AES-GCM) + tavily_mes"
+          rm -rf "dados/base" "dados/release"
+          python -m geomarket robo-enviar --ufs "$UF"
+
+  juntar:
+    needs: [escolher, matriz]
+    if: always() && needs.escolher.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -e .
+      - run: python -m geomarket robo-juntar

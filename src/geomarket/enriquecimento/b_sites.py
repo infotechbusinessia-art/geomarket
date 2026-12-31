@@ -10,6 +10,9 @@ from urllib.parse import urlparse
 import pandas as pd
 import requests
 
+from geomarket import cnpj as _limpo
+
+from . import estado
 from .esquema import normalizar
 
 UA = "InfoTechBI-GeoMarketBot/0.1 (+https://geomarket; sites@infotech)"
@@ -91,11 +94,14 @@ def enriquecer_por_email(
     pausa: float = 0.8,
     sessao: requests.Session | None = None,
     htmls: dict[str, str] | None = None,
+    marcas: list[dict] | None = None,
 ) -> pd.DataFrame:
     """empresas: colunas cnpj, email (e opcionalmente site já conhecido).
 
     Se `htmls` for passado, guarda o HTML baixado (cnpj → texto) para a frente C reusar.
+    `marcas` recebe a situação de cada empresa vista, inclusive das que não têm site.
     """
+    anotar = (lambda *a, **k: marcas.append(estado.marca(*a, **k))) if marcas is not None else (lambda *a, **k: None)
     s = sessao or requests.Session()
     s.headers.setdefault("User-Agent", UA)
     linhas = []
@@ -103,8 +109,8 @@ def enriquecer_por_email(
     for row in empresas.itertuples(index=False):
         if feitos >= limite:
             break
-        cnpj = re.sub(r"\D", "", str(row.cnpj)).zfill(14)
-        if len(cnpj) != 14:
+        cnpj = _limpo.limpar(row.cnpj)
+        if not cnpj:
             continue
         site = getattr(row, "site", None) or None
         if not site:
@@ -113,6 +119,7 @@ def enriquecer_por_email(
                 continue
             site = site_no_ar(candidatos_site(dom), s)
             if not site:
+                anotar(cnpj, "B", "nao_achou", "domínio sem site no ar")
                 continue
         extra: dict = {}
         redes = cardapio = False
@@ -139,6 +146,7 @@ def enriquecer_por_email(
                 "extra": json.dumps(extra, ensure_ascii=False) if extra else None,
             }
         )
+        anotar(cnpj, "B", "achou", "", "site")
         feitos += 1
         time.sleep(pausa)
     return normalizar(pd.DataFrame(linhas))

@@ -10,6 +10,9 @@ from typing import Any
 import pandas as pd
 import requests
 
+from geomarket import cnpj as _limpo
+
+from . import estado
 from .esquema import normalizar
 
 UA = "InfoTechBI-GeoMarketBot/0.1 (+https://geomarket; ia@infotech)"
@@ -530,6 +533,7 @@ def enriquecer_sites(
     limite: int = 20,
     *,
     sessao: requests.Session | None = None,
+    marcas: list[dict] | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """df com cnpj (+ site opcional); htmls (de B) mapeia cnpj → html. Sem HTML, baixa `site`."""
     s = sessao or requests.Session()
@@ -549,7 +553,7 @@ def enriquecer_sites(
     rows = list(df.itertuples(index=False))
 
     def _cnpj(row: Any) -> str:
-        return re.sub(r"\D", "", str(row.cnpj)).zfill(14)
+        return _limpo.limpar(row.cnpj)
 
     rows.sort(
         key=lambda r: (
@@ -584,8 +588,15 @@ def enriquecer_sites(
                     stats["erros_http_html"] = stats.get("erros_http_html", 0) + 1
         if not html:
             stats["sem_html"] += 1
+            if marcas is not None:
+                marcas.append(estado.marca(cnpj, "C", "nao_achou", "sem página para ler"))
             continue
+        falhas = stats["heuristica"]
         extra = extrair_do_html(html, sessao=s, stats=stats)
+        if marcas is not None:
+            sem_ia = stats["heuristica"] > falhas
+            marcas.append(estado.marca(cnpj, "C", "pendente" if sem_ia else "achou" if extra else "nao_achou",
+                                       "IA indisponível" if sem_ia else "", "" if sem_ia else str(stats.get("provedor_usado") or "")))  # fmt: skip
         if not extra:
             continue
         stats["com_extra"] += 1

@@ -15,6 +15,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from geomarket import cnpj as _cnpj
+
 from .esquema import normalizar
 
 UA = "InfoTechBI-GeoMarketBot/0.1 (+https://geomarket; enriquecimento@infotech)"
@@ -24,13 +26,25 @@ CNEP = "https://portaldatransparencia.gov.br/download-de-dados/cnep"
 PGFN_DIR = "pgfn"
 
 
-def sancao_e_divida(pasta: Path, cnpjs: pd.Series, sessao: requests.Session | None = None) -> pd.DataFrame:
-    """Marca CNPJs presentes no CEIS/CNEP e, se houver CSV da PGFN em disco, na dívida ativa."""
+def sancao_e_divida(
+    pasta: Path, cnpjs: pd.Series, sessao: requests.Session | None = None, fontes: dict[str, bool] | None = None
+) -> pd.DataFrame:
+    """Marca CNPJs presentes no CEIS/CNEP e, se houver CSV da PGFN em disco, na dívida ativa.
+
+    `fontes` recebe quais listas foram mesmo lidas: sem a lista, a empresa fica "não verificada", nunca "sem sanção".
+    """
     s = sessao or requests.Session()
     s.headers.setdefault("User-Agent", UA)
-    alvos = set(cnpjs.astype(str).str.replace(r"\D", "", regex=True).str.zfill(14))
-    sanc = _cnpjs_transparencia(s, pasta / "ceis-cnep", CEIS) | _cnpjs_transparencia(s, pasta / "ceis-cnep", CNEP)
-    div = _cnpjs_pgfn(pasta / PGFN_DIR)
+    alvos = sorted(set(_cnpj.coluna(cnpjs)) - {""})
+    listas = {
+        "ceis": _cnpjs_transparencia(s, pasta / "ceis-cnep", CEIS),
+        "cnep": _cnpjs_transparencia(s, pasta / "ceis-cnep", CNEP),
+        "pgfn": _cnpjs_pgfn(pasta / PGFN_DIR),
+    }
+    if fontes is not None:
+        fontes.update({nome: lista is not None for nome, lista in listas.items()})
+    sanc = (listas["ceis"] or set()) | (listas["cnep"] or set())
+    div = listas["pgfn"] or set()
     linhas = []
     for c in alvos:
         if c not in sanc and c not in div:
@@ -39,11 +53,19 @@ def sancao_e_divida(pasta: Path, cnpjs: pd.Series, sessao: requests.Session | No
     return normalizar(pd.DataFrame(linhas))
 
 
-def _cnpjs_transparencia(s: requests.Session, cache: Path, base: str) -> set[str]:
+def _so_cnpjs(valores: pd.Series) -> set[str]:
+    """As listas misturam CPF e CNPJ. CPF tem 11 dígitos e é descartado aqui, sem ser guardado."""
+    t = valores.astype(str)
+    return set(_cnpj.coluna(t[t.str.count(r"[0-9A-Za-z]") != 11])) - {""}
+
+
+def _cnpjs_transparencia(s: requests.Session, cache: Path, base: str) -> set[str] | None:
+    """None quando nenhuma edição recente da lista pôde ser lida."""
     cache.mkdir(parents=True, exist_ok=True)
     # Tenta o mês corrente e os dois anteriores (publicação atrasa).
     hoje = pd.Timestamp.now(tz="America/Sao_Paulo")
-    achados: set[str] = set()
+    achados: set[str] | None = None
+    seguidas = 0
     for dias in range(0, 90, 1):
         d = (hoje - pd.Timedelta(days=dias)).strftime("%Y%m%d")
         destino = cache / f"{base.rstrip('/').split('/')[-1]}-{d}.csv"
@@ -52,7 +74,12 @@ def _cnpjs_transparencia(s: requests.Session, cache: Path, base: str) -> set[str
             try:
                 r = s.get(url, timeout=60)
             except requests.RequestException:
+                # Portal fora do ar: não vale esperar 90 dias de tentativas.
+                seguidas += 1
+                if seguidas >= 3:
+                    break
                 continue
+            seguidas = 0
             if r.status_code != 200 or len(r.content) < 100:
                 continue
             if r.content[:2] == b"PK":
@@ -70,14 +97,14 @@ def _cnpjs_transparencia(s: requests.Session, cache: Path, base: str) -> set[str
         col = next((c for c in df.columns if "cnpj" in c.lower() or "cpf" in c.lower()), None)
         if not col:
             continue
-        achados |= set(df[col].astype(str).str.replace(r"\D", "", regex=True).str.zfill(14))
+        achados = _so_cnpjs(df[col])
         break
-    return {c for c in achados if len(c) == 14}
+    return achados
 
 
-def _cnpjs_pgfn(pasta: Path) -> set[str]:
-    if not pasta.exists():
-        return set()
+def _cnpjs_pgfn(pasta: Path) -> set[str] | None:
+    if not any(pasta.glob("*.csv")):
+        return None
     out: set[str] = set()
     for arq in pasta.glob("*.csv"):
         try:
@@ -86,8 +113,8 @@ def _cnpjs_pgfn(pasta: Path) -> set[str]:
             continue
         col = next((c for c in df.columns if "cnpj" in c.lower()), None)
         if col:
-            out |= set(df[col].astype(str).str.replace(r"\D", "", regex=True).str.zfill(14))
-    return {c for c in out if len(c) == 14}
+            out |= _so_cnpjs(df[col])
+    return out
 
 
 def osm_comida(bbox: tuple[float, float, float, float], limite: int = 200, sessao: requests.Session | None = None) -> pd.DataFrame:

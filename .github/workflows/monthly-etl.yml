@@ -84,8 +84,8 @@ jobs:
           if gh release download ibge-2022 --repo "$GITHUB_REPOSITORY" --pattern ibge.tar --dir "$RUNNER_TEMP"; then
             tar -xf "$RUNNER_TEMP/ibge.tar" -C dados && rm "$RUNNER_TEMP/ibge.tar"
           fi
-          GH_TOKEN="$GITHUB_DATA_TOKEN" gh release download enriquecimento --repo "$GEOMARKET_REPO_DADOS" \
-            --pattern atual.parquet --dir dados/enriquecimento || echo "Sem enriquecimento ainda."
+          # Sem a release, segue sem enriquecimento. Se ela existir e não abrir, a carga para aqui.
+          python -m geomarket trazer-enriquecimento
 
       - name: Processar o Brasil
         if: steps.mes.outputs.mes
