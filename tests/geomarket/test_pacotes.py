@@ -83,6 +83,20 @@ def test_publico_e_reservado_estao_na_mesma_ordem(pacote):
         assert bool(p["b"] & 1) == bool(v[16] or v[17]) and bool(p["b"] & 4) == bool(v[19])
 
 
+def test_sem_telefone_nao_apaga_email_nem_site(tmp_path):
+    """No pacote de exemplo há empresa só com e-mail: os sinais públicos têm de bater com o reservado, um a um."""
+    exemplo = REF.parents[1] / "fixtures/pacote"
+    (tmp_path / "privado").symlink_to(exemplo / "privado/2026-11")
+    pub, priv = abrir_linhas(exemplo / "dados/2026-11"), abrir_privado(tmp_path)
+    sem_fone = 0
+    for p, v in zip(pub, priv, strict=False):  # o reservado aberto aqui é só o primeiro bloco
+        celular = any(len(x) == 11 for x in v[16:18])
+        esperado = bool(v[16] or v[17]) + 2 * celular + 4 * bool(v[19]) + 8 * (v[20] == "proprio") + 16 * int(v[18]) + 32 * int(v[21])
+        assert p["b"] == esperado + 64 * bool(v[16] and v[17]) + 128 * bool(v[27]), v[0]
+        sem_fone += not v[16] and bool(v[19])
+    assert sem_fone
+
+
 def test_subtipo_publico_e_reservado(pacote):
     t, r, _ = pacote
     pub, priv = abrir_linhas(t / "saida"), abrir_privado(t / "saida")

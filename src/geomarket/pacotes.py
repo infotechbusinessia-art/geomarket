@@ -217,7 +217,7 @@ class Montagem:
             CASE WHEN pn OR nivel > 3 THEN NULL ELSE lat END AS lat, CASE WHEN pn OR nivel > 3 THEN NULL ELSE lon END AS lon, score,
             (CASE porte WHEN '01' THEN 1 WHEN '03' THEN 2 WHEN '05' THEN 3 ELSE 0 END + matriz::INT * 4 + simples::INT * 8 + pn::INT * 16
               + nivel::INT * 32)::UTINYINT AS a,
-            ((coalesce(fone1, fone2) IS NOT NULL)::INT + (length(fone1) = 11 OR coalesce(length(fone2), 0) = 11)::INT * 2 + (email IS NOT NULL)::INT * 4
+            ((coalesce(fone1, fone2) IS NOT NULL)::INT + (coalesce(length(fone1), 0) = 11 OR coalesce(length(fone2), 0) = 11)::INT * 2 + (email IS NOT NULL)::INT * 4
               + coalesce(email_tipo = 'proprio', false)::INT * 8 + fone_contador::INT * 16 + email_contador::INT * 32
               + (fone1 IS NOT NULL AND fone2 IS NOT NULL)::INT * 64 + site::INT * 128)::UTINYINT AS b,
             (nota_faixa + redes::INT * 8 + cardapio::INT * 16 + sancao::INT * 32 + divida::INT * 64)::UTINYINT AS e,
