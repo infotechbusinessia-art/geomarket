@@ -127,6 +127,22 @@ function garantirWrangler() {
   if (spawnSync("npm", ["ci"], { stdio: "inherit" }).status !== 0) throw new Falha("npm ci falhou.");
 }
 
+/** Wrangler 3 não aceita run_worker_first em array e falha no meio do apply. */
+function exigirWrangler4() {
+  const out = wrangler(["--version"], { silencioso: true });
+  const m = out.match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!m || Number(m[1]) < 4) {
+    throw new Falha(`Este pacote exige wrangler 4.x (achou: ${out.trim() || "desconhecido"}). Rode npm ci de novo.`);
+  }
+}
+
+/** Confere o wrangler.toml com --dry-run antes de qualquer ALTER/RESET no D1. */
+function validarConfigAntesDoD1(conta, config) {
+  console.log("\nValidando configuração (wrangler deploy --dry-run)…");
+  wrangler(["deploy", "--dry-run", ...config], { conta });
+  console.log("Configuração OK (wrangler 4 aceita assets/run_worker_first).");
+}
+
 /** Colunas que o código atual exige. CREATE IF NOT EXISTS não corrige tabelas velhas. */
 const COLUNAS_CRITICAS = {
   pedido: ["id", "conta_id", "seq", "versao", "itens_json", "etiquetas", "niveis", "qtd", "creditos"],
@@ -273,6 +289,7 @@ async function apply() {
   const base = readFileSync(CONFIG, "utf8");
   conferirConfig(base);
   garantirWrangler();
+  exigirWrangler4();
   const conta = await escolherConta();
   let { banco } = await situacao(conta);
   console.log(`Conta: ${conta.name}`);
@@ -287,6 +304,8 @@ async function apply() {
     base.replace(SEM_ID, banco).replace("[vars]", `[vars]\nCF_ACCOUNT_ID = "${conta.id}"`),
   );
   const config = ["--config", CONFIG_REAL];
+  // Falha aqui (ex.: wrangler 3 + run_worker_first) antes de resetar o banco.
+  validarConfigAntesDoD1(conta, config);
   prepararBanco("--remote", { conta, config });
 
   console.log("\nSegredos do Worker");
@@ -408,6 +427,34 @@ async function smoke(endereco) {
       console.log(`FALHOU ${nome}: ${e.message}`);
     }
   };
+
+  /** Após upload de ~16k assets, alguns caminhos 404 por ~1 min. Espera até 3 min. */
+  const esperarAssets = async () => {
+    const prazo = Date.now() + 3 * 60_000;
+    let tentativa = 0;
+    while (true) {
+      tentativa++;
+      try {
+        const home = await pedir("/");
+        const html = await home.text();
+        if (home.status !== 200 || !/Geo Market|Info Tech/i.test(html)) {
+          throw new Error(`início HTTP ${home.status}`);
+        }
+        const atual = await json("/dados/atual.json");
+        if (!atual?.versao || !atual?.dados) throw new Error("atual.json incompleto");
+        const br = await pedir(`${atual.dados}/br.json`);
+        if (br.status !== 200) throw new Error(`br.json HTTP ${br.status}`);
+        console.log(`OK     assets prontos (tentativa ${tentativa})`);
+        return;
+      } catch (e) {
+        if (Date.now() >= prazo) throw new Falha(`Assets não propagaram em 3 min: ${e.message}`);
+        const falta = Math.max(1, Math.ceil((prazo - Date.now()) / 1000));
+        console.log(`… assets ainda propagando (${e.message}); nova tentativa em 5s (resta ~${falta}s)`);
+        await new Promise((r) => setTimeout(r, 5_000));
+      }
+    }
+  };
+  await esperarAssets();
 
   let versao;
   let linhas;

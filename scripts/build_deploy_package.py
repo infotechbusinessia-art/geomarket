@@ -26,7 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELOS = ROOT / "scripts" / "deploy-package"
 API = ROOT / "apps/api"
 SITE = ROOT / "apps/web/dist"
-WRANGLER = "3.114.15"
+# 4.x aceita run_worker_first em array; 3.x quebra o deploy e o reset do D1.
+WRANGLER = "^4.34.0"
 
 
 def rodar(cmd: list[str], cwd: Path = ROOT, env: dict | None = None) -> None:
