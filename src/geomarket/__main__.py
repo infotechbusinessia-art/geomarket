@@ -166,6 +166,7 @@ def main() -> None:
         if set(x.passos) <= {"publicar"}:
             return
     if "enriquecer" in x.passos:
+        resumos: list[dict] = []
         for uf in ufs:
             # Sem caminho fixo: usa parquet local ou decifra privado-UF.bin da pasta release/.
             r = enriq.rodar(
@@ -176,9 +177,16 @@ def main() -> None:
                 limite_d=x.limite_d,
                 vendaveis=None,
             )
+            resumos.append(r)
             print(json.dumps(r, ensure_ascii=False, indent=1), flush=True)
             if int(r.get("amostra") or 0) == 0 and int(r.get("empresas") or 0) > 0:
                 raise SystemExit(f"{uf}: amostra vazia com empresas na base — falha explícita.")
+        # Arquivo estável para o Actions (evita parse da saída pretty-printed).
+        if caminho := os.environ.get("GEOMARKET_RESUMO_JSON", "").strip():
+            alvo = Path(caminho)
+            alvo.parent.mkdir(parents=True, exist_ok=True)
+            alvo.write_text(json.dumps(resumos[0] if len(resumos) == 1 else resumos, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            print(f"resumo em {alvo}", flush=True)
         if set(x.passos) <= {"enriquecer"}:
             return
     carga = Carga(fontes.DADOS, x.mes, ufs, x.memoria, x.economizar_disco)

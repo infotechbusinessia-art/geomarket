@@ -196,20 +196,22 @@ def rodar(
         avisar(f)
         resumo["A"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe}
 
+    htmls: dict[str, str] = {}
+    sites_b = pd.DataFrame()
     if "B" in pedidas and not amostra.empty:
         f = Frente("B", uf, fila=min(limite_b, len(amostra)))
         avisar(f)
         t0 = time.time()
         try:
-            df = b_sites.enriquecer_por_email(amostra.head(limite_b), limite=limite_b)
-            partes.append(df)
-            f.feitos, f.achados, f.estado = f.fila, len(df), "ok"
+            sites_b = b_sites.enriquecer_por_email(amostra.head(limite_b), limite=limite_b, htmls=htmls)
+            partes.append(sites_b)
+            f.feitos, f.achados, f.estado = f.fila, len(sites_b), "ok"
             f.por_minuto = f.feitos / max(0.01, (time.time() - t0) / 60)
-            f.detalhe = f"{len(df)} sites no ar"
+            f.detalhe = f"{len(sites_b)} sites no ar; html={len(htmls)}"
         except Exception as e:
             f.estado, f.erros, f.detalhe = "erro", 1, str(e)[:180]
         avisar(f)
-        resumo["B"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe}
+        resumo["B"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe, "html": len(htmls)}
 
     if "C" in pedidas:
         f = Frente("C", uf, fila=limite_c)
@@ -219,14 +221,18 @@ def rodar(
             resumo["C"] = {"achados": 0, "estado": f.estado, "detalhe": f.detalhe}
         elif not amostra.empty:
             avisar(f)
-            # Reusa HTML só se B já tiver site; senão C não baixa de novo em massa.
-            htmls: dict[str, str] = {}
-            df = c_ia.enriquecer_sites(amostra.head(limite_c), htmls, limite=limite_c)
+            # Preferir quem B achou site; senão amostra (C baixa HTML se precisar).
+            base_c = sites_b if not sites_b.empty else amostra
+            df, stats_c = c_ia.enriquecer_sites(base_c.head(limite_c), htmls, limite=limite_c)
             partes.append(df)
-            f.feitos, f.achados, f.estado = limite_c, len(df), "ok"
-            f.detalhe = f"{len(df)} extrações"
+            f.feitos, f.achados, f.estado = stats_c.get("vistos", 0), len(df), "ok"
+            f.detalhe = (
+                f"{len(df)} extrações; ia={stats_c.get('provedor')}"
+                f" chamadas={stats_c.get('chamadas_ia', 0)} ok={stats_c.get('respostas_ok', 0)}"
+                f" sem_html={stats_c.get('sem_html', 0)} html_baixado={stats_c.get('html_baixado', 0)}"
+            )
             avisar(f)
-            resumo["C"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe}
+            resumo["C"] = {"achados": f.achados, "estado": f.estado, "detalhe": f.detalhe, **{k: stats_c[k] for k in ("provedor", "chamadas_ia", "respostas_ok", "erros_ia", "sem_html", "html_baixado", "com_extra") if k in stats_c}}
 
     if "D" in pedidas:
         f = Frente("D", uf, fila=limite_d)

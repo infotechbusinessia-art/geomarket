@@ -119,20 +119,26 @@ jobs:
           UF: ${{ matrix.uf }}
           FRENTES: ${{ github.event.inputs.frentes || 'A,B,C,D' }}
           LIMITE_B: ${{ github.event.inputs.limite_b || '80' }}
+          GEOMARKET_RESUMO_JSON: ${{ runner.temp }}/resumo.json
         run: |
           set -euo pipefail
           python -u -m geomarket enriquecer --mes "$GEOMARKET_MES" --ufs "$UF" \
-            --frentes "$FRENTES" --limite-b "$LIMITE_B" | tee /tmp/enriq.json
-          # Falha explícita se o JSON final tiver amostra 0 (SystemExit já cobre o caso comum).
+            --frentes "$FRENTES" --limite-b "$LIMITE_B"
+          test -f "$GEOMARKET_RESUMO_JSON"
           python - <<'PY'
-          import json, pathlib, sys
-          linhas = [l for l in pathlib.Path("/tmp/enriq.json").read_text().splitlines() if l.strip().startswith("{")]
-          if not linhas:
-              sys.exit("sem JSON de resumo")
-          r = json.loads(linhas[-1])
-          print("resumo", r)
+          import json, os, sys
+          r = json.loads(open(os.environ["GEOMARKET_RESUMO_JSON"], encoding="utf-8").read())
+          if isinstance(r, list):
+              r = r[0]
+          print("resumo", json.dumps(r, ensure_ascii=False))
           if int(r.get("amostra") or 0) == 0 and int(r.get("empresas") or 0) > 0:
               sys.exit(f"amostra=0 com empresas={r.get('empresas')}")
+          c = r.get("C") or {}
+          if c.get("estado") == "ok":
+              print(
+                  f"C: chamadas_ia={c.get('chamadas_ia')} provedor={c.get('provedor')} "
+                  f"sem_html={c.get('sem_html')} html_baixado={c.get('html_baixado')} achados={c.get('achados')}"
+              )
           PY
           # Apaga o parquet claro antes de qualquer upload/artefato.
           rm -f "dados/base/$GEOMARKET_MES/vendaveis.parquet"

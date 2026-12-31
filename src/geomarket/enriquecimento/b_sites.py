@@ -90,8 +90,12 @@ def enriquecer_por_email(
     limite: int = 50,
     pausa: float = 0.8,
     sessao: requests.Session | None = None,
+    htmls: dict[str, str] | None = None,
 ) -> pd.DataFrame:
-    """empresas: colunas cnpj, email (e opcionalmente site já conhecido)."""
+    """empresas: colunas cnpj, email (e opcionalmente site já conhecido).
+
+    Se `htmls` for passado, guarda o HTML baixado (cnpj → texto) para a frente C reusar.
+    """
     s = sessao or requests.Session()
     s.headers.setdefault("User-Agent", UA)
     linhas = []
@@ -115,7 +119,10 @@ def enriquecer_por_email(
         try:
             r = s.get(site, timeout=12)
             if r.ok and "text/html" in r.headers.get("content-type", ""):
-                extra = ler_schema(r.text[:500_000])
+                html = r.text[:500_000]
+                if htmls is not None:
+                    htmls[cnpj] = html
+                extra = ler_schema(html)
                 redes = bool(extra.get("instagram") or extra.get("facebook"))
                 cardapio = bool(extra.get("cardapio"))
         except requests.RequestException:

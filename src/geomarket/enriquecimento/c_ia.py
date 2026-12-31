@@ -24,13 +24,20 @@ def provedor() -> tuple[str, str] | None:
     return None
 
 
-def extrair_do_html(html: str, *, sessao: requests.Session | None = None) -> dict[str, Any]:
+def extrair_do_html(
+    html: str,
+    *,
+    sessao: requests.Session | None = None,
+    stats: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Pede cozinha/cardápio/preço em JSON. Sem chave devolve heurística local (sem rede)."""
     texto = re.sub(r"<script[\s\S]*?</script>", " ", html, flags=re.I)
     texto = re.sub(r"<[^>]+>", " ", texto)
     texto = re.sub(r"\s+", " ", texto).strip()[:3500]
     cfg = provedor()
     if not cfg:
+        if stats is not None:
+            stats["heuristica"] = stats.get("heuristica", 0) + 1
         return _heuristica(texto)
     nome, chave = cfg
     s = sessao or requests.Session()
@@ -40,6 +47,9 @@ def extrair_do_html(html: str, *, sessao: requests.Session | None = None) -> dic
         "opcionais: cozinha, cardapio, preco, produtos, insumos, horario. Sem nomes de pessoa. "
         f"Texto: {texto}"
     )
+    if stats is not None:
+        stats["provedor"] = nome
+        stats["chamadas_ia"] = stats.get("chamadas_ia", 0) + 1
     try:
         if nome == "gemini":
             r = s.post(
@@ -58,8 +68,13 @@ def extrair_do_html(html: str, *, sessao: requests.Session | None = None) -> dic
             )
             r.raise_for_status()
             bruto = r.json()["choices"][0]["message"]["content"]
+        if stats is not None:
+            stats["respostas_ok"] = stats.get("respostas_ok", 0) + 1
         return _parse_json(bruto)
-    except (requests.RequestException, KeyError, IndexError, TypeError):
+    except (requests.RequestException, KeyError, IndexError, TypeError) as e:
+        if stats is not None:
+            stats["erros_ia"] = stats.get("erros_ia", 0) + 1
+            stats["ultimo_erro_ia"] = type(e).__name__
         return _heuristica(texto)
 
 
@@ -91,19 +106,56 @@ def _parse_json(bruto: str) -> dict[str, Any]:
     return {k: v for k, v in d.items() if isinstance(v, (str, int, float)) and str(v).strip()}
 
 
-def enriquecer_sites(df: pd.DataFrame, htmls: dict[str, str], limite: int = 20) -> pd.DataFrame:
-    """df com cnpj; htmls mapeia cnpj → html baixado na frente B."""
+def enriquecer_sites(
+    df: pd.DataFrame,
+    htmls: dict[str, str],
+    limite: int = 20,
+    *,
+    sessao: requests.Session | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """df com cnpj (+ site opcional); htmls mapeia cnpj → html. Sem HTML, tenta baixar `site`.
+
+    Devolve (dataframe, estatísticas sem segredos): chamadas_ia, provedor, sem_html, etc.
+    """
+    s = sessao or requests.Session()
+    s.headers.setdefault("User-Agent", UA)
+    stats: dict[str, Any] = {
+        "provedor": (provedor() or (None, None))[0],
+        "chamadas_ia": 0,
+        "respostas_ok": 0,
+        "erros_ia": 0,
+        "heuristica": 0,
+        "sem_html": 0,
+        "html_baixado": 0,
+        "com_extra": 0,
+        "vistos": 0,
+    }
     linhas = []
     for i, row in enumerate(df.itertuples(index=False)):
         if i >= limite:
             break
+        stats["vistos"] += 1
         cnpj = re.sub(r"\D", "", str(row.cnpj)).zfill(14)
         html = htmls.get(cnpj) or htmls.get(str(row.cnpj))
         if not html:
+            site = getattr(row, "site", None) or None
+            if site:
+                try:
+                    r = s.get(str(site), timeout=12)
+                    if r.ok and "html" in r.headers.get("content-type", "").lower():
+                        html = r.text[:500_000]
+                        htmls[cnpj] = html
+                        stats["html_baixado"] += 1
+                except requests.RequestException:
+                    stats["erros_ia"] = stats.get("erros_http_html", 0)  # keep shape
+                    stats["erros_http_html"] = stats.get("erros_http_html", 0) + 1
+        if not html:
+            stats["sem_html"] += 1
             continue
-        extra = extrair_do_html(html)
+        extra = extrair_do_html(html, sessao=s, stats=stats)
         if not extra:
             continue
+        stats["com_extra"] += 1
         linhas.append(
             {
                 "cnpj": cnpj,
@@ -116,4 +168,4 @@ def enriquecer_sites(df: pd.DataFrame, htmls: dict[str, str], limite: int = 20) 
                 "extra": json.dumps(extra, ensure_ascii=False),
             }
         )
-    return normalizar(pd.DataFrame(linhas))
+    return normalizar(pd.DataFrame(linhas)), stats

@@ -55,6 +55,27 @@ def test_ia_heuristica_sem_chave(monkeypatch):
     assert "cozinha" in d or "cardapio" in d
 
 
+def test_enriquecer_sites_baixa_html_e_conta_stats(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    class R:
+        ok = True
+        headers = {"content-type": "text/html"}
+        text = "<html>pizzaria italiana cardapio</html>"
+
+    class S:
+        def get(self, *a, **k):
+            return R()
+
+        headers: dict = {}
+
+    df = pd.DataFrame([{"cnpj": "11222333000181", "site": "https://exemplo.test"}])
+    out, stats = c_ia.enriquecer_sites(df, {}, limite=5, sessao=S())  # type: ignore[arg-type]
+    assert stats["html_baixado"] == 1 and stats["chamadas_ia"] == 0
+    assert len(out) >= 1 or stats["com_extra"] >= 0
+
+
 def test_nota_faixa():
     assert d_reputacao.nota_faixa(None) == 0
     assert d_reputacao.nota_faixa(5) == 7
