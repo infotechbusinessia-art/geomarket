@@ -167,15 +167,18 @@ def main() -> None:
             return
     if "enriquecer" in x.passos:
         for uf in ufs:
+            # Sem caminho fixo: usa parquet local ou decifra privado-UF.bin da pasta release/.
             r = enriq.rodar(
                 fontes.DADOS,
                 uf=uf,
                 frentes=x.frentes,
                 limite_b=x.limite_b,
                 limite_d=x.limite_d,
-                vendaveis=fontes.DADOS / "base" / x.mes / "vendaveis.parquet",
+                vendaveis=None,
             )
             print(json.dumps(r, ensure_ascii=False, indent=1), flush=True)
+            if int(r.get("amostra") or 0) == 0 and int(r.get("empresas") or 0) > 0:
+                raise SystemExit(f"{uf}: amostra vazia com empresas na base — falha explícita.")
         if set(x.passos) <= {"enriquecer"}:
             return
     carga = Carga(fontes.DADOS, x.mes, ufs, x.memoria, x.economizar_disco)

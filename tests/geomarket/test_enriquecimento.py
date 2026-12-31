@@ -69,3 +69,35 @@ def test_prioridade_e_mesclar_arquivo(tmp_path: Path):
     )
     out = orquestra.mesclar(p, df)
     assert p.exists() and len(out) == 1
+
+
+def test_de_privado_cifra_roundtrip():
+    from geomarket.enriquecimento import de_privado
+
+    chave = bytes.fromhex("ab" * 32)
+    claro = b"parquet-bytes-fake"
+    blob = de_privado.cifrar_bytes(claro, chave, "enriquecimento/atual.parquet")
+    assert de_privado.decifrar_bytes(blob, chave, "enriquecimento/atual.parquet") == claro
+
+
+def test_ler_privado_ac_se_houver_pacote_local():
+    from pathlib import Path
+
+    from geomarket.enriquecimento import de_privado
+
+    root = Path.home() / "geomarket-dados" / "pacotes" / "2026-11" / "privado" / "AC"
+    if not (root / "indice.bin").exists():
+        return
+    chave = de_privado.chave_de_env()
+    # Monta o mesmo layout da release (bin concatenado).
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        bins = sorted((p for p in root.glob("*.bin") if p.stem.isdigit()), key=lambda p: int(p.stem))
+        (t / "privado-AC.bin").write_bytes(b"".join(p.read_bytes() for p in bins))
+        (t / "privado-AC.indice").write_bytes((root / "indice.bin").read_bytes())
+        df = de_privado.ler_uf(t / "privado-AC.bin", t / "privado-AC.indice", versao="2026-11", uf="AC", chave=chave)
+        assert len(df) > 1000 and "cnpj" in df.columns and "cnae" in df.columns
+        food = df[(~df["pn"]) & df["cnae"].isin(orquestra.FOOD)]
+        assert len(food) >= 1

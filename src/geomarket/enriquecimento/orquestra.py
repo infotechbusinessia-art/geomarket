@@ -104,14 +104,40 @@ def carregar_amostra(vendaveis: Path, uf: str, cnaes: Iterable[str], limite: int
         import json
 
         bruto = json.loads(ref.read_text())
-        # Na base, `tom` é o código de município da Receita; no JSON de ref também há `ibge`.
+        # Pacote antigo usava `tom`; o privado cifra o código presente em `mun` (IBGE ou tom).
         por_tom = {int(x["tom"]): x["nome"] for x in bruto if x.get("tom") is not None}
-        df["municipio_nome"] = df["municipio"].map(lambda x: por_tom.get(int(x), "") if pd.notna(x) else "")
+        por_ibge = {int(x["ibge"]): x["nome"] for x in bruto if x.get("ibge") is not None}
+        df["municipio_nome"] = df["municipio"].map(
+            lambda x: (por_ibge.get(int(x)) or por_tom.get(int(x), "")) if pd.notna(x) else ""
+        )
     return df
 
 
 # Food service (CNAEs da lista de produção / categorias).
 FOOD = ["5611201", "5611203", "5611204", "5611205", "5620101", "5620102", "5620104"]
+
+
+def garantir_vendaveis(dados: Path, uf: str, mes: str | None = None) -> tuple[Path, int]:
+    """Usa parquet local ou decifra `privado-{UF}.bin` da release (só em disco local)."""
+    from . import de_privado
+
+    mes = mes or os.environ.get("GEOMARKET_MES", "2026-11")
+    alvo = dados / "base" / mes / "vendaveis.parquet"
+    if alvo.exists():
+        import duckdb
+
+        n = int(duckdb.execute(f"SELECT count(*) FROM read_parquet('{alvo}') WHERE uf = '{uf}'").fetchone()[0])
+        return alvo, n
+    binario = dados / "release" / f"privado-{uf}.bin"
+    indice = dados / "release" / f"privado-{uf}.indice"
+    if not binario.is_file() or not indice.is_file():
+        raise SystemExit(
+            f"Sem vendaveis.parquet e sem privado-{uf}.bin/.indice em {dados / 'release'}. "
+            "Baixe os assets da release dados-AAAA-MM (nunca em claro)."
+        )
+    df = de_privado.ler_uf(binario, indice, versao=mes, uf=uf)
+    de_privado.para_vendaveis(df, alvo)
+    return alvo, len(df)
 
 
 def rodar(
@@ -128,12 +154,26 @@ def rodar(
     """Passada local. A usa listas públicas; B/C/D respeitam limite e pausa."""
     enriq = dados / "enriquecimento"
     atual = enriq / "atual.parquet"
-    vendaveis = vendaveis or dados / "base" / os.environ.get("GEOMARKET_MES", "2026-11") / "vendaveis.parquet"
+    mes = os.environ.get("GEOMARKET_MES", "2026-11")
+    if vendaveis is None:
+        vendaveis, empresas = garantir_vendaveis(dados, uf, mes)
+    else:
+        empresas = -1
+        if not vendaveis.exists():
+            raise SystemExit(f"Falta {vendaveis}")
     pedidas = {f.strip().upper() for f in frentes.split(",") if f.strip()}
-    resumo: dict = {"uf": uf, "frentes": sorted(pedidas), "linhas": 0}
+    resumo: dict = {"uf": uf, "frentes": sorted(pedidas), "linhas": 0, "empresas": empresas}
     partes: list[pd.DataFrame] = []
 
-    amostra = carregar_amostra(vendaveis, uf, FOOD, max(limite_a, limite_b, limite_c, limite_d)) if vendaveis.exists() else pd.DataFrame()
+    amostra = carregar_amostra(vendaveis, uf, FOOD, max(limite_a, limite_b, limite_c, limite_d))
+    resumo["amostra"] = len(amostra)
+    if amostra.empty and empresas > 0:
+        raise SystemExit(
+            f"{uf}: {empresas} empresas no privado, mas amostra food-service vazia "
+            f"(cnaes {FOOD}). Nada a enriquecer — confira o filtro ou a decifragem."
+        )
+    if amostra.empty and empresas == 0:
+        raise SystemExit(f"{uf}: privado sem empresas (arquivo vazio ou UF inexistente).")
     fora = optouts()
     if fora and not amostra.empty:
         antes = len(amostra)
@@ -212,4 +252,7 @@ def rodar(
     final = mesclar(atual, *partes)
     resumo["linhas"] = len(final)
     resumo["arquivo"] = str(atual)
+    # Sem achados de A–D ainda é sucesso se a amostra rodou; falha só se não houve base.
+    if resumo["amostra"] == 0 and (empresas or 0) > 0:
+        raise SystemExit(f"{uf}: amostra 0 com {empresas} empresas — enriquecimento mascararia falha.")
     return resumo

@@ -1,14 +1,14 @@
 name: Enriquecimento (matriz por UF)
 
-# Frentes A–D em lotes. Sem chaves Gemini/Groq/Instagram, C e parte de D ficam desligadas.
-# Publica atual.parquet na release `enriquecimento` do repo privado de dados.
+# Lê privado-UF.bin da release dados-AAAA-MM (cifra AES), decifra só no runner.
+# Nunca baixa/sobe vendaveis.parquet em claro. Resultado sobe cifrado (atual.parquet.aes).
 on:
   schedule:
     - cron: "23 2,8,14,20 * * *"
   workflow_dispatch:
     inputs:
       ufs:
-        description: "UFs separadas por vírgula (vazio = todas)"
+        description: "UFs separadas por vírgula (vazio no schedule = todas; no dispatch o padrão é SP)"
         default: "SP"
       frentes:
         description: "A,B,C,D"
@@ -41,71 +41,118 @@ env:
   GEOMARKET_MES: "2026-11"
 
 jobs:
+  escolher:
+    runs-on: ubuntu-latest
+    outputs:
+      ufs: ${{ steps.lista.outputs.ufs }}
+    steps:
+      - id: lista
+        env:
+          PEDIDO: ${{ github.event.inputs.ufs }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          ALL="AC,AL,AM,AP,BA,CE,DF,ES,GO,MA,MG,MS,MT,PA,PB,PE,PI,PR,RJ,RN,RO,RR,RS,SC,SE,SP,TO"
+          if [ "$EVENTO" = "schedule" ]; then
+            export LIST="$ALL"
+          else
+            export LIST="${PEDIDO:-SP}"
+          fi
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          ufs = [u.strip().upper() for u in os.environ["LIST"].split(",") if u.strip()]
+          if not ufs:
+              raise SystemExit("Nenhuma UF pedida.")
+          print(f"ufs={json.dumps(ufs)}")
+          PY
+
   matriz:
+    needs: escolher
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        uf: [AC, AL, AM, AP, BA, CE, DF, ES, GO, MA, MG, MS, MT, PA, PB, PE, PI, PR, RJ, RN, RO, RR, RS, SC, SE, SP, TO]
+        uf: ${{ fromJson(needs.escolher.outputs.ufs) }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Filtrar UF
-        id: vai
-        env:
-          PEDIDO: ${{ github.event.inputs.ufs }}
-          UF: ${{ matrix.uf }}
-        run: |
-          if [ -z "$PEDIDO" ] || echo ",${PEDIDO^^}," | grep -q ",$UF,"; then
-            echo "sim=1" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/setup-python@v5
-        if: steps.vai.outputs.sim
         with:
           python-version: "3.12"
           cache: pip
 
       - name: Dependências
-        if: steps.vai.outputs.sim
         run: pip install -q -e .
 
-      - name: Trazer base e enriquecimento
-        if: steps.vai.outputs.sim
+      - name: Trazer privado cifrado da release
         env:
           GH_TOKEN: ${{ secrets.DADOS_TOKEN }}
           UF: ${{ matrix.uf }}
         run: |
-          mkdir -p "dados/base/$GEOMARKET_MES" dados/enriquecimento
-          if [ -n "$GEOMARKET_REPO_DADOS" ] && [ -n "$GITHUB_DATA_TOKEN" ]; then
-            gh release download "dados-$GEOMARKET_MES" --repo "$GEOMARKET_REPO_DADOS" \
-              --pattern "vendaveis.parquet" --dir "$RUNNER_TEMP" || true
-            if [ -f "$RUNNER_TEMP/vendaveis.parquet" ]; then
-              python -c "import duckdb,os; u=os.environ['UF']; duckdb.execute(f\"COPY (SELECT * FROM read_parquet('$RUNNER_TEMP/vendaveis.parquet') WHERE uf='{u}') TO 'dados/base/$GEOMARKET_MES/vendaveis.parquet' (FORMAT PARQUET)\")"
-            fi
-            gh release download enriquecimento --repo "$GEOMARKET_REPO_DADOS" \
-              --pattern atual.parquet --dir dados/enriquecimento || true
+          set -euo pipefail
+          test -n "$GEOMARKET_REPO_DADOS"
+          test -n "$GEOMARKET_DATA_KEY"
+          mkdir -p dados/release dados/enriquecimento dados/base/"$GEOMARKET_MES"
+          gh release download "dados-$GEOMARKET_MES" --repo "$GEOMARKET_REPO_DADOS" \
+            --pattern "privado-${UF}.bin" --pattern "privado-${UF}.indice" --dir dados/release
+          test -f "dados/release/privado-${UF}.bin"
+          test -f "dados/release/privado-${UF}.indice"
+          # Enriquecimento anterior (cifrado). Ignora se a release ainda não existe.
+          gh release download enriquecimento --repo "$GEOMARKET_REPO_DADOS" \
+            --pattern "atual.parquet.aes" --dir "$RUNNER_TEMP" || true
+          if [ -f "$RUNNER_TEMP/atual.parquet.aes" ]; then
+            python - <<'PY'
+          import os
+          from pathlib import Path
+          from geomarket.enriquecimento.de_privado import chave_de_env, decifrar_bytes
+          raw = Path(os.environ["RUNNER_TEMP"], "atual.parquet.aes").read_bytes()
+          Path("dados/enriquecimento/atual.parquet").write_bytes(
+              decifrar_bytes(raw, chave_de_env(), "enriquecimento/atual.parquet")
+          )
+          print("atual.parquet restaurado (decifrado só no runner)")
+          PY
           fi
 
       - name: Rodar frentes
-        if: steps.vai.outputs.sim
         env:
           UF: ${{ matrix.uf }}
           FRENTES: ${{ github.event.inputs.frentes || 'A,B,C,D' }}
           LIMITE_B: ${{ github.event.inputs.limite_b || '80' }}
         run: |
+          set -euo pipefail
           python -u -m geomarket enriquecer --mes "$GEOMARKET_MES" --ufs "$UF" \
-            --frentes "$FRENTES" --limite-b "$LIMITE_B"
+            --frentes "$FRENTES" --limite-b "$LIMITE_B" | tee /tmp/enriq.json
+          # Falha explícita se o JSON final tiver amostra 0 (SystemExit já cobre o caso comum).
+          python - <<'PY'
+          import json, pathlib, sys
+          linhas = [l for l in pathlib.Path("/tmp/enriq.json").read_text().splitlines() if l.strip().startswith("{")]
+          if not linhas:
+              sys.exit("sem JSON de resumo")
+          r = json.loads(linhas[-1])
+          print("resumo", r)
+          if int(r.get("amostra") or 0) == 0 and int(r.get("empresas") or 0) > 0:
+              sys.exit(f"amostra=0 com empresas={r.get('empresas')}")
+          PY
+          # Apaga o parquet claro antes de qualquer upload/artefato.
+          rm -f "dados/base/$GEOMARKET_MES/vendaveis.parquet"
 
-      - name: Publicar atual.parquet
-        if: steps.vai.outputs.sim
+      - name: Publicar atual.parquet.aes
         env:
           GH_TOKEN: ${{ secrets.DADOS_TOKEN }}
         run: |
-          [ -n "$GEOMARKET_REPO_DADOS" ] && [ -f dados/enriquecimento/atual.parquet ] || exit 0
-          gh release upload enriquecimento dados/enriquecimento/atual.parquet \
+          set -euo pipefail
+          test -f dados/enriquecimento/atual.parquet
+          python - <<'PY'
+          from pathlib import Path
+          from geomarket.enriquecimento.de_privado import chave_de_env, cifrar_bytes
+          p = Path("dados/enriquecimento/atual.parquet")
+          out = Path("dados/enriquecimento/atual.parquet.aes")
+          out.write_bytes(cifrar_bytes(p.read_bytes(), chave_de_env(), "enriquecimento/atual.parquet"))
+          p.unlink()
+          print(out, out.stat().st_size)
+          PY
+          gh release upload enriquecimento dados/enriquecimento/atual.parquet.aes \
             --repo "$GEOMARKET_REPO_DADOS" --clobber || \
-          gh release create enriquecimento dados/enriquecimento/atual.parquet \
-            --repo "$GEOMARKET_REPO_DADOS" --title "Enriquecimento" --notes "atual.parquet"
+          gh release create enriquecimento dados/enriquecimento/atual.parquet.aes \
+            --repo "$GEOMARKET_REPO_DADOS" --title "Enriquecimento" --notes "atual.parquet.aes (AES-GCM)"
