@@ -410,6 +410,33 @@ def _chamar_groq(s: requests.Session, chave: str, prompt: str, stats: dict[str, 
         raise
 
 
+def html_para_texto(html: str, limite: int = 6000) -> str:
+    """Texto visível + title/meta description, sem CSS/JS/SVG (o modelo recebia só CSS)."""
+    import html as _h
+
+    h = html or ""
+    metas: list[str] = []
+    m = re.search(r"<title[^>]*>([\s\S]*?)</title>", h, flags=re.I)
+    if m:
+        metas.append(m.group(1))
+    for mm in re.finditer(r"<meta[^>]+>", h, flags=re.I):
+        tag = mm.group(0)
+        if re.search(r"(name|property)=[\"'](description|og:description|og:title|keywords)[\"']", tag, flags=re.I):
+            c = re.search(r"content=[\"']([^\"']*)[\"']", tag, flags=re.I)
+            if c:
+                metas.append(c.group(1))
+    corpo = re.sub(r"<!--[\s\S]*?-->", " ", h)
+    corpo = re.sub(r"<head[\s\S]*?</head>", " ", corpo, flags=re.I)
+    corpo = re.sub(r"<(script|style|noscript|svg|template|iframe)[\s\S]*?</\1\s*>", " ", corpo, flags=re.I)
+    corpo = re.sub(r"<(br|p|div|li|h[1-6]|tr|section|article)[^>]*>", "\n", corpo, flags=re.I)
+    corpo = re.sub(r"<[^>]+>", " ", corpo)
+    texto = _h.unescape(" | ".join(metas) + "\n" + corpo)
+    texto = re.sub(r"[{};]\s*[\w-]+\s*:\s*[^;{}]{0,80};", " ", texto)  # restos de CSS inline
+    linhas = [re.sub(r"\s+", " ", l).strip() for l in texto.split("\n")]
+    linhas = [l for l in linhas if len(l) > 2]
+    return "\n".join(dict.fromkeys(linhas))[:limite]
+
+
 def extrair_do_html(
     html: str,
     *,
@@ -417,9 +444,11 @@ def extrair_do_html(
     stats: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Pede cozinha/cardápio/preço em JSON. Gemini → se falhar, Groq → heurística."""
-    texto = re.sub(r"<script[\s\S]*?</script>", " ", html, flags=re.I)
-    texto = re.sub(r"<[^>]+>", " ", texto)
-    texto = re.sub(r"\s+", " ", texto).strip()[:3500]
+    texto = html_para_texto(html)
+    if len(texto) < 40:
+        if stats is not None:
+            stats["sem_texto"] = stats.get("sem_texto", 0) + 1
+        return {}
     gem = _chave_gemini()
     groq = _chave_groq()
     if not gem and not groq:
@@ -442,10 +471,12 @@ def extrair_do_html(
         try:
             bruto = _chamar_gemini(s, gem, prompt, stats)
             parsed = _parse_json(bruto)
-            if parsed:
+            if parsed or isinstance(primeiro_objeto_json(str(bruto)), dict):
                 if stats is not None:
                     stats["respostas_ok"] = stats.get("respostas_ok", 0) + 1
-                return parsed
+                    if not any(v not in (None, "", "null") for v in parsed.values()):
+                        stats["sem_info"] = stats.get("sem_info", 0) + 1
+                return {k: v for k, v in parsed.items() if v not in (None, "", "null")}
             modelo = (stats or {}).get("gemini_modelo") or "gemini"
             _log_nao_parseada("gemini", str(modelo), bruto)
             erros.append("gemini: JSON não parseado")
@@ -456,10 +487,12 @@ def extrair_do_html(
         try:
             bruto = _chamar_groq(s, groq, prompt, stats)
             parsed = _parse_json(bruto)
-            if parsed:
+            if parsed or str(bruto).lstrip().startswith("{}"):
                 if stats is not None:
                     stats["respostas_ok"] = stats.get("respostas_ok", 0) + 1
-                return parsed
+                    if not any(v not in (None, "", "null") for v in parsed.values()):
+                        stats["sem_info"] = stats.get("sem_info", 0) + 1
+                return {k: v for k, v in parsed.items() if v not in (None, "", "null")}
             modelo = (stats or {}).get("provedor_usado", "groq").split(":")[-1]
             _log_nao_parseada("groq", modelo, bruto)
             erros.append("groq: JSON não parseado")
