@@ -1,10 +1,10 @@
-import { compactar, paraBase64 } from "@infotech/core";
+import { compactar, deBase64, descompactar, paraBase64 } from "@infotech/core";
 import { Hono } from "hono";
 import { ErroDeUso, type Contexto, type Ctx } from "../ambiente.js";
 import { cotar, type Cotacao } from "../compra/cotacao.js";
 import { entregarParte, type ItemGuardado } from "../compra/entrega.js";
 import { retirados } from "../compra/optout.js";
-import { atual } from "../dados/pacote.js";
+import { atual, conferirLinhas } from "../dados/pacote.js";
 import { agora, contaExistente, garantirConta, sha256Hex } from "../visitante.js";
 import { debito, saldoDaConta } from "../wallet.js";
 import { exigirVersao } from "./previa.js";
@@ -15,6 +15,7 @@ type Pedido = {
   descricao: string;
   itens_json: string;
   niveis: string;
+  etiquetas: string;
   qtd: number;
   creditos: number;
   criada_em: number;
@@ -123,6 +124,7 @@ export const compras = new Hono<Ctx>()
       descricao: String(corpo.descricao ?? "").replace(/\s+/g, " ").trim().slice(0, 140) || "Empresas",
       itens_json: guardado.itens,
       niveis: guardado.niveis,
+      etiquetas: guardado.etiquetas,
       qtd: cotacao.novas.length,
       creditos,
       criada_em: agora(),
@@ -142,7 +144,7 @@ export const compras = new Hono<Ctx>()
             versao,
             pedido.descricao,
             pedido.itens_json,
-            guardado.etiquetas,
+            pedido.etiquetas,
             pedido.niveis,
             pedido.qtd,
             creditos,
@@ -188,6 +190,48 @@ export const compras = new Hono<Ctx>()
       .bind(conta, versao)
       .all<{ itens_json: string }>();
     return c.json({ versao, itens: results.flatMap((r) => JSON.parse(r.itens_json) as ItemGuardado[]) });
+  })
+
+  /** Tudo de uma empresa que a conta já comprou, no maior nível pago. Quem não comprou recebe 404, sem dado nenhum. */
+  .get("/v1/compras/empresa", async (c) => {
+    const db = c.get("db");
+    const uf = c.req.query("uf") ?? "";
+    const linha = Number(c.req.query("l") || NaN);
+    await conferirLinhas(c.env, uf, [linha]);
+    const naoTem = new ErroDeUso(404, "Esta empresa ainda não foi comprada nesta conta.");
+    const conta = await contaExistente(c, db);
+    if (!conta) throw naoTem;
+    const { versao } = await atual(c.env);
+    const { results } = await db
+      .prepare("SELECT * FROM pedido WHERE conta_id = ? AND versao = ? ORDER BY seq DESC")
+      .bind(conta, versao)
+      .all<Pedido>();
+    let melhor: { pedido: Pedido; posicao: number; nivel: number } | null = null;
+    for (const pedido of results) {
+      const niveis = deBase64(pedido.niveis);
+      let k = 0;
+      for (const item of JSON.parse(pedido.itens_json) as ItemGuardado[]) {
+        const linhas = descompactar(item.linhas);
+        const i = item.uf === uf ? linhas.indexOf(linha) : -1;
+        if (i >= 0 && niveis[k + i]! > (melhor?.nivel ?? -1)) melhor = { pedido, posicao: k + i, nivel: niveis[k + i]! };
+        k += linhas.length;
+      }
+    }
+    if (!melhor) throw naoTem;
+    const { pedido, posicao, nivel } = melhor;
+    const parte = await entregarParte(
+      c.env,
+      {
+        versao,
+        itens_json: JSON.stringify([{ uf, linhas: compactar([linha]) }]),
+        niveis: paraBase64(Uint8Array.of(nivel)),
+        etiquetas: paraBase64(deBase64(pedido.etiquetas).slice(posicao * 4, posicao * 4 + 4)),
+      },
+      0,
+      await retirados(c.env, db),
+    );
+    if (!parte?.empresas.length) throw new ErroDeUso(404, "Esta empresa pediu para sair da base.");
+    return c.json({ compra: resumo(pedido), nivel, colunas: parte.colunas, empresa: parte.empresas[0], etiqueta: parte.etiquetas[0] });
   })
 
   /** Uma parte do arquivo. O navegador pede de 0 até `partes` - 1 e monta o Excel ou o CSV. */

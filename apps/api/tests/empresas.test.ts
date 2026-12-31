@@ -358,6 +358,11 @@ describe("lote dos robôs", () => {
     const { execucoes } = (await m.admin("/api/admin/execucoes")).json;
     expect(execucoes).toMatchObject([{ id: "9.1", uf: "SP", inicio: EM, estado: "parcial", resumo: { C: { chamadas: 3 } } }]);
     expect(execucoes[0].fim).toBeGreaterThan(EM);
+    const contar = async () => (await m.admin("/api/admin/execucoes")).json.pendencias;
+    expect(await contar()).toEqual({ reprocessar: 0, correcoes: 0 });
+    await m.admin(`/api/admin/empresas/${CNPJ}/reprocessar`, {});
+    await m.admin(`/api/admin/empresas/${CNPJ}/subtipo`, { subtipo: 0 });
+    expect(await contar()).toEqual({ reprocessar: 1, correcoes: 1 });
     expect(JSON.stringify(execucoes)).not.toContain("a@b");
     await limparExcesso(new BancoMedido(m.banco), 1);
     expect(m.banco.sql.prepare("SELECT (SELECT COUNT(*) FROM enriquecimento) AS e, (SELECT COUNT(*) FROM enriquecimento_frente) AS f").get()).toEqual({ e: 1, f: 1 });

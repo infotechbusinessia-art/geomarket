@@ -41,6 +41,7 @@ const TETOS: Record<string, number> = {
   "/v1/ia/mensagens": 10,
   "/v1/ia/categoria": 10,
   "/v1/compras": 10,
+  "/v1/compras/empresa": 30,
   "/v1/acompanhamento": 30,
 };
 const PADROES = Object.keys(TETOS)

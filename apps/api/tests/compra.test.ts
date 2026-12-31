@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { fatiar } from "../src/compra/entrega.js";
 import { criarEtiquetador } from "../src/dados/etiqueta.js";
 import { mascarar } from "../src/rotas/previa.js";
-import { baixar, item, montar, pedido, VERSAO } from "./apoio.js";
+import { baixar, CHAVE, item, montar, pedido, VERSAO } from "./apoio.js";
 
 /* Linhas de SP em fixtures/pacote: 1, 3 e 6 são empresas comuns; 4 é pessoa natural;
    11 tem site; 14 tem site, cardápio e nota. */
@@ -104,6 +104,56 @@ describe("compra", () => {
       "Itens do cardápio": "Pizza margherita (R$ 49,90); Pizza calabresa (R$ 45,00); Suco",
       "Tipo de negócio": "Padaria e confeitaria",
     });
+  });
+
+  it("manda a etiqueta de cada empresa na ordem do arquivo, mesmo com parte dela retirada", async () => {
+    const m = montar();
+    const r = await m.cliente("/v1/compras", pedido([item([5, 200], "essencial", "RJ"), item([1, 3, 6, 300])]));
+    const ler = async () => (await m.cliente(`/v1/compras/${r.json.compra.id}/parte?n=0`)).json as { empresas: string[][]; etiquetas: number[] };
+    const etiqueta = criarEtiquetador(Uint8Array.from(CHAVE.match(/../g)!, (x) => parseInt(x, 16)));
+    // O CNPJ de empresário individual sai parcial; nos outros dá para conferir.
+    const conferir = ({ empresas, etiquetas }: Awaited<ReturnType<typeof ler>>) => {
+      expect(etiquetas).toHaveLength(empresas.length);
+      const completos = empresas.map((e, i) => [e[0]!.replace(/\D/g, ""), etiquetas[i]!] as const).filter(([c]) => c.length === 14);
+      expect(completos.length).toBeGreaterThan(2);
+      for (const [cnpj, x] of completos) expect(x).toBe(etiqueta(cnpj));
+    };
+    const antes = await ler();
+    conferir(antes);
+    await m.cliente("/v1/optout", { cnpj: "20000036000182" });
+    const depois = await ler();
+    expect(depois.empresas).toHaveLength(antes.empresas.length - 1);
+    conferir(depois);
+    expect((await m.cliente("/v1/acompanhamento", { etiquetas: depois.etiquetas, estado: "em_contato" })).status).toBe(200);
+  });
+
+  it("abre uma empresa comprada no maior nível pago, e só na conta que comprou", async () => {
+    const m = montar();
+    const ver = (quem: typeof m.cliente, l: number | string, uf = "SP") => quem(`/v1/compras/empresa?uf=${uf}&l=${l}`);
+    expect((await ver(m.cliente, 14)).status).toBe(404);
+    await m.cliente("/v1/compras", pedido([item([4, 14])], "compra-aaaa"));
+    await m.cliente("/v1/compras", pedido([item([14], "vertical")], "compra-bbbb"));
+    const { json } = await ver(m.cliente, 14);
+    const campo = (nome: string) => json.empresa[json.colunas.indexOf(nome)];
+    expect(json).toMatchObject({ nivel: 2 });
+    expect(campo("Itens do cardápio")).toContain("Pizza margherita");
+    expect(campo("Telefone")).toMatch(/^\(\d\d\)/);
+    expect((await m.cliente("/v1/acompanhamento", { etiquetas: [json.etiqueta], estado: "cliente" })).status).toBe(200);
+
+    const outro = m.navegador();
+    await outro("/v1/compras", pedido([item([1])]));
+    const negado = await ver(outro, 14);
+    expect(negado.status).toBe(404);
+    expect(negado.texto).not.toContain("colunas");
+    for (const l of ["", "x", 999_999, -1, 1.5]) expect((await ver(m.cliente, l)).status).toBe(400);
+    expect((await ver(m.cliente, 14, "XX")).status).toBe(400);
+
+    // Empresário individual: comprado ou não, sai sem nome, contato e endereço.
+    const ei = (await ver(m.cliente, 4)).json;
+    const doEi = (nome: string) => ei.empresa[ei.colunas.indexOf(nome)];
+    for (const x of ["Telefone", "Telefone 2", "E-mail", "Nome fantasia", "Endereço", "CEP", "Latitude"]) expect(doEi(x)).toBeNull();
+    expect(doEi("CNPJ")).toContain("•");
+    expect(doEi("Razão social")).toBe("Empresário individual");
   });
 
   it("repetir o mesmo pedido, mesmo em paralelo, cobra uma vez", async () => {

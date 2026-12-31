@@ -142,7 +142,7 @@ function carregarContexto(env: Env): Promise<Contexto> {
   return contexto;
 }
 
-type Fatia = { uf: string; linhas: number[]; niveis: Uint8Array };
+type Fatia = { uf: string; linhas: number[]; niveis: Uint8Array; /** Posição da primeira linha no pedido inteiro. */ inicio: number };
 
 /** Divide o pedido em partes com poucos blocos cada. A divisão depende só do pedido, então é sempre a mesma. */
 export function fatiar(itens: ItemGuardado[], niveis: Uint8Array, porBloco: number): Fatia[][] {
@@ -155,7 +155,7 @@ export function fatiar(itens: ItemGuardado[], niveis: Uint8Array, porBloco: numb
     let inicio = 0;
     let ultimo = -1;
     const fechar = (ate: number) => {
-      if (ate > inicio) parte.push({ uf, linhas: linhas.slice(inicio, ate), niveis: niveis.subarray(k + inicio, k + ate) });
+      if (ate > inicio) parte.push({ uf, linhas: linhas.slice(inicio, ate), niveis: niveis.subarray(k + inicio, k + ate), inicio: k + inicio });
       inicio = ate;
     };
     linhas.forEach((l, i) => {
@@ -179,11 +179,12 @@ export function fatiar(itens: ItemGuardado[], niveis: Uint8Array, porBloco: numb
 
 export async function entregarParte(
   env: Env,
-  p: { versao: string; itens_json: string; niveis: string },
+  p: { versao: string; itens_json: string; niveis: string; etiquetas: string },
   numero: number,
   fora: ReadonlySet<number>,
-): Promise<{ partes: number; colunas: string[]; empresas: Celula[][] } | null> {
+): Promise<{ partes: number; colunas: string[]; empresas: Celula[][]; etiquetas: number[] } | null> {
   const niveis = deBase64(p.niveis);
+  const marcas = new DataView(deBase64(p.etiquetas).buffer);
   const { linhas_por_bloco } = await brasil(env);
   const partes = fatiar(JSON.parse(p.itens_json) as ItemGuardado[], niveis, linhas_por_bloco);
   const parte = partes[numero];
@@ -193,13 +194,16 @@ export async function entregarParte(
   const ctx = await carregarContexto(env);
   const { etiqueta } = fora.size ? await chaveDosDados(env) : { etiqueta: () => -1 };
   const empresas: Celula[][] = [];
+  // Na mesma ordem de `empresas`: é com elas que o comprador marca a situação de cada uma.
+  const etiquetas: number[] = [];
   for (const f of parte) {
     const registros = await lerRegistros(env, p.versao, f.uf, f.linhas);
     registros.forEach((r, i) => {
       if (fora.has(etiqueta(r.cnpj))) return;
       const extra = r.extra ? (JSON.parse(r.extra) as Extra) : {};
+      etiquetas.push(marcas.getUint32((f.inicio + i) * 4, true));
       empresas.push(colunas.map(([, n, valor]) => (n <= f.niveis[i]! ? valor(r, extra, ctx) : null)));
     });
   }
-  return { partes: partes.length, colunas: colunas.map(([titulo]) => titulo), empresas };
+  return { partes: partes.length, colunas: colunas.map(([titulo]) => titulo), empresas, etiquetas };
 }

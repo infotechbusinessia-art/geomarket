@@ -494,9 +494,17 @@ export const empresas = new Hono<Ctx>()
       .prepare("SELECT id, uf, inicio, fim, estado, resumo_json FROM robo_execucao WHERE inicio < ? ORDER BY inicio DESC LIMIT 100")
       .bind(antesDe(c))
       .all<{ inicio: number; resumo_json: string }>();
+    // O que o admin pediu e os robôs ainda vão aplicar.
+    const pendencias = await db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM enriquecimento_pedido WHERE atendido_em IS NULL) AS reprocessar,
+                (SELECT COUNT(*) FROM subtipo_correcao) AS correcoes`,
+      )
+      .first<{ reprocessar: number; correcoes: number }>();
     await exigirAuditoria(db, await exigirAdmin(c), "execucoes.ver", { quantidade: results.length });
     return c.json({
       execucoes: results.map(({ resumo_json, ...x }) => ({ ...x, resumo: lerDados(resumo_json) })),
+      pendencias,
       cursor: results.length === 100 ? String(results.at(-1)!.inicio) : null,
     });
   })
