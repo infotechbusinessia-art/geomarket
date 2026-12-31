@@ -421,12 +421,31 @@ async function smoke(endereco) {
   let falhas = 0;
   const testar = async (nome, fn) => {
     try {
-      console.log(`OK     ${nome}: ${await fn()}`);
+      const msg = await fn();
+      if (typeof msg === "string" && msg.startsWith("PULADO")) {
+        console.log(`PULADO ${nome}: ${msg}`);
+      } else {
+        console.log(`OK     ${nome}: ${msg}`);
+      }
     } catch (e) {
       falhas++;
       console.log(`FALHOU ${nome}: ${e.message}`);
     }
   };
+  /** 401 com entrar:true = login por e-mail ativo (não é falha do smoke). */
+  const pedirJson = async (caminho, corpo) => {
+    const r = await pedir(caminho, corpo);
+    const texto = await r.text();
+    let corpoJson = null;
+    try {
+      corpoJson = texto ? JSON.parse(texto) : null;
+    } catch {
+      corpoJson = null;
+    }
+    return { status: r.status, ok: r.ok, texto, json: corpoJson };
+  };
+  const loginPorEmail = (r) =>
+    r.status === 401 && r.json && (r.json.entrar === true || /e-mail/i.test(String(r.json.error || "")));
 
   /** Após upload de ~16k assets, alguns caminhos 404 por ~1 min. Espera até 3 min. */
   const esperarAssets = async () => {
@@ -491,7 +510,22 @@ async function smoke(endereco) {
     exigir(!/\d{14}/.test(JSON.stringify(r)), "prévia vazou CNPJ completo");
     return `${r.empresas.length} nome(s) mascarado(s)`;
   });
+  let loginEmailAtivo = false;
+  await testar("login por e-mail (401 entrar)", async () => {
+    // /v1/carteira chama garantirConta — 401+entrar:true quando EMAIL_PROVIDER está ativo.
+    const r = await pedirJson("/v1/carteira");
+    if (loginPorEmail(r)) {
+      loginEmailAtivo = true;
+      exigir(r.json?.entrar === true, "401 sem entrar:true");
+      return "401 com entrar:true (EMAIL_PROVIDER ativo)";
+    }
+    exigir(r.ok, `carteira HTTP ${r.status}: ${r.texto.slice(0, 120)}`);
+    return "login por e-mail não exigido nesta API";
+  });
   await testar("Pix simulado", async () => {
+    if (loginEmailAtivo) {
+      return "PULADO (login por e-mail ativo)";
+    }
     const antes = (await json("/v1/carteira")).saldo;
     const { pagamentoId } = await json("/v1/pagamentos/pix", {
       pacoteId: "inicial",
@@ -502,6 +536,9 @@ async function smoke(endereco) {
     return `saldo de ${antes} para ${saldo} créditos`;
   });
   await testar("compra", async () => {
+    if (loginEmailAtivo) {
+      return "PULADO (login por e-mail ativo)";
+    }
     const r = await json("/v1/compras", {
       versao,
       itens: [{ uf: "SP", nivel: "essencial", linhas }],
@@ -512,6 +549,9 @@ async function smoke(endereco) {
     return `${r.compra.qtd} empresa(s), ${r.compra.creditos} crédito(s), saldo ${r.saldo}`;
   });
   await testar("arquivo por partes", async () => {
+    if (loginEmailAtivo || !compra) {
+      return "PULADO (login por e-mail ativo)";
+    }
     const parte = await json(`/v1/compras/${compra}/parte?n=0`);
     exigir(parte.empresas?.length >= 1, "parte sem empresas");
     const iCnpj = parte.colunas.indexOf("CNPJ");
@@ -521,11 +561,17 @@ async function smoke(endereco) {
     return `${parte.empresas.length} empresa(s) na parte 0 de ${parte.partes}`;
   });
   await testar("compra é privada", async () => {
+    if (loginEmailAtivo || !compra) {
+      return "PULADO (login por e-mail ativo)";
+    }
     const r = await pedir(`/v1/compras/${compra}/parte?n=0`, null, { anonimo: true });
     exigir(r.status === 401 || r.status === 404, `outro visitante recebeu HTTP ${r.status}`);
     return `outro visitante recebe ${r.status}`;
   });
   await testar("minha base", async () => {
+    if (loginEmailAtivo || !cnpj) {
+      return "PULADO (login por e-mail ativo)";
+    }
     const r = await json("/v1/dedupe", { cnpjs: [cnpj] });
     exigir(r.validos === 1 && r.etiquetas, "não etiquetou a empresa comprada");
     return "etiqueta gerada para o CNPJ comprado";

@@ -531,6 +531,12 @@ function Saude({ p, exportar, aoMudar }: SecaoComControle) {
   const { ocupado, mudar } = useControle(aoMudar);
   const [resumo, setResumo] = useState("");
   const alertas = p.cotas.filter((c) => c.alerta);
+  const cfg = p.cotas_config;
+  const corte = p.corte_conta;
+  const pctIa = cfg?.efetivo_workers_ai_pct ?? cfg?.workers_ai_pct ?? ia.limite_da_conta_pct ?? 15;
+  const pctServ = cfg?.efetivo_servicos_pct ?? cfg?.servicos_pct ?? 20;
+  const pctCorte = cfg?.corte_efetivo_pct ?? cfg?.corte_conta_pct ?? 70;
+  const corteDisponivel = corte?.disponivel !== false;
   return (
     <>
       {alertas.length > 0 && (
@@ -540,8 +546,9 @@ function Saude({ p, exportar, aoMudar }: SecaoComControle) {
         </p>
       )}
       <p className="nota">
-        O Geo Market para sozinho ao chegar no teto de hoje: 20% da cota grátis da conta (15% na IA). Os contadores zeram às 21h de
-        Brasília.
+        {corteDisponivel
+          ? `O Geo Market para sozinho ao chegar no teto de hoje: ${pctCorte}% da cota grátis da conta (${pctIa}% na IA; serviços ${pctServ}%). Os contadores zeram às 21h de Brasília.`
+          : `O Geo Market usa o teto próprio (${pctIa}% na IA; serviços ${pctServ}%). Corte da conta indisponível — falta token/analytics. Os contadores zeram às 21h de Brasília.`}
       </p>
       <Tabela
         titulo="Uso de hoje"
@@ -569,11 +576,17 @@ function Saude({ p, exportar, aoMudar }: SecaoComControle) {
             {ia.ligada ? "Desligar" : "Ligar"}
           </button>
         </header>
-        <p>{ia.ligada ? "Ligada no consultor, até 15% da cota do dia." : "Desligada por você. O consultor responde só com os números da base."}</p>
+        <p>
+          {ia.ligada
+            ? `Ligada no consultor, até ${pctIa}% da cota do dia.`
+            : "Desligada por você. O consultor responde só com os números da base."}
+        </p>
         <p className="apagado">
-          {ia.trava_da_conta
-            ? `A conta inteira usou ${numero(ia.conta_neurons ?? 0)} neurons hoje. A IA do portal desliga se passar de ${ia.limite_da_conta_pct}% da cota.`
-            : `A trava de ${ia.limite_da_conta_pct}% da conta inteira está desligada: falta um token com leitura de analytics. O teto próprio de 15% continua valendo.`}
+          {!corteDisponivel
+            ? `Corte da conta indisponível. O teto próprio de ${pctIa}% continua valendo.`
+            : ia.trava_da_conta
+              ? `A conta inteira usou ${numero(ia.conta_neurons ?? 0)} neurons hoje. A IA do portal desliga se passar de ${pctCorte}% da cota.`
+              : `A trava de ${pctCorte}% da conta inteira está desligada: falta um token com leitura de analytics. O teto próprio de ${pctIa}% continua valendo.`}
         </p>
       </section>
       <section className="cartao bloco">

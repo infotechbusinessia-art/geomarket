@@ -195,12 +195,36 @@ def test_parse_nota_json_exige_nota_e_url():
     assert d_reputacao._parse_nota_json('{"nota": 9, "url": "https://x"}', "x") is None
 
 
+def test_extrair_nota_tavily_ptbr():
+    nome = "Atacadão"
+    url = "https://maps.google.com/place/atacadao-rio-branco"
+    a = d_reputacao.extrair_nota_tavily("Atacadão tem nota 4,5 e 123 avaliações no Maps", nome, url)
+    assert a and a["nota"] == 4.5 and a["avaliacoes"] == 123 and a["url"].startswith("http")
+    b = d_reputacao.extrair_nota_tavily("Atacadão 4.5 (1.234) estrelas", nome, url)
+    assert b and b["nota"] == 4.5 and b["avaliacoes"] == 1234
+    c = d_reputacao.extrair_nota_tavily("Cliente deu 4,5 estrelas ao Atacadão", nome, url)
+    assert c and c["nota"] == 4.5
+    # Sem menção do nome → rejeita
+    assert d_reputacao.extrair_nota_tavily("Mercado X nota 4,5", nome, "https://exemplo.com/x") is None
+    # Nota fora da faixa
+    assert d_reputacao.extrair_nota_tavily("Atacadão nota 9,0", nome, url) is None
+
+
+def test_ufs_rodizio_tres():
+    from datetime import datetime, timezone
+
+    ufs = d_reputacao.ufs_rodizio(3, agora=datetime(2026, 1, 1, 2, 0, tzinfo=timezone.utc))
+    assert len(ufs) == 3 and len(set(ufs)) == 3
+
+
 def test_d_sem_compound_fica_desligada(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_x")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     monkeypatch.delenv("SCRAPE_GOOGLE_MAPS", raising=False)
     monkeypatch.delenv("SCRAPE_RECLAME_AQUI", raising=False)
     monkeypatch.setenv("D_GEMINI_GROUNDING", "false")
+    monkeypatch.setenv("D_TAVILY", "false")
     monkeypatch.setenv("SCRAPE_GOOGLE_MAPS", "false")
     monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "false")
     d_reputacao._CACHE_COMPOUND = False
@@ -211,6 +235,8 @@ def test_d_sem_compound_fica_desligada(monkeypatch):
 
 def test_d_autoteste_marca_quebrada_quando_compound_falha(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_x")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.setenv("D_TAVILY", "false")
     monkeypatch.setenv("SCRAPE_GOOGLE_MAPS", "false")
     monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "false")
     monkeypatch.setenv("D_GEMINI_GROUNDING", "false")
@@ -223,8 +249,25 @@ def test_d_autoteste_marca_quebrada_quando_compound_falha(monkeypatch):
     monkeypatch.setattr(d_reputacao, "buscar_nota_gemini_grounding", vazio)
     monkeypatch.setattr(d_reputacao, "buscar_maps_agregado", vazio)
     monkeypatch.setattr(d_reputacao, "buscar_reclame_aqui", vazio)
+    monkeypatch.setattr(d_reputacao, "buscar_nota_tavily", vazio)
     df, stats = d_reputacao.enriquecer(pd.DataFrame([{"cnpj": "1", "razao": "X", "municipio_nome": "Y"}]), limite=1)
     assert stats["estado"] == "quebrada" and df.empty
+
+
+def test_d_tavily_cota_fica_desligada(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-teste")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("SCRAPE_GOOGLE_MAPS", "false")
+    monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "false")
+    monkeypatch.setenv("D_GEMINI_GROUNDING", "false")
+    monkeypatch.setenv("TAVILY_USADAS_MES", "950")
+    d_reputacao._TAVILY_BASE_MES = None
+    d_reputacao._TAVILY_USADAS_SESSAO = 0
+    monkeypatch.setattr(d_reputacao, "modelo_compound", lambda chave="": None)
+    df, stats = d_reputacao.enriquecer(pd.DataFrame([{"cnpj": "1", "razao": "X", "municipio_nome": "Y"}]), limite=1)
+    assert stats["estado"] == "desligada" and df.empty
+    assert "tavily" in str(stats.get("detalhe") or "").lower() or "tavily" in (stats.get("bloqueios") or [])
 
 
 def test_ra_403_marca_bloqueado_sem_insistir(monkeypatch):

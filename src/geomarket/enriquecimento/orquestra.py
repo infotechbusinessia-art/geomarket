@@ -284,14 +284,15 @@ def rodar(
         f = Frente("D", uf, fila=min(limite_d, d_reputacao.LIMITE_CONSULTAS_UF))
         ligadas = d_reputacao.fontes_ligadas()
         ativas = (
-            ligadas.get("groq_compound")
+            ligadas.get("tavily")
+            or ligadas.get("groq_compound")
             or ligadas.get("google_gemini")
             or ligadas["google_maps"]
             or ligadas["reclame_aqui"]
             or ligadas["instagram"]
         )
         if not ativas:
-            f.estado, f.detalhe = "desligada", "sem GROQ/GEMINI e SCRAPE_* off"
+            f.estado, f.detalhe = "desligada", "sem TAVILY/GROQ/GEMINI e SCRAPE_* off"
             avisar(f)
             resumo["D"] = {"achados": 0, "estado": f.estado, "detalhe": f.detalhe}
         elif not amostra.empty:
@@ -299,12 +300,14 @@ def rodar(
             df, stats_d = d_reputacao.enriquecer(
                 amostra.head(f.fila), limite=f.fila
             )
+            usadas = stats_d.get("tavily_usadas_mes")
+            tag_tav = f" tavily_usadas_mes={usadas}" if usadas is not None else ""
             if stats_d.get("estado") == "desligada":
                 f.feitos, f.achados, f.estado = 0, 0, "desligada"
-                f.detalhe = str(stats_d.get("detalhe") or "compound ausente / fontes off")[:180]
+                f.detalhe = (str(stats_d.get("detalhe") or "fontes off") + tag_tav)[:180]
             elif stats_d.get("estado") == "quebrada":
                 f.feitos, f.achados, f.estado = 0, 0, "quebrada"
-                f.detalhe = f"autoteste sem nota; bloqueios={stats_d.get('bloqueios')}"
+                f.detalhe = f"autoteste sem nota; bloqueios={stats_d.get('bloqueios')}{tag_tav}"[:180]
                 f.erros = 1
             else:
                 partes.append(df)
@@ -312,8 +315,8 @@ def rodar(
                 f.detalhe = (
                     f"{len(df)} com nota; buscas={stats_d.get('buscas')} "
                     f"achados={stats_d.get('achados_por_fonte')} bloqueios={stats_d.get('bloqueios')}"
-                    f" compound={stats_d.get('compound_modelo')}"
-                )
+                    f" compound={stats_d.get('compound_modelo')}{tag_tav}"
+                )[:180]
             avisar(f)
             resumo["D"] = {
                 "achados": f.achados,
@@ -325,6 +328,7 @@ def rodar(
                 "autoteste_ok": stats_d.get("autoteste_ok"),
                 "autoteste": stats_d.get("autoteste"),
                 "compound_modelo": stats_d.get("compound_modelo"),
+                "tavily_usadas_mes": usadas,
             }
 
     final = mesclar(atual, *partes)

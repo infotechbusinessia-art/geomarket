@@ -32,6 +32,7 @@ env:
   GEOMARKET_API_URL: ${{ vars.GEOMARKET_API_URL }}
   GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
   GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+  TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
   INSTAGRAM_GRAPH_TOKEN: ${{ secrets.INSTAGRAM_GRAPH_TOKEN }}
   SCRAPE_GOOGLE_MAPS: ${{ vars.SCRAPE_GOOGLE_MAPS }}
   SCRAPE_RECLAME_AQUI: ${{ vars.SCRAPE_RECLAME_AQUI }}
@@ -46,6 +47,7 @@ jobs:
     outputs:
       ufs: ${{ steps.lista.outputs.ufs }}
     steps:
+      - uses: actions/checkout@v4
       - id: lista
         env:
           PEDIDO: ${{ github.event.inputs.ufs }}
@@ -53,17 +55,25 @@ jobs:
         run: |
           ALL="AC,AL,AM,AP,BA,CE,DF,ES,GO,MA,MG,MS,MT,PA,PB,PE,PI,PR,RJ,RN,RO,RR,RS,SC,SE,SP,TO"
           if [ "$EVENTO" = "schedule" ]; then
-            export LIST="$ALL"
+            # 3 UFs por execução (rodízio por dia do ano × slot do cron) — teto Tavily grátis.
+            python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          sys.path.insert(0, "src")
+          from geomarket.enriquecimento.d_reputacao import ufs_rodizio
+          ufs = ufs_rodizio(3)
+          print(f"ufs={json.dumps(ufs)}")
+          print(f"Rodízio D/Tavily: {','.join(ufs)}", file=sys.stderr)
+          PY
           else
             export LIST="${PEDIDO:-SP}"
-          fi
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+            python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
           ufs = [u.strip().upper() for u in os.environ["LIST"].split(",") if u.strip()]
           if not ufs:
               raise SystemExit("Nenhuma UF pedida.")
           print(f"ufs={json.dumps(ufs)}")
           PY
+          fi
 
   matriz:
     needs: escolher
@@ -100,7 +110,7 @@ jobs:
           test -f "dados/release/privado-${UF}.indice"
           # Enriquecimento anterior (cifrado). Ignora se a release ainda não existe.
           gh release download enriquecimento --repo "$GEOMARKET_REPO_DADOS" \
-            --pattern "atual.parquet.aes" --dir "$RUNNER_TEMP" || true
+            --pattern "atual.parquet.aes" --pattern "tavily_mes.json" --dir "$RUNNER_TEMP" || true
           if [ -f "$RUNNER_TEMP/atual.parquet.aes" ]; then
             python - <<'PY'
           import os
@@ -113,6 +123,10 @@ jobs:
           print("atual.parquet restaurado (decifrado só no runner)")
           PY
           fi
+          if [ -f "$RUNNER_TEMP/tavily_mes.json" ]; then
+            cp "$RUNNER_TEMP/tavily_mes.json" dados/enriquecimento/tavily_mes.json
+            echo "tavily_mes.json restaurado"
+          fi
 
       - name: Rodar frentes
         env:
@@ -120,6 +134,7 @@ jobs:
           FRENTES: ${{ github.event.inputs.frentes || 'A,B,C,D' }}
           LIMITE_B: ${{ github.event.inputs.limite_b || '80' }}
           GEOMARKET_RESUMO_JSON: ${{ runner.temp }}/resumo.json
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
         run: |
           set -euo pipefail
           python -u -m geomarket enriquecer --mes "$GEOMARKET_MES" --ufs "$UF" \
@@ -158,7 +173,12 @@ jobs:
           p.unlink()
           print(out, out.stat().st_size)
           PY
-          gh release upload enriquecimento dados/enriquecimento/atual.parquet.aes \
+          UPLOADS="dados/enriquecimento/atual.parquet.aes"
+          if [ -f dados/enriquecimento/tavily_mes.json ]; then
+            UPLOADS="$UPLOADS dados/enriquecimento/tavily_mes.json"
+          fi
+          # shellcheck disable=SC2086
+          gh release upload enriquecimento $UPLOADS \
             --repo "$GEOMARKET_REPO_DADOS" --clobber || \
-          gh release create enriquecimento dados/enriquecimento/atual.parquet.aes \
-            --repo "$GEOMARKET_REPO_DADOS" --title "Enriquecimento" --notes "atual.parquet.aes (AES-GCM)"
+          gh release create enriquecimento $UPLOADS \
+            --repo "$GEOMARKET_REPO_DADOS" --title "Enriquecimento" --notes "atual.parquet.aes (AES-GCM) + tavily_mes"
