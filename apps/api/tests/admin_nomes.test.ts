@@ -47,7 +47,10 @@ describe("nomes sem máscara", () => {
     const login = await entrarAdmin(admin);
     const cookie = login.resposta.headers.getSetCookie().find((c) => c.startsWith("gm_admin="))!;
     // O cookie do admin chega também ao site público e às compras.
-    expect(cookie).toMatch(/Path=\/(;|$)/);
+    expect(cookie).toMatch(/Path=\/api(;|$)/);
+    expect(cookie).toMatch(/HttpOnly/);
+    expect(cookie).toMatch(/SameSite=Strict/);
+    expect(Number(/Max-Age=(\d+)/.exec(cookie)![1])).toBeLessThanOrEqual(12 * 3600);
 
     const anon = await previa(m.cliente, [1, 3, 4, 6]);
     const r = await previa(admin, [1, 3, 4, 6, 7, 8, 9]);
@@ -68,7 +71,7 @@ describe("nomes sem máscara", () => {
 
     const registros = auditoria(m).filter((a) => a.acao === "nomes.ver");
     expect(registros).toHaveLength(1);
-    expect(JSON.parse(registros[0]!.para)).toEqual({ uf: "SP", empresas: 7, abertos: 6 });
+    expect(JSON.parse(registros[0]!.para)).toMatchObject({ consultas: 1, empresas: 7, abertos: 6, ufs: ["SP"] });
     expect(registros[0]!.para).not.toContain(e1.nome);
   });
 
@@ -163,5 +166,98 @@ describe("admin sem limite de crédito", () => {
     const r = await cliente("/v1/compras", pedido([item([3, 6])], "segunda-01"));
     expect(r.status).toBe(402);
     expect((await cliente("/v1/carteira")).json.admin).toBe(false);
+  });
+});
+
+describe("condições do revisor", () => {
+  it("apelidos /api/v1 levam o cookie do admin às compras e à carteira, que ficam fora de /v1 para o cookie", async () => {
+    const m = montar();
+    const admin = m.navegador();
+    await entrarAdmin(admin);
+    expect((await admin("/api/v1/carteira")).json.admin).toBe(true);
+    const orc = await admin("/api/v1/compras/orcamento", { versao: VERSAO, itens: [item([1, 3])] });
+    expect(orc.json).toMatchObject({ admin: true, creditos: 0 });
+    const compra = await admin("/api/v1/compras", pedido([item([1, 3])]));
+    expect(compra.status).toBe(200);
+    expect(compra.json.compra).toMatchObject({ creditos: 0, tipo: "admin" });
+    // O caminho /v1 continua igual para clientes.
+    expect((await m.navegador()("/v1/carteira")).json.admin).toBe(false);
+    expect((await m.navegador()("/api/v1/outra")).status).toBe(404);
+  });
+
+  it("sessão do admin aberta há mais de 12 horas não vale mais", async () => {
+    const m = montar();
+    const admin = m.navegador();
+    await entrarAdmin(admin);
+    m.banco.sql.exec("UPDATE admin_sessao SET criada_em = criada_em - 13 * 3600");
+    const r = await previa(admin, [1]);
+    expect(r.json.admin).toBe(false);
+    expect(r.json.empresas[0].nome).toContain("•");
+  });
+
+  it("nomes.ver vira uma linha por admin a cada 10 minutos", async () => {
+    const m = montar();
+    const admin = m.navegador();
+    await entrarAdmin(admin);
+    for (let i = 0; i < 5; i++) await previa(admin, [1, 3, 6]);
+    let reg = auditoria(m).filter((a) => a.acao === "nomes.ver");
+    expect(reg).toHaveLength(1);
+    expect(JSON.parse(reg[0]!.para)).toMatchObject({ consultas: 5, empresas: 15, abertos: 15 });
+    // Passada a janela, abre uma linha nova.
+    m.banco.sql.exec("UPDATE admin_auditoria SET em = em - 601 WHERE acao = 'nomes.ver'");
+    await previa(admin, [1]);
+    reg = auditoria(m).filter((a) => a.acao === "nomes.ver");
+    expect(reg).toHaveLength(2);
+  });
+
+  it("cliente que comprou a empresa X vê Y mascarada, mesmo na mesma UF e no mesmo filtro", async () => {
+    const m = montar();
+    const comprador = m.navegador();
+    expect((await comprador("/v1/compras", pedido([item([1])]))).status).toBe(200);
+    const filtro = "&dv=56&setor=5611201";
+    const r = await previa(comprador, [3, 6], filtro);
+    expect(r.json.empresas).toHaveLength(2);
+    for (const e of r.json.empresas as E[]) {
+      expect(e.nome).toContain("•");
+      expect(e.aberto).toBeUndefined();
+      expect(e.razao).toBeUndefined();
+      expect(e.fantasia).toBeUndefined();
+    }
+    const so = await previa(comprador, [3], filtro);
+    expect(so.json.empresas[0].nome).toContain("•");
+    const x = await previa(comprador, [1, 3], filtro);
+    const mapa = porLinha(x.json.empresas);
+    expect(mapa.get(1)!.aberto).toBe("compra");
+    expect(mapa.get(3)!.nome).toContain("•");
+  });
+
+  it("prévia responde sem cache e variando pelo cookie, para visitante, cliente e admin", async () => {
+    const m = montar();
+    const admin = m.navegador();
+    await entrarAdmin(admin);
+    for (const nav of [m.cliente, admin]) {
+      const r = await previa(nav, [1, 3]);
+      expect(r.resposta.headers.get("cache-control")).toBe("private, no-store");
+      expect(r.resposta.headers.get("vary")).toBe("Cookie");
+    }
+  });
+
+  it("compra do admin aparece como tipo admin no histórico e fica fora das métricas de compras e créditos", async () => {
+    const m = montar();
+    const cliente = m.navegador();
+    expect((await cliente("/v1/compras", pedido([item([6])]))).status).toBe(200);
+    const admin = m.navegador();
+    await entrarAdmin(admin);
+    const compra = await admin("/api/v1/compras", pedido([item([1, 3])]));
+    expect(compra.status).toBe(200);
+    const hist = await admin("/v1/compras");
+    expect(hist.json.compras.map((c: { tipo: string }) => c.tipo)).toEqual(["admin"]);
+    const histCliente = await cliente("/v1/compras");
+    expect(histCliente.json.compras.map((c: { tipo: string }) => c.tipo)).toEqual(["cliente"]);
+
+    const painel = await admin("/api/admin/painel");
+    expect(painel.status).toBe(200);
+    const texto = JSON.stringify(painel.json);
+    expect(texto).toContain('"compras":1');
   });
 });

@@ -148,6 +148,8 @@ export function criarApp({
       );
     }
     c.header("cache-control", "private, no-store");
+    // Respostas dependem dos cookies (admin, conta): nenhum cache compartilhado pode guardá-las.
+    c.header("vary", "Cookie");
     try {
       await next();
     } finally {
@@ -182,6 +184,22 @@ export function criarApp({
       headers: { "content-type": "text/html; charset=utf-8" },
     });
   });
+
+  /**
+   * Apelidos em /api para as rotas de /v1 que precisam saber se quem pede é o admin (compras, orçamento, carteira).
+   * O cookie gm_admin tem caminho /api e o navegador não o manda para /v1; por isso o site chama /api/v1/...,
+   * e aqui o pedido segue para a mesma rota /v1, com os mesmos limites e travas.
+   */
+  const buscar = app.fetch.bind(app);
+  const APELIDOS = new Set(["/api/v1/carteira", "/api/v1/compras", "/api/v1/compras/orcamento"]);
+  app.fetch = ((pedido: Request, ...resto: unknown[]) => {
+    const url = new URL(pedido.url);
+    if (APELIDOS.has(url.pathname)) {
+      url.pathname = url.pathname.slice("/api".length);
+      pedido = new Request(url, pedido);
+    }
+    return (buscar as (...a: unknown[]) => unknown)(pedido, ...resto);
+  }) as typeof app.fetch;
 
   return app;
 }

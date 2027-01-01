@@ -62,4 +62,6 @@ export type Compra = {
   qtd: number;
   creditos: number;
   criada_em: number;
+  /** admin: compra feita pelo admin, sem débito de crédito. */
+  tipo?: "admin" | "cliente";
 };

@@ -36,7 +36,7 @@ export function Carrinho() {
   });
   // O preço final é do servidor: ele tira o que já foi comprado em qualquer mês e o que saiu da base.
   const orcamento = useRecurso(lotes.length ? `orcamento:${idem}` : null, async () =>
-    api<Orcamento>("/v1/compras/orcamento", await pedido()).catch((e) => {
+    api<Orcamento>("/api/v1/compras/orcamento", await pedido()).catch((e) => {
       if (e instanceof ErroApi && e.status === 409) {
         carrinho.limpar();
         avisar("A base foi atualizada e o carrinho foi esvaziado. Refaça a busca.");
@@ -82,7 +82,7 @@ export function Carrinho() {
     setErro("");
     try {
       const descricao = lotes.length === 1 ? lotes[0]!.nome : `${lotes[0]!.nome} e mais ${lotes.length - 1}`;
-      const r = await api<{ compra: Compra; saldo: number }>("/v1/compras", { ...(await pedido()), idem, descricao });
+      const r = await api<{ compra: Compra; saldo: number }>("/api/v1/compras", { ...(await pedido()), idem, descricao });
       definirSaldo(r.saldo);
       navegar(`/compras?id=${r.compra.id}&nova=1`);
       carrinho.limpar();

@@ -1,7 +1,7 @@
 import { descompactar, SUBTIPO_MINIMO_FILTRO } from "@infotech/core";
 import { Hono } from "hono";
 import { adminDaSessao } from "../admin/auth.js";
-import { registrarAuditoria } from "../admin/auditoria.js";
+import { registrarNomesVistos } from "../admin/auditoria.js";
 import { ErroDeUso, type Ctx } from "../ambiente.js";
 import { jaCompradas } from "../compra/cotacao.js";
 import { retirados } from "../compra/optout.js";
@@ -199,7 +199,7 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
   };
   if (quem.admin && abertos > 0) {
     // Só contagens: nenhum nome nem CNPJ vai para a auditoria.
-    await registrarAuditoria(db, quem.admin, "nomes.ver", null, { uf, empresas: visiveis.length, abertos });
+    await registrarNomesVistos(db, quem.admin, { uf, empresas: visiveis.length, abertos });
   }
   return c.json(resposta);
 });

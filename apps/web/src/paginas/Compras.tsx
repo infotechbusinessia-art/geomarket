@@ -65,7 +65,7 @@ function Lista() {
                     <Link to={`/compras?id=${c.id}`}>{c.descricao}</Link>
                   </h2>
                   <p className="apagado">
-                    {empresas(c.qtd)} · {creditos(c.creditos)} · {dataHora(c.criada_em)}
+                    {empresas(c.qtd)} · {creditos(c.creditos)} · {dataHora(c.criada_em)}{c.tipo === "admin" && " · compra do admin (sem crédito)"}
                   </p>
                 </div>
                 <p className="acoes">

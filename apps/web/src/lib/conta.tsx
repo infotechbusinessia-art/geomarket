@@ -9,7 +9,7 @@ export function ProvedorConta({ children }: { children: ReactNode }) {
   const [saldo, definirSaldo] = useState<number | null>(null);
   const [admin, setAdmin] = useState(false);
   const atualizar = useCallback(() => {
-    api<{ saldo: number; admin?: boolean }>("/v1/carteira").then(
+    api<{ saldo: number; admin?: boolean }>("/api/v1/carteira").then(
       (r) => {
         definirSaldo(r.saldo);
         setAdmin(Boolean(r.admin));

@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { adminDaSessao } from "../admin/auth.js";
 import { linhaDeAuditoria } from "../admin/auditoria.js";
 import { ErroDeUso, type Contexto, type Ctx } from "../ambiente.js";
+import type { BancoMedido } from "../db/medido.js";
 import { cotar, type Cotacao } from "../compra/cotacao.js";
 import { entregarParte, type ItemGuardado } from "../compra/entrega.js";
 import { retirados } from "../compra/optout.js";
@@ -22,23 +23,41 @@ type Pedido = {
   qtd: number;
   creditos: number;
   criada_em: number;
+  admin?: number;
 };
 
-const resumo = ({ id, versao, descricao, qtd, creditos, criada_em }: Pedido) => ({
+/**
+ * Compra do admin (sem débito de crédito): marcada na auditoria, gravada na mesma transação do pedido.
+ * Assim o histórico mostra tipo "admin" sem coluna nova em pedido.
+ */
+const COMPRA_DO_ADMIN = `EXISTS (
+  SELECT 1 FROM admin_auditoria a
+   WHERE a.acao = 'compra.admin' AND json_extract(a.para, '$.compra') = pedido.id)`;
+
+const resumo = ({ id, versao, descricao, qtd, creditos, criada_em, admin }: Pedido) => ({
   id,
   versao,
   descricao,
   qtd,
   creditos,
   criada_em,
+  tipo: admin ? ("admin" as const) : ("cliente" as const),
 });
+
+async function ehCompraDoAdmin(db: BancoMedido, id: string): Promise<boolean> {
+  const r = await db
+    .prepare(`SELECT ${COMPRA_DO_ADMIN} AS admin FROM pedido WHERE id = ?`)
+    .bind(id)
+    .first<{ admin: number }>();
+  return Boolean(r?.admin);
+}
 
 async function pedidoDoVisitante(c: Contexto): Promise<Pedido> {
   const db = c.get("db");
   const conta = await contaExistente(c, db);
   const pedido = conta
     ? await db
-        .prepare("SELECT * FROM pedido WHERE id = ? AND conta_id = ?")
+        .prepare(`SELECT *, ${COMPRA_DO_ADMIN} AS admin FROM pedido WHERE id = ? AND conta_id = ?`)
         .bind(c.req.param("id"), conta)
         .first<Pedido>()
     : null;
@@ -104,7 +123,13 @@ export const compras = new Hono<Ctx>()
     const id = (await sha256Hex(`${conta}:${corpo.idem}`)).slice(0, 32);
     const jaFeita = async () => {
       const p = await db.prepare("SELECT * FROM pedido WHERE id = ?").bind(id).first<Pedido>();
-      return p && { compra: resumo(p), repetida: true, saldo: await saldoDaConta(db, conta) };
+      return (
+        p && {
+          compra: resumo({ ...p, admin: (await ehCompraDoAdmin(db, p.id)) ? 1 : 0 }),
+          repetida: true,
+          saldo: await saldoDaConta(db, conta),
+        }
+      );
     };
     const repetida = await jaFeita();
     if (repetida) return c.json(repetida);
@@ -136,6 +161,7 @@ export const compras = new Hono<Ctx>()
       qtd: cotacao.novas.length,
       creditos,
       criada_em: agora(),
+      admin: admin ? 1 : 0,
     };
     try {
       await db.batch([
@@ -183,7 +209,8 @@ export const compras = new Hono<Ctx>()
     if (!conta) return c.json({ compras: [] });
     const { results } = await db
       .prepare(
-        "SELECT id, versao, descricao, qtd, creditos, criada_em FROM pedido WHERE conta_id = ? ORDER BY seq DESC LIMIT 100",
+        `SELECT id, versao, descricao, qtd, creditos, criada_em, ${COMPRA_DO_ADMIN} AS admin
+           FROM pedido WHERE conta_id = ? ORDER BY seq DESC LIMIT 100`,
       )
       .bind(conta)
       .all<Pedido>();
