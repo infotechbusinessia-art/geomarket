@@ -146,8 +146,25 @@ def _tavily_registrar_uso(qtd: int = 1) -> int:
     return usadas
 
 
+def _fonte_da_url(url: str) -> str:
+    u = (url or "").lower()
+    if "google.com/maps" in u or "goo.gl/maps" in u or "maps.app.goo.gl" in u or "google." in u and "maps" in u:
+        return "google_maps"
+    if "reclameaqui.com.br" in u:
+        return "reclame_aqui"
+    if "tripadvisor." in u:
+        return "tripadvisor"
+    if "ifood.com.br" in u:
+        return "ifood"
+    if "facebook.com" in u:
+        return "facebook"
+    if "yelp." in u:
+        return "yelp"
+    return "tavily"
+
+
 def extrair_nota_tavily(texto: str, nome: str, url: str = "") -> dict | None:
-    """Regex pt-BR: '4,5 estrelas', '4.5 (123)', 'nota 4,5', '123 avaliações'."""
+    """Regex pt-BR: '4,5 estrelas', '4.5 (123)', '4,6 de 5', '★ 4,7', 'nota 4,5', '123 avaliações'."""
     if not texto:
         return None
     nome_l = re.sub(r"\s+", " ", (nome or "").lower()).strip()
@@ -161,10 +178,12 @@ def extrair_nota_tavily(texto: str, nome: str, url: str = "") -> dict | None:
         if not tokens and nome_l not in blob_l:
             return None
     for pat in (
-        r"nota\s*(?:de\s*)?([1-5](?:[.,]\d)?)",
+        r"nota\s*(?:de\s*|m[eé]dia\s*(?:de\s*)?)?([1-5](?:[.,]\d)?)",
+        r"avalia[cç][aã]o\s*(?:de\s*|m[eé]dia\s*)?([1-5](?:[.,]\d)?)",
+        r"[★⭐]\s*([1-5](?:[.,]\d)?)",
         r"([1-5](?:[.,]\d)?)\s*estrelas?",
-        r"([1-5](?:[.,]\d)?)\s*/\s*5",
-        r"\b([1-5](?:[.,]\d)?)\s*\(\s*([\d.\s]{1,12})\s*\)",
+        r"([1-5](?:[.,]\d)?)\s*(?:/|de)\s*5(?:[.,]0)?\b",
+        r"\b([1-5](?:[.,]\d)?)\s*\(\s*([\d.\s]{1,12})\s*(?:avalia[cç][oõ]es|reviews?|opini[oõ]es)?\s*\)",
         r"rating[:\s]+([1-5](?:[.,]\d)?)",
     ):
         m = re.search(pat, texto, re.I)
@@ -181,21 +200,21 @@ def extrair_nota_tavily(texto: str, nome: str, url: str = "") -> dict | None:
                 if dig:
                     avaliacoes = int(dig)
             if avaliacoes is None:
-                m2 = re.search(r"([\d.]+)\s*avalia", texto, re.I) or re.search(
-                    r"\((\s*[\d.\s]+)\s*\)", texto
+                m2 = (
+                    re.search(r"([\d.]+)\s*(?:avalia[cç][oõ]es|reviews?|opini[oõ]es|coment[aá]rios)", texto, re.I)
+                    or re.search(r"\((\s*[\d.\s]+)\s*\)", texto)
                 )
                 if m2:
                     dig = re.sub(r"\D", "", m2.group(1))
                     if dig:
                         avaliacoes = int(dig)
-            out: dict[str, Any] = {"nota": nota, "fonte": "tavily"}
+            out: dict[str, Any] = {"nota": round(nota, 1), "fonte": _fonte_da_url(url)}
             if avaliacoes:
                 out["avaliacoes"] = avaliacoes
             if url.startswith("http"):
                 out["url"] = url[:240]
             return out
     return None
-
 
 class GuardaFonte:
     def __init__(self) -> None:

@@ -1,0 +1,48 @@
+name: Geocodificação lenta (Nominatim)
+
+# Política pública OSM Nominatim: <= 1 req/s, User-Agent identificável, cache permanente cifrado,
+# zero paralelismo. 4 execuções/dia x ~250 endereços = ~1.000 endereços/dia (~5 min/execução).
+on:
+  schedule:
+    - cron: "17 3,9,15,21 * * *"
+  workflow_dispatch:
+    inputs:
+      uf:
+        description: "UF de 2 letras (vazio = rodízio automático)"
+        required: false
+        default: ""
+      limite:
+        description: "Máximo de endereços no lote (1..400)"
+        required: false
+        default: "250"
+
+concurrency:
+  group: geomarket-geocodificar
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  nominatim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Instalar dependências
+        run: pip install --no-cache-dir -e .
+      - name: Geocodificar lote priorizado (<= 1 req/s)
+        env:
+          GEOMARKET_REPO_DADOS: ${{ vars.GEOMARKET_REPO_DADOS }}
+          GEOMARKET_API_URL: ${{ vars.GEOMARKET_API_URL }}
+          GEOMARKET_DATA_KEY: ${{ secrets.GEOMARKET_DATA_KEY }}
+          DADOS_TOKEN: ${{ secrets.DADOS_TOKEN }}
+          ROBO_TOKEN: ${{ secrets.ROBO_TOKEN }}
+          NOMINATIM_LIMITE: ${{ inputs.limite || '250' }}
+        run: |
+          python -m geomarket.enriquecimento.geocodificar \
+            --uf "${{ inputs.uf }}" \
+            --limite "${{ inputs.limite || '250' }}"

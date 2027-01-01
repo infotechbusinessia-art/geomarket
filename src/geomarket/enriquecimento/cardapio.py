@@ -84,6 +84,7 @@ class Achados:
     plataforma: str = ""
     secoes: list[str] = field(default_factory=list)
     conferido: bool = False  # um link de cardápio foi aberto e tinha itens com preço
+    sinais: dict[str, Any] = field(default_factory=dict)
     _vistos: set[str] = field(default_factory=set)
 
     def item(self, nome: Any, preco: Any, secao: str, fonte: str) -> None:
@@ -292,6 +293,7 @@ def explorar(html: str, url: str, r: rede.Rede | None = None) -> tuple[Achados, 
     """
     d = ler(html)
     a = Achados()
+    a.sinais = extrair_sinais_digitais(html, d.links)
     n = _ler_documento(d, a, url)
     if n >= MIN_ITENS:
         a.url, a.tipo = url, "html"
@@ -359,6 +361,8 @@ def montar(a: Achados, texto: str, resumo: str = "", origem_resumo: str = "", co
     origem = {k: v for k, v in (("cardapio", a.fonte_itens), ("resumo", origem_resumo)) if v}
     if origem:
         ficha["origem"] = origem
+    if a.sinais:
+        ficha["sinais"] = a.sinais
     out: dict[str, Any] = {"ficha": ficha, "cozinha": a.cozinha or cozinha, "horario": a.horario, **a.redes}
     if tem:
         out["cardapio"] = f"{len(a.itens)} itens" if len(a.itens) >= MIN_ITENS else a.url
@@ -370,6 +374,55 @@ def montar(a: Achados, texto: str, resumo: str = "", origem_resumo: str = "", co
         out["preco"] = a.preco_texto
     return {k: v for k, v in out.items() if v}
 
+
+
+_DELIVERY_DOMINIOS = {
+    "ifood": ("ifood.com.br",),
+    "rappi": ("rappi.com.br",),
+    "anota_ai": ("anota.ai", "pedido.anota.ai"),
+    "goomer": ("goomer.app",),
+    "cardapio_web": ("cardapioweb.com",),
+    "99food": ("99food.com",),
+    "aiqfome": ("aiqfome.com",),
+    "delivery_much": ("deliverymuch.com.br",),
+}
+_TECH_ASSINATURAS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("wordpress", re.compile(r"wp-content/|wp-includes/|wordpress", re.I)),
+    ("woocommerce", re.compile(r"woocommerce", re.I)),
+    ("shopify", re.compile(r"cdn\.shopify\.com|shopify\.com/s/", re.I)),
+    ("nuvemshop", re.compile(r"nuvemshop|tiendanube|d26lpennugtm8s\.cloudfront\.net", re.I)),
+    ("vtex", re.compile(r"vteximg\.com\.br|vtexassets\.com", re.I)),
+    ("wix", re.compile(r"static\.wixstatic\.com|wix\.com", re.I)),
+    ("google_analytics", re.compile(r"googletagmanager\.com|gtag\(|google-analytics\.com", re.I)),
+    ("meta_pixel", re.compile(r"connect\.facebook\.net/.*/fbevents\.js|fbq\(", re.I)),
+    ("rd_station", re.compile(r"d335luupugsy2\.cloudfront\.net|rdstation", re.I)),
+)
+
+
+def extrair_sinais_digitais(html: str, links: list[tuple[str, str]] | None = None) -> dict[str, Any]:
+    """Extrai sinais digitais passivos do HTML da própria empresa (0 requisições extras, sem PII).
+
+    Detecta presença de link de WhatsApp, plataformas de delivery (só link) e stack tecnológico.
+    """
+    trecho = (html or "")[:120_000]
+    hrefs = [h.lower() for h, _ in (links or []) if h]
+    whatsapp = any(
+        ("wa.me/" in h or "api.whatsapp.com" in h or "whatsapp.com/send" in h) for h in hrefs
+    ) or bool(re.search(r"https?://(?:wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)/", trecho, re.I))
+    delivery: list[str] = []
+    blob_links = " ".join(hrefs) + " " + trecho[:40_000].lower()
+    for nome, doms in _DELIVERY_DOMINIOS.items():
+        if any(d in blob_links for d in doms):
+            delivery.append(nome)
+    tech = [nome for nome, pat in _TECH_ASSINATURAS if pat.search(trecho)]
+    out: dict[str, Any] = {}
+    if whatsapp:
+        out["whatsapp"] = True
+    if delivery:
+        out["delivery"] = delivery[:5]
+    if tech:
+        out["tech"] = tech[:6]
+    return out
 
 def para_venda(extra: dict[str, Any]) -> dict[str, Any]:
     """Ficha do registro vendido: menos itens, para não aumentar os blocos cifrados."""
