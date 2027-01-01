@@ -89,7 +89,8 @@ def enriquecer_por_email(
         if time.monotonic() > fim:
             break  # quem ficou de fora não ganha marca e volta na próxima execução
         cnpj = _limpo.limpar(row.cnpj)
-        site = getattr(row, "site", None) or None
+        site = getattr(row, "site", None)
+        site = site if isinstance(site, str) and site else None
         dom = dominio(site) if site else dominio_do_email(getattr(row, "email", None))
         if not cnpj or not dom:
             continue

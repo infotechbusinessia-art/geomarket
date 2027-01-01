@@ -324,7 +324,8 @@ def rodar(
         resumo["optout_filtrados"] = antes - len(candidatos)
     base = normalizar(pd.read_parquet(atual)) if atual.exists() else vazio()
     sites = dict(zip(base["cnpj"], base["site"]))
-    candidatos["site"] = [s if isinstance(s, str) and s else sites.get(k) for k, s in zip(candidatos["cnpj"], candidatos["site"])]
+    candidatos["site"] = [s if isinstance(s, str) and s else (b if isinstance(b, str) and b else None)
+                          for s, b in zip(candidatos["site"], (sites.get(k) for k in candidatos["cnpj"]), strict=True)]
 
     parte, inicio, exec_id = Parte(enriq, uf), int(time.time()), execucao_atual()
     pedidos = set((envio.pendencias() or {}).get("pedidos", ()))
