@@ -668,7 +668,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         if not repo_dados or not token_dados:
             raise SystemExit("GEOMARKET_REPO_DADOS e DADOS_TOKEN são obrigatórios sem --privado-dir.")
-        rel = Release(repo_dados, f"dados-{args.versao}", token=token_dados)
+        rel = Release(repo_dados, token_dados, f"dados-{args.versao}")
         dep = Deposito(rel, chave)
         estado = _ler_estado(dep)
         hoje = _hoje_utc()
