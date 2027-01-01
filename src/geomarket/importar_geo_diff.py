@@ -11,7 +11,8 @@ Travas (condições do revisor técnico):
   - a execução não pode passar de 60% da cota diária somando o que já foi gravado no dia;
   - SP nunca entra inteiro numa execução: cada execução leva no máximo metade do diff de SP (e no máximo 10.000);
   - natureza 2135 (pn) nunca entra com nível 1 a 3;
-  - cada execução registra a contagem de linhas em admin_auditoria.
+  - cada lote começa registrando a contagem de linhas em admin_auditoria, antes de qualquer dado;
+  - exige validação manual registrada, das regras atuais, com no mínimo 50 casos e até 2% de erros claros.
 """
 
 from __future__ import annotations
@@ -19,11 +20,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+
+from . import fontes, geo
 
 FUSO = ZoneInfo("America/Sao_Paulo")
 HORA_MINIMA = 21
@@ -31,6 +35,9 @@ COTA_ESCRITA_DIA = 100_000
 MAX_POR_EXECUCAO = COTA_ESCRITA_DIA // 10  # 10.000
 TETO_CONTA = 0.60
 LOTE_SQL = 200
+VALIDACAO = Path(__file__).with_name("validacao_cnefe.json")
+MAX_ERRO_PCT = 2
+AMOSTRA_MINIMA = 50
 PRECISAO = {1: "endereco", 2: "rua", 3: "cep", 4: "bairro", 5: "municipio"}
 
 
@@ -67,6 +74,30 @@ def limite_da_execucao(uf: str, total_diff: int) -> int:
     return lim
 
 
+def conferir_validacao(arquivo: Path | None = None) -> dict:
+    """Recusa a importação sem uma validação manual aprovada das regras atuais."""
+    arquivo = Path(arquivo) if arquivo is not None else Path(VALIDACAO)
+    try:
+        v = json.loads(arquivo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ImportacaoRecusada("Sem registro de validação manual legível; importação recusada.") from None
+    if not isinstance(v, dict):
+        raise ImportacaoRecusada("Registro de validação inválido; importação recusada.")
+    if v.get("regras") != geo.FUZZY_VERSION or v.get("assinatura") != geo.assinatura_fuzzy():
+        raise ImportacaoRecusada("A validação registrada não corresponde às regras atuais; faça uma nova amostra.")
+    if v.get("manual") is not True or v.get("tipo") != "grafia_aproximada":
+        raise ImportacaoRecusada("A validação precisa ser uma conferência manual de casamentos por grafia aproximada.")
+    campos = ("amostra", "erros_claros", "duvidosos")
+    if any(type(v.get(k)) is not int or v[k] < 0 for k in campos):
+        raise ImportacaoRecusada("Contagens inválidas no registro de validação.")
+    n, erros, duvidas = (v[k] for k in campos)
+    if n < AMOSTRA_MINIMA or erros + duvidas > n:
+        raise ImportacaoRecusada(f"A validação precisa de uma amostra consistente de pelo menos {AMOSTRA_MINIMA} casos.")
+    if erros * 100 > MAX_ERRO_PCT * n:
+        raise ImportacaoRecusada(f"Erro claro de {erros}/{n} ({erros / n:.1%}); o máximo para importar é {MAX_ERRO_PCT}%.")
+    return v
+
+
 def conferir_execucao(
     uf: str,
     linhas: int,
@@ -75,6 +106,16 @@ def conferir_execucao(
     agora: datetime | None = None,
     escritas_hoje: int = 0,
 ) -> None:
+    if not re.fullmatch(r"[A-Z]{2}", uf.upper()) or uf.upper() not in fontes.UFS:
+        raise ImportacaoRecusada("UF inválida.")
+    if linhas < 0:
+        raise ImportacaoRecusada("Quantidade de linhas inválida.")
+    if not isinstance(escritas_hoje, (int, float)) or not math.isfinite(escritas_hoje) or escritas_hoje < 0:
+        raise ImportacaoRecusada("Quantidade de gravações já feitas hoje inválida.")
+    if not isinstance(LOTE_SQL, int) or not 1 <= LOTE_SQL <= 200:
+        raise ImportacaoRecusada("O tamanho do lote precisa ficar entre 1 e 200 linhas.")
+    if agora is not None and agora.tzinfo is None:
+        agora = agora.replace(tzinfo=FUSO)
     agora = (agora or datetime.now(FUSO)).astimezone(FUSO)
     if agora.hour < HORA_MINIMA:
         raise ImportacaoRecusada(f"Importação no D1 só depois das {HORA_MINIMA}h BRT (agora {agora:%H:%M} BRT).")
@@ -92,20 +133,33 @@ def _num(v: object) -> str:
     return "NULL" if v is None or pd.isna(v) else repr(round(float(v), 6))
 
 
-def sql_do_lote(uf: str, lote: pd.DataFrame, *, total_diff: int, parte: int, partes: int) -> str:
+def sql_do_lote(
+    uf: str,
+    lote: pd.DataFrame,
+    *,
+    total_diff: int,
+    parte: int,
+    partes: int,
+    agora: datetime | None = None,
+    escritas_hoje: int = 0,
+    validacao: Path | None = None,
+) -> str:
     uf = uf.upper()
-    linhas = [
-        "-- Plano gerado por geomarket.importar_geo_diff. Não executar sem revisão.",
-        f"-- UF {uf}, parte {parte}/{partes}, {len(lote)} linhas alteradas de {total_diff} no diff.",
-    ]
+    validado = conferir_validacao(validacao)
+    conferir_execucao(uf, len(lote), total_diff, agora=agora, escritas_hoje=escritas_hoje)
+    if len(lote) > LOTE_SQL:
+        raise ImportacaoRecusada(f"Lote com {len(lote)} linhas; o máximo por lote é {LOTE_SQL}.")
+    linhas: list[str] = []
     for r in lote.itertuples(index=False):
         cnpj = "".join(ch for ch in str(r.cnpj) if ch.isdigit())
         if len(cnpj) != 14:
             continue
         pn = bool(getattr(r, "pn", False)) if not pd.isna(getattr(r, "pn", False)) else False
         nivel = int(r.nivel)
-        if pn:
-            nivel = max(4, nivel)
+        if pn and nivel <= 3:
+            raise ImportacaoRecusada("Registro de natureza 2135 com nível 1 a 3; importação recusada.")
+        if nivel not in PRECISAO:
+            raise ImportacaoRecusada("Nível de precisão inválido.")
         prec = PRECISAO.get(nivel, "nao_localizado")
         if pd.isna(r.lat) or pd.isna(r.lon) or nivel > 4:
             continue  # sem ponto para gravar
@@ -113,14 +167,23 @@ def sql_do_lote(uf: str, lote: pd.DataFrame, *, total_diff: int, parte: int, par
             "INSERT INTO geo_enriquecimento (cnpj, uf, lat, lon, nivel, precisao, fonte, atualizado_em) "
             f"VALUES ('{cnpj}', '{uf}', {_num(r.lat)}, {_num(r.lon)}, {nivel}, '{prec}', 'cnefe', unixepoch()) "
             "ON CONFLICT (cnpj) DO UPDATE SET lat = excluded.lat, lon = excluded.lon, nivel = excluded.nivel, "
-            "precisao = excluded.precisao, fonte = excluded.fonte, atualizado_em = excluded.atualizado_em;"
+            "precisao = excluded.precisao, fonte = excluded.fonte, atualizado_em = excluded.atualizado_em "
+            "WHERE geo_enriquecimento.lat IS NOT excluded.lat OR geo_enriquecimento.lon IS NOT excluded.lon "
+            "OR geo_enriquecimento.nivel IS NOT excluded.nivel;"
         )
-    detalhe = json.dumps({"uf": uf, "parte": parte, "partes": partes, "linhas": len(lote), "diff": total_diff})
-    linhas.append(
+    detalhe = json.dumps({"uf": uf, "parte": parte, "partes": partes, "linhas": len(linhas), "planejadas": len(lote),
+                          "diff": total_diff, "regras": validado["regras"],
+                          "validacao": {"amostra": validado["amostra"], "erros_claros": validado["erros_claros"]}})
+    auditoria = (
         "INSERT INTO admin_auditoria (em, por, acao, de, para) VALUES "
         f"(unixepoch(), 'carga-mensal', 'import_geo_diff', '{uf}', '{detalhe}');"
     )
-    return "\n".join(linhas) + "\n"
+    cabecalho = [
+        auditoria,
+        "-- Plano gerado por geomarket.importar_geo_diff. Não executar sem revisão.",
+        f"-- UF {uf}, parte {parte}/{partes}, {len(linhas)} linhas alteradas de {total_diff} no diff.",
+    ]
+    return "\n".join(cabecalho + linhas) + "\n"
 
 
 def planejar(
@@ -132,8 +195,14 @@ def planejar(
     agora: datetime | None = None,
     escritas_hoje: int = 0,
     max_linhas: int | None = None,
+    validacao: Path | None = None,
 ) -> dict:
     """Monta o diff e grava os lotes SQL de UMA execução. Levanta ImportacaoRecusada se alguma trava falhar."""
+    conferir_validacao(validacao)
+    agora = agora or datetime.now(FUSO)
+    for nome, df in (("antes", antes), ("depois", depois)):
+        if df["cnpj"].astype(str).duplicated().any():
+            raise ImportacaoRecusada(f"CNPJ repetido em {nome}; o diff precisa de uma linha por empresa.")
     d = diff_geo(antes, depois)
     if "pn" in d.columns and len(d):
         ruim = d[d["pn"].fillna(False).astype(bool) & d["nivel"].between(1, 3)]
@@ -145,15 +214,20 @@ def planejar(
         lim = min(lim, max(0, int(max_linhas)))
     vez = d.head(lim)
     conferir_execucao(uf, len(vez), total, agora=agora, escritas_hoje=escritas_hoje)
+    partes = math.ceil(len(vez) / LOTE_SQL) if len(vez) else 0
+    # Cada lote também grava uma linha de auditoria.
+    conferir_execucao(uf, len(vez), total, agora=agora, escritas_hoje=escritas_hoje + partes)
+    arquivos = {}
+    for i in range(partes):
+        lote = vez.iloc[i * LOTE_SQL : (i + 1) * LOTE_SQL]
+        arquivos[f"geo-diff-{uf.upper()}-{i + 1:04d}.sql"] = sql_do_lote(
+            uf, lote, total_diff=total, parte=i + 1, partes=partes,
+            agora=agora, escritas_hoje=escritas_hoje, validacao=validacao)
     saida = Path(saida)
     tmp = saida.with_name(saida.name + ".tmp")
     tmp.mkdir(parents=True, exist_ok=True)
-    partes = math.ceil(len(vez) / LOTE_SQL) if len(vez) else 0
-    for i in range(partes):
-        lote = vez.iloc[i * LOTE_SQL : (i + 1) * LOTE_SQL]
-        (tmp / f"geo-diff-{uf.upper()}-{i + 1:04d}.sql").write_text(
-            sql_do_lote(uf, lote, total_diff=total, parte=i + 1, partes=partes)
-        )
+    for nome, conteudo in arquivos.items():
+        (tmp / nome).write_text(conteudo)
     resumo = {"uf": uf.upper(), "diff": total, "nesta_execucao": len(vez), "restam": total - len(vez), "lotes_sql": partes}
     (tmp / f"geo-diff-{uf.upper()}-resumo.json").write_text(json.dumps(resumo, indent=1))
     if saida.exists():
@@ -172,10 +246,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--saida", type=Path, required=True)
     ap.add_argument("--escritas-hoje", type=int, default=0, help="gravações D1 já feitas hoje na conta")
     ap.add_argument("--max-linhas", type=int, default=None)
+    ap.add_argument("--validacao", type=Path, default=None, help="JSON da conferência manual (padrão: validacao_cnefe.json)")
     a = ap.parse_args(argv)
     try:
         r = planejar(pd.read_parquet(a.antes), pd.read_parquet(a.depois), a.uf, a.saida,
-                     escritas_hoje=a.escritas_hoje, max_linhas=a.max_linhas)
+                     escritas_hoje=a.escritas_hoje, max_linhas=a.max_linhas, validacao=a.validacao)
     except ImportacaoRecusada as e:
         print(json.dumps({"recusado": str(e)}, ensure_ascii=False))
         return 2

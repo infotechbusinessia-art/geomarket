@@ -171,3 +171,45 @@ SP: preparar o CNEFE 30 s, localizar 221 s, pico 8,2 GB com memory_limit 8GB.
    rodam. Crédito "Fonte: IBGE, CNEFE, Censo 2022" no site, junto do crédito do OpenStreetMap, e no README.
 6. **Nominatim.** O log de cada execução traz `fila_so_niveis_3_a_5` e `reducao_esperada_nivel2_dia: 1000`, só
    contadores. O limite de 1 req/s e o teto diário não mudaram.
+
+## Segunda revisão: grafia aproximada mais restrita (01/01/2027)
+
+Regras atuais em src/geomarket/geo.py (cnefe-fuzzy-3):
+
+- A rua de mesmo nome vem sempre antes da grafia aproximada: número igual, número vizinho e centro da rua.
+- Não há grafia aproximada quando o nome da rua, na empresa ou no CNEFE, contém número: algarismos, numerais e ordinais
+  por extenso, ou algarismos romanos comuns. O casamento exato dessas ruas continua valendo.
+- Continua só dentro do mesmo CEP, com Jaro-Winkler >= 0,95, sem empate e nunca no nível 1.
+- Só sobe para o nível 2 ("Na rua (aproximado)") se todas as condições valem:
+  - a melhor rua tem vantagem de pelo menos 0,02 sobre qualquer outra rua do mesmo CEP;
+  - a empresa informa o número do imóvel, e o ponto escolhido tem número igual ou com diferença de até 100;
+  - quando a empresa informa o bairro, o ponto escolhido está num bairro igual ou parecido (Jaro-Winkler >= 0,85);
+  - não existe rua com o mesmo nome no CEP;
+  - os dois nomes têm as mesmas palavras em quantidade, cada palavra é parecida (Jaro-Winkler >= 0,80) e não há troca
+    de masculino para feminino ou o inverso; diferença só de espaços é aceita.
+- O casamento duvidoso é descartado e a empresa segue para o centro do CEP (3), o bairro (4) ou o município (5), exatamente
+  como ficaria sem grafia aproximada. A geocodificação mensal não consulta a base anterior.
+- Pessoa natural (incluindo natureza 2135) continua limitada a bairro ou pior.
+
+Amostras aleatórias novas, só de pessoas jurídicas do AC localizadas por grafia aproximada, conferidas uma a uma pelo
+nome da rua, número, CEP e bairros próximos. Cada amostra excluiu as empresas das amostras anteriores desta revisão.
+
+| etapa | amostra | erros claros | duvidosos |
+|---|---:|---:|---:|
+| só bloqueio de nomes com número | 50 | 5 (10%) | 4 (8%) |
+| primeira versão das regras de confiança | 50 | 0 | 3 (6%) |
+| regras finais | 50 | 0 (0%) | 1 (2%) |
+
+Na primeira destas amostras, os 5 erros claros foram pontos em outra rua ou muito distantes: 3 em que existia a rua de
+mesmo nome e 2 em outro bairro, a mais de 25 km. Os duvidosos foram sobrenome ausente, bairro diferente e nome curto.
+Na segunda, os duvidosos foram sobrenome adicional, ponto escolhido em outro bairro e troca de masculino/feminino.
+Na final, o único duvidoso troca um primeiro nome por outro parecido; o CEP e o bairro são compatíveis. Ele continua
+no nível 2, porque as regras automáticas não distinguem todos os nomes próprios diferentes.
+
+No pacote privado do AC (23.257 PJ), restaram 199 PJ localizadas por grafia aproximada, contra 398 depois do bloqueio
+de nomes com número. Nenhuma pessoa natural ficou nos níveis 1 a 3. SP não foi rodado de novo com estas regras.
+
+Trava de importação: src/geomarket/importar_geo_diff.py só gera SQL se a validação registrada em
+src/geomarket/validacao_cnefe.json tiver pelo menos 50 casos, até 2% de erros claros e a assinatura das regras atuais.
+Se a geocodificação mudar, é preciso fazer outra amostra. Cada lote gerado começa com o INSERT em admin_auditoria.
+A validação foi feita apenas no AC.

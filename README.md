@@ -52,6 +52,7 @@ O e2e gasta o código do admin: rode `pnpm preparar` (e reinicie o Worker) antes
 ## Fontes geográficas
 
 - Localização das empresas: Fonte: IBGE, CNEFE, Censo 2022 (`src/geomarket/geo.py`).
+- Grafia aproximada de rua no CNEFE: não vale para nomes com número; casos duvidosos não sobem de nível e seguem para CEP, bairro ou município (docs/avaliacao-cnefe.md).
 - Mapa de fundo e geocodificação complementar: © OpenStreetMap contributors (ODbL), via Nominatim.
 - Pontuação do lead, critério "Endereço no mapa": nível 1 = 15, nível 2 "Na rua (aproximado)" = 12, nível 3 (CEP) = 8, nível 4 (bairro) = 4. O ganho de +4 pontos sobre o CEP vale só para "Na rua (aproximado)".
-- Importação de mudanças de geolocalização no D1, se um dia for feita: só o diff, em lotes, depois das 21h BRT, até 10.000 linhas por execução e dentro do teto de 60% da conta, com contagem em `admin_auditoria` (`src/geomarket/importar_geo_diff.py`, só gera o plano).
+- Importação de mudanças de geolocalização no D1, se um dia for feita: só o diff, em lotes, depois das 21h BRT, até 10.000 linhas por execução e dentro do teto de 60% da conta, com a contagem em `admin_auditoria` como primeira instrução de cada lote, somente com validação manual registrada de erro claro até 2%, (`src/geomarket/importar_geo_diff.py`, só gera o plano).

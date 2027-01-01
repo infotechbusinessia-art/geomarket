@@ -51,10 +51,10 @@ def test_grafia_aproximada_nunca_vira_nivel_1(tmp_path):
 
 def test_grafia_aproximada_fica_com_a_rua_mais_parecida_sem_empate(tmp_path):
     pontos = _rua_sao_joao()
-    # JUNIORA (0,992) é mais parecida que JUNIOX (0,983): não é empate, casa com a melhor, no nível 2.
-    pontos += [(69900040, "MARIO COVAS FILHO JUNIORA", n, "X", -9.9000, -67.8000) for n in (5, 15, 25)]
-    pontos += [(69900040, "MARIO COVAS FILHO JUNIOX", n, "X", -9.8000, -67.7000) for n in (5, 15, 25)]
-    empresas = [("T", "MARIO COVAS FILHO JUNIOR", "7", "69900040", "X", "pj")]
+    # Ambas passam do limite; a melhor tem vantagem de pelo menos 0,02 sobre a segunda.
+    pontos += [(69900040, "BENJAMIN CONSTANTE", n, "X", -9.9000, -67.8000) for n in (5, 15, 25)]
+    pontos += [(69900040, "BENJAMIN COSTANT", n, "X", -9.8000, -67.7000) for n in (5, 15, 25)]
+    empresas = [("T", "BENJAMIN CONSTANT", "7", "69900040", "X", "pj")]
     r = _preparar(tmp_path, empresas, pontos)
     assert r.loc["T", "nivel"] == 2
     assert abs(r.loc["T", "lat"] - (-9.9000)) < 0.01

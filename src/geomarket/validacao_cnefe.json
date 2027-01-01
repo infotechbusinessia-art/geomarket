@@ -1,0 +1,32 @@
+{
+  "data": "2027-01-01",
+  "uf": "AC",
+  "base": "2026-11",
+  "manual": true,
+  "tipo": "grafia_aproximada",
+  "regras": "cnefe-fuzzy-3",
+  "assinatura": "e36f52431984f997a83e6146beea09bbac04512e154c2d38ed8afc8d854a10b3",
+  "semente": 991207,
+  "populacao": 199,
+  "amostra": 50,
+  "erros_claros": 0,
+  "duvidosos": 1,
+  "tipos_erros": {},
+  "tipos_duvidas": {
+    "primeiro_nome_diferente_com_grafia_parecida": 1
+  },
+  "historico": [
+    {
+      "etapa": "somente bloqueio de nomes com numero",
+      "amostra": 50,
+      "erros_claros": 5,
+      "duvidosos": 4
+    },
+    {
+      "etapa": "primeira versao das regras de confianca",
+      "amostra": 50,
+      "erros_claros": 0,
+      "duvidosos": 3
+    }
+  ]
+}
