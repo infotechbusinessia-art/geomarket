@@ -77,6 +77,20 @@ export async function garantirConta(c: Contexto, db: BancoMedido): Promise<strin
   return id;
 }
 
+/**
+ * Conta do navegador para uma compra do admin: o admin já entrou com o próprio código, então não precisa
+ * confirmar e-mail de cliente. Só é chamada depois de adminDaSessao confirmar a sessão.
+ */
+export async function garantirContaDoAdmin(c: Contexto, db: BancoMedido): Promise<string> {
+  const existente = await contaExistente(c, db);
+  if (existente) return existente;
+  const token = tokenAleatorio();
+  const id = await contaDoToken(token);
+  await db.batch(abrirConta(db, id));
+  gravarCookie(c, token, DURACAO);
+  return id;
+}
+
 export async function abrirSessao(c: Contexto, db: BancoMedido, contaId: string): Promise<void> {
   const token = tokenAleatorio();
   await db

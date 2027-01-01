@@ -170,6 +170,7 @@ function Fechada({ quem: { uf, linha }, titulo, atividade, lugar, nota, ab, port
     <header className="perfil-topo">
       <div>
         <h2>{previa?.nome ?? titulo}</h2>
+        {previa?.aberto && previa.razao && previa.razao !== previa.nome && <p className="apagado">Razão social: {previa.razao}</p>}
         <p>{previa && titulo !== atividade ? `${titulo} · ${atividade}` : atividade}</p>
         <p className="apagado">
           {lugar} · {ab ? `desde ${1900 + Math.floor(ab / 12)}` : "abertura não informada"} · {PORTE[porte]}

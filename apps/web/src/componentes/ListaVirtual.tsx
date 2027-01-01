@@ -13,18 +13,25 @@ export function ListaVirtual({
   altura,
   rotulo,
   desenhar,
+  aoFaixa,
 }: {
   total: number;
   altura: number;
   rotulo: string;
   /** Precisa devolver um `li` com `data-k` e, dentro, um elemento com `data-foco`. */
   desenhar: (k: number, topo: number, altura: number, de: number) => ReactNode;
+  /** Avisa quais posições estão desenhadas (as que estão à vista, com uma margem). */
+  aoFaixa?: (de: number, ate: number) => void;
 }) {
   const lista = useRef<HTMLUListElement>(null);
   const [faixa, setFaixa] = useState<[number, number]>([0, 12]);
   const [px, setPx] = useState(altura * 16);
   const focar = useRef<number | null>(null);
   const n = Math.min(total, MAX_NA_LISTA);
+  useEffect(() => {
+    aoFaixa?.(faixa[0], Math.min(n, faixa[1]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [faixa, n]);
 
   useEffect(() => {
     let quadro = 0;

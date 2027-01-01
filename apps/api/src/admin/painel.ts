@@ -55,7 +55,10 @@ async function negocio(db: BancoMedido, dias: number) {
   );
   const compras = await lista<{ dia: string; n: number; empresas: number; creditos: number }>(
     `SELECT date(criada_em, 'unixepoch') AS dia, COUNT(*) AS n, SUM(qtd) AS empresas, SUM(creditos) AS creditos
-       FROM pedido WHERE criada_em >= ? GROUP BY dia`,
+       FROM pedido WHERE criada_em >= ?
+        AND NOT EXISTS (SELECT 1 FROM admin_auditoria a
+                         WHERE a.acao = 'compra.admin' AND json_extract(a.para, '$.compra') = pedido.id)
+      GROUP BY dia`,
     inicio,
   );
   const [ia] = await lista<{ n: number }>("SELECT COALESCE(SUM(perguntas), 0) AS n FROM ia_uso WHERE dia >= ?", desde);
