@@ -1,13 +1,30 @@
 import { gerarCsv, gerarXlsx, slug, type Celula } from "@infotech/core";
 import { api, ErroApi, type Compra } from "./api";
 
-export type Entrega = { compra: Compra; colunas: string[]; empresas: Celula[][] };
+/** `etiquetas` segue a ordem de `empresas`: é por ela que se marca a situação de cada uma. */
+export type Entrega = { compra: Compra; colunas: string[]; empresas: Celula[][]; etiquetas: number[] };
 type Parte = Entrega & { partes: number };
 
 const JUNTAS = 4;
 const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function pedirParte(id: string, n: number): Promise<Parte> {
+/** Partes já baixadas nesta visita. Fica só na memória: dado pago não é gravado no aparelho. */
+const guardadas = new Map<string, Promise<Parte>>();
+const MAX_GUARDADAS = 200;
+
+export function pedirParte(id: string, n: number): Promise<Parte> {
+  const chave = `${id}:${n}`;
+  let p = guardadas.get(chave);
+  if (!p) {
+    p = baixarParte(id, n);
+    p.catch(() => guardadas.delete(chave));
+    guardadas.set(chave, p);
+    if (guardadas.size > MAX_GUARDADAS) guardadas.delete(guardadas.keys().next().value!);
+  }
+  return p;
+}
+
+async function baixarParte(id: string, n: number): Promise<Parte> {
   for (let tentativa = 0; ; tentativa++) {
     try {
       return await api<Parte>(`/v1/compras/${encodeURIComponent(id)}/parte?n=${n}`);
@@ -19,23 +36,36 @@ async function pedirParte(id: string, n: number): Promise<Parte> {
   }
 }
 
-export const primeiraParte = (id: string) => pedirParte(id, 0);
-
 /** Junta as partes da compra. O servidor manda poucas empresas por vez para caber no plano grátis. */
 export async function entregar(id: string, aoAndar: (feito: number) => void): Promise<Entrega> {
   const primeira = await pedirParte(id, 0);
-  const partes: Celula[][][] = [primeira.empresas];
+  const partes: Parte[] = [primeira];
   let proxima = 1;
   let prontas = 1;
   const trabalhar = async () => {
     while (proxima < primeira.partes) {
       const n = proxima++;
-      partes[n] = (await pedirParte(id, n)).empresas;
+      partes[n] = await pedirParte(id, n);
       aoAndar(++prontas / primeira.partes);
     }
   };
   await Promise.all(Array.from({ length: JUNTAS }, trabalhar));
-  return { compra: primeira.compra, colunas: primeira.colunas, empresas: partes.flat() };
+  return { compra: primeira.compra, colunas: primeira.colunas, empresas: partes.flatMap((p) => p.empresas), etiquetas: partes.flatMap((p) => p.etiquetas) };
+}
+
+export const SITUACAO = "Situação";
+
+/** Só as colunas e as empresas pedidas, na ordem do arquivo completo. */
+export function recortarEntrega(e: Entrega, colunas: ReadonlySet<string>, situacao: (etiqueta: number) => string, vale: (etiqueta: number) => boolean): Entrega {
+  const quais = e.colunas.flatMap((c, i) => (colunas.has(c) ? [i] : []));
+  const linhas = e.etiquetas.flatMap((t, i) => (vale(t) ? [i] : []));
+  const comSituacao = colunas.has(SITUACAO);
+  return {
+    compra: e.compra,
+    colunas: [...(comSituacao ? [SITUACAO] : []), ...quais.map((i) => e.colunas[i]!)],
+    empresas: linhas.map((l) => [...(comSituacao ? [situacao(e.etiquetas[l]!)] : []), ...quais.map((i) => e.empresas[l]![i]!)]),
+    etiquetas: linhas.map((l) => e.etiquetas[l]!),
+  };
 }
 
 export function salvar({ compra, colunas, empresas }: Entrega, formato: "xlsx" | "csv") {

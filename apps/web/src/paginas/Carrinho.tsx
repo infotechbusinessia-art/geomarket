@@ -1,7 +1,8 @@
-import { CREDIT_PACKAGES, type PacoteId } from "@infotech/core";
+import { CREDIT_PACKAGES, LEVEL_CREDITS, type Nivel, type PacoteId } from "@infotech/core";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Icone } from "../componentes/Icone";
+import { FRASE_DO_PRECO } from "../componentes/Levar";
 import { PixSimulado } from "../componentes/PixSimulado";
 import { avisar, Estado, Falha } from "../componentes/ui";
 import { useAcesso } from "../lib/acesso";
@@ -65,6 +66,12 @@ export function Carrinho() {
 
   const o = orcamento.dados;
   const custo = o?.creditos ?? null;
+  // Quantas saem abaixo do nível pedido. Só dá para dizer com um nível maior no carrinho e sem empresa repetida.
+  const maiores = NIVEIS.flatMap((n, i) => {
+    const qtd = lotes.reduce((s, l) => s + (l.nivel === n.id ? l.qtd : 0), 0);
+    return i && qtd ? [{ i, qtd }] : [];
+  });
+  const semDado = o && maiores.length === 1 && !o.ja_compradas && !o.retiradas ? maiores[0]!.qtd - o.por_nivel[maiores[0]!.i]! : 0;
   const falta = saldo === null || custo === null ? 0 : Math.max(0, custo - saldo);
   const sugestao = Object.values(CREDIT_PACKAGES).find((p) => p.credits >= falta) ?? Object.values(CREDIT_PACKAGES).at(-1)!;
   const precisaEntrar = acesso?.login === "email" && !acesso.email;
@@ -102,7 +109,7 @@ export function Carrinho() {
                     <dt>
                       {empresas(n)}, {NIVEIS[i]!.nome}
                     </dt>
-                    <dd>{creditos(n * [1, 3, 8][i]!)}</dd>
+                    <dd>{creditos(n * LEVEL_CREDITS[NIVEIS[i]!.id])}</dd>
                   </div>
                 ),
             )}
@@ -132,6 +139,14 @@ export function Carrinho() {
             </div>
           </dl>
         )}
+        <p className="nota nota-certo">
+          <span>
+            <strong>{FRASE_DO_PRECO}</strong>{" "}
+            {semDado > 0
+              ? `${empresas(semDado)} ${semDado === 1 ? "não tem" : "não têm"} tudo do nível que você pediu e ${semDado === 1 ? "sai" : "saem"} mais ${semDado === 1 ? "barata" : "baratas"}.`
+              : "Sem o dado do nível, a empresa sai mais barata."}
+          </span>
+        </p>
         {erro && <Falha mensagem={erro} />}
         {precisaEntrar ? (
           <>
@@ -166,8 +181,18 @@ export function Carrinho() {
               <div>
                 <strong>{l.nome}</strong>
                 <span>
-                  {empresas(l.qtd)} · {NIVEIS.find((n) => n.id === l.nivel)!.nome} · até {creditos(l.creditos)}
+                  {empresas(l.qtd)} · até {creditos(l.creditos)}
                 </span>
+                <label>
+                  <span className="so-leitor">Nível de {l.nome}</span>
+                  <select className="campo" value={l.nivel} onChange={(e) => carrinho.mudarNivel(l.id, e.target.value as Nivel)}>
+                    {NIVEIS.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.nome}, até {creditos(LEVEL_CREDITS[n.id])} por empresa
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 {l.busca && <Link to={`/buscar?${l.busca}`}>Ver a busca</Link>}
               </div>
               <button type="button" className="botao-icone" aria-label={`Remover ${l.nome}`} onClick={() => carrinho.remover(l.id)}>

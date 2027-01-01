@@ -799,3 +799,16 @@ body:has(.barra-acao) {
   border-color: var(--ambar);
   background: var(--ambar-claro);
 }
+.contador {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--azul);
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+/* Carrinho, compras e créditos */

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { AbasDeListas } from "../componentes/AbasDeListas";
 import { Icone } from "../componentes/Icone";
 import { avisar, Carregando, Estado, Falha } from "../componentes/ui";
 import { api, mensagemDe } from "../lib/api";
@@ -21,7 +22,8 @@ export function Listas() {
   });
   return (
     <div className="pagina">
-      <h1>Buscas salvas</h1>
+      <h1>Listas</h1>
+      <AbasDeListas />
       {erro ? (
         <Falha mensagem="Não foi possível carregar suas buscas." aoTentar={tentarDeNovo} />
       ) : !dados ? (
@@ -56,7 +58,9 @@ export function Listas() {
                 <button
                   type="button"
                   className="botao botao-texto"
+                  aria-label={`Apagar ${l.nome}`}
                   onClick={() =>
+                    window.confirm(`Apagar a busca salva “${l.nome}”?`) &&
                     api(`/v1/listas/${l.id}/apagar`, {}).then(
                       () => setVez((v) => v + 1),
                       (e) => avisar(mensagemDe(e)),

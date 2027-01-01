@@ -1,21 +1,3 @@
-.contador {
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 10px;
-  background: var(--azul);
-  color: #fff;
-  font-size: 0.75rem;
-  line-height: 1;
-}
-.menu-base .contador {
-  position: absolute;
-  top: 5px;
-  left: calc(50% + 6px);
-}
-/* Carrinho, compras e créditos */
 .conta div {
   display: flex;
   justify-content: space-between;
@@ -323,5 +305,160 @@
     top: 88px;
     grid-row: 2;
     grid-column: 2;
+  }
+}
+
+.compras .compra-item {
+  gap: 10px;
+}
+.compra-item > .acoes .botao {
+  min-height: 44px;
+}
+.lead-progresso {
+  display: grid;
+  gap: 6px;
+}
+.lead-progresso .barra {
+  height: 8px;
+  margin: 0;
+}
+.lead-progresso .barra i {
+  background: var(--verde);
+}
+.leads {
+  display: grid;
+  gap: 8px;
+}
+.leads > li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 4px;
+  padding: 8px 12px 12px 4px;
+  border: 1px solid var(--linha);
+  border-radius: var(--raio);
+  background: var(--papel);
+}
+.leads > li:has(.leads-marca input:checked) {
+  border-color: var(--azul);
+  background: var(--azul-claro);
+}
+.leads-marca {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+.leads-marca input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--azul);
+}
+.leads-texto {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--t14);
+  line-height: 1.4;
+}
+.leads-texto h3 button {
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tinta);
+  font-size: var(--t16);
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.leads-texto h3 button:hover {
+  color: var(--azul);
+  text-decoration: underline;
+}
+.leads :is(.lead, .contatos) {
+  grid-column: 2;
+}
+.compra-topo {
+  display: grid;
+  gap: 8px;
+}
+.leads .contatos {
+  margin: 0;
+}
+.barra-acao .campo {
+  width: auto;
+  max-width: 190px;
+}
+.exportar-colunas {
+  display: grid;
+  gap: 0 16px;
+  max-height: 260px;
+  padding: 0 4px;
+  overflow: auto;
+  border-block: 1px solid var(--linha);
+}
+.formatos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.formatos label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--linha-forte);
+  border-radius: var(--raio-p);
+  color: var(--tinta);
+  font-weight: 600;
+  cursor: pointer;
+}
+.formatos label:has(input:checked) {
+  border-color: var(--azul);
+  background: var(--azul-claro);
+}
+.formatos input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--azul);
+}
+.itens li > div {
+  flex: 1;
+}
+.itens .campo {
+  max-width: 340px;
+  margin-top: 6px;
+}
+.caminhos {
+  display: grid;
+  gap: 12px;
+}
+.caminhos > .cartao {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 10px;
+}
+@media (min-width: 700px) {
+  .exportar-colunas {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (min-width: 960px) {
+  .caminhos {
+    grid-template-columns: 1fr 1fr;
+  }
+  .leads > li {
+    grid-template-columns: 44px minmax(0, 1.3fr) minmax(0, 1fr) 190px;
+    align-items: center;
+    padding: 8px 12px 8px 4px;
+  }
+  .leads :is(.lead, .contatos) {
+    grid-column: auto;
   }
 }

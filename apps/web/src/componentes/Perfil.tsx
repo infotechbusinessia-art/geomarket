@@ -230,13 +230,15 @@ const SECOES: Array<[titulo: string, campos: string[]]> = [
 function Comprada({ quem, titulo, nota }: Comum) {
   const caminho = `/v1/compras/empresa?${new URLSearchParams({ uf: quem.uf, l: String(quem.linha) })}`;
   const { dados, erro, tentarDeNovo } = useRecurso(caminho, () => api<Aberta>(caminho));
+  const lead = useAcompanhamento();
   if (erro) return <Falha mensagem="Não foi possível abrir os dados comprados." aoTentar={tentarDeNovo} />;
   if (!dados) return <Carregando texto="Abrindo os dados comprados" linhas={2} />;
-  return <DadosComprados {...dados} titulo={titulo} nota={nota} />;
+  return <DadosComprados {...dados} titulo={titulo} nota={nota} lead={lead} />;
 }
 
-export function DadosComprados({ colunas, empresa, etiqueta, titulo, nota }: Aberta & { titulo: string; nota?: number }) {
-  const lead = useAcompanhamento();
+type Lead = ReturnType<typeof useAcompanhamento>;
+
+export function DadosComprados({ colunas, empresa, etiqueta, titulo, nota, lead }: Aberta & { titulo: string; nota?: number; lead: Lead }) {
   const [aberto, setAberto] = useState(false);
   const v = (nome: string) => {
     const x = empresa[colunas.indexOf(nome)];

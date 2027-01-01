@@ -1,4 +1,4 @@
-import { compactar, descompactar, MAX_EMPRESAS_POR_COMPRA } from "@infotech/core";
+import { compactar, descompactar, LEVEL_CREDITS, MAX_EMPRESAS_POR_COMPRA, type Nivel } from "@infotech/core";
 import { useSyncExternalStore } from "react";
 import { linhasDoLote, type Lote } from "./lote";
 
@@ -58,6 +58,11 @@ export const carrinho = {
   remover(id: string) {
     const atual = loja.ler();
     loja.gravar({ ...atual, lotes: atual.lotes.filter((l) => l.id !== id) });
+  },
+  /** O preço exato sai do servidor; aqui fica o teto do nível. */
+  mudarNivel(id: string, nivel: Nivel) {
+    const atual = loja.ler();
+    loja.gravar({ ...atual, lotes: atual.lotes.map((l) => (l.id === id ? { ...l, nivel, creditos: l.qtd * LEVEL_CREDITS[nivel] } : l)) });
   },
   limpar() {
     loja.gravar({ ...loja.ler(), lotes: [] });

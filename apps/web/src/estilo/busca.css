@@ -470,6 +470,12 @@
   clip-path: inset(50%);
 }
 
+@media (max-width: 1439px) {
+  /* Os créditos do mapa quebram em duas linhas quando ele é estreito. */
+  .mapa-legenda {
+    bottom: 42px;
+  }
+}
 @media (max-width: 699px) {
   .sinais .etiqueta-certo span {
     position: absolute;

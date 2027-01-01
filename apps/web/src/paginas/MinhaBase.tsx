@@ -1,6 +1,7 @@
-import { deBase64, paraBase64, UFS, type Nivel } from "@infotech/core";
+import { deBase64, LEVEL_CREDITS, paraBase64, UFS, type Nivel } from "@infotech/core";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { FRASE_DO_PRECO } from "../componentes/Levar";
 import { Icone } from "../componentes/Icone";
 import { avisar, Falha } from "../componentes/ui";
 import { api, mensagemDe } from "../lib/api";
@@ -80,16 +81,12 @@ export function MinhaBase() {
             <strong>{numero(base.validos)} CNPJs válidos.</strong> Agora escolha em que estados procurar.
           </p>
           <Comparar inicial={params.get("uf") ?? "SP"} />
-          <div className="acoes">
-            <Link to="/buscar" className="botao">
-              Buscar empresas novas
-            </Link>
-            <button type="button" className="botao botao-texto" onClick={minhaBase.apagar}>
-              Apagar minha base
-            </button>
-          </div>
+          <button type="button" className="botao botao-texto" onClick={minhaBase.apagar}>
+            Apagar minha base
+          </button>
         </section>
       )}
+      {base && Object.values(base.ufs).length > 0 && <Caminhos ufs={Object.entries(base.ufs)} />}
 
       {erro && <Falha mensagem={erro} />}
 
@@ -193,13 +190,49 @@ function Comparar({ inicial }: { inicial: string }) {
           <li key={sigla}>
             <div>
               <strong>{UFS[sigla]!.nome}</strong>
-              <span>{n ? `${empresas(n)} da sua lista estão no portal e não entram nas suas compras.` : "Nenhuma empresa da sua lista está à venda aqui."}</span>
-              {n > 0 && <Completar uf={sigla} />}
+              <span>{n ? `${empresas(n)} da sua lista ${n === 1 ? "está" : "estão"} no portal.` : "Nenhuma empresa da sua lista está à venda aqui."}</span>
             </div>
           </li>
         ))}
       </ul>
     </>
+  );
+}
+
+/** O que dá para fazer com a base: achar quem falta ou só atualizar quem já é cliente. */
+function Caminhos({ ufs }: { ufs: Array<[string, { n: number }]> }) {
+  const comClientes = ufs.filter(([, { n }]) => n > 0);
+  return (
+    <div className="caminhos">
+      <section className="cartao">
+        <h2>Achar empresas novas</h2>
+        <p>Quem já é seu cliente fica de fora das suas escolhas e aparece marcado na lista e no mapa.</p>
+        <Link to={`/buscar?uf=${ufs[0]![0]}`} className="botao">
+          Buscar empresas novas
+        </Link>
+      </section>
+      <section className="cartao">
+        <h2>Só enriquecer meus clientes</h2>
+        <p>Receba telefone, e-mail, site, redes, cardápio e nota de quem já está na sua lista. Nenhuma empresa nova entra.</p>
+        {comClientes.length ? (
+          <ul className="itens">
+            {comClientes.map(([uf, { n }]) => (
+              <li key={uf}>
+                <div>
+                  <strong>
+                    {UFS[uf]!.nome}: {empresas(n)}
+                  </strong>
+                  <Completar uf={uf} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="apagado">Nenhum cliente seu foi achado nos estados comparados.</p>
+        )}
+        <p className="apagado">{FRASE_DO_PRECO} O valor final sai no carrinho.</p>
+      </section>
+    </div>
   );
 }
 
@@ -212,7 +245,7 @@ function Completar({ uf }: { uf: string }) {
   const noCarrinho = linhasNoCarrinho(lotes, uf);
   const linhas = [...(linhasDaMinhaBase(base, uf) ?? [])].filter((l) => !compradas.has(l) && !noCarrinho.has(l));
   if (!linhas.length) return <span className="apagado">Os dados deles já são seus ou estão no carrinho.</span>;
-  const teto = linhas.length * { essencial: 1, completo: 3, vertical: 8 }[nivel];
+  const teto = linhas.length * LEVEL_CREDITS[nivel];
   return (
     <span className="completar">
       <label>

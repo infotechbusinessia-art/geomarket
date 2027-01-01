@@ -28,13 +28,8 @@ async function entrar(passos) {
   }
   return { cookies: [...potes].map(([name, value]) => ({ name, value, url, secure: true })), saidas };
 }
-const comprador = await entrar([
-  ["/v1/pagamentos/pix", { pacoteId: "pacote_100", idem: "telas-0001" }],
-]).catch((e) => ({ erro: e }));
-const conta = comprador.erro ? await entrar([]) : comprador;
 const compra = await entrar([["/v1/compras", apoio.pedido([apoio.item([1, 3, 6, 11, 14], "vertical")], "telas-compra-1")]]);
 const admin = await entrar([["/api/admin/entrar", servidor.admin]]);
-void conta;
 const idCompra = compra.saidas[0].compra.id;
 const CARRINHO = JSON.stringify({ versao: apoio.VERSAO, lotes: [
   { id: "a", uf: "SP", nome: "Quem compra queijos · Campinas, SP", busca: "uf=SP&cidade=3509502&vendo=queijos", nivel: "vertical", linhas: apoio.item([20, 21, 22, 30, 31]).linhas, qtd: 5, creditos: 40 },
@@ -67,11 +62,19 @@ const TELAS = [
   ["empresa-comprada", "/empresa?q=SP.3509502.14", ".contatos-lista", "compra"],
   ["listas", "/listas", "h1", "compra"],
   ["compras", "/compras", "h1", "compra"],
-  ["compra", `/compras?id=${idCompra}`, ".entregues, table", "compra"],
+  ["compra", `/compras?id=${idCompra}`, ".leads .lead", "compra", async (p) => {
+    await p.locator(".leads .lead select").first().selectOption("em_contato");
+    await p.locator(".leads-marca input").nth(1).check();
+  }],
+  ["compra-exportar", `/compras?id=${idCompra}&nova=1`, ".leads .lead", "compra", async (p) => {
+    await p.getByRole("button", { name: "Exportar" }).first().click();
+    await p.locator(".formatos").waitFor();
+  }],
   ["carrinho", "/carrinho", ".itens", "compra", null, { "geomarket:carrinho:2": CARRINHO }],
   ["carrinho-vazio", "/carrinho", ".estado"],
   ["creditos", "/creditos", ".pacotes", "compra"],
   ["minha-base", "/minha-base", ".soltar"],
+  ["minha-base-pronta", "/minha-base", ".caminhos", "compra", null, { "geomarket:minha-base:2": JSON.stringify({ versao: apoio.VERSAO, nome: "clientes.xlsx", validos: 12, etiquetas: "", ufs: { SP: { n: 4, linhas: apoio.item([40, 41, 42, 43]).linhas }, RJ: { n: 0, linhas: "" } } }) }],
   ["consultor", "/consultor", "h1"],
   ["conta", "/conta", "h1", "compra"],
   ["ajuda", "/ajuda", ".duvidas"],
@@ -86,6 +89,16 @@ const TELAS = [
   ["admin-saude", "/admin", ".numeros", "admin", clicar("Saúde")],
   ["admin-empresas", "/admin?aba=empresas", ".admin-empresas", "admin"],
   ["admin-empresa", "/admin?aba=empresas&cnpj=20000036000182", ".linha-do-tempo", "admin"],
+  ["admin-revisar", "/admin?aba=empresas&revisar=1", ".tabela-cartoes", "admin", async (p) => {
+    await p.locator(".tabela-cartoes .ligacao").first().click();
+    await p.locator(".tipo-admin .candidatos, .tipo-admin select").first().waitFor();
+  }],
+  ["admin-filtros", "/admin?aba=empresas&frente=C&estado=achou", ".tabela-cartoes", "admin", (p) => p.locator(".tabela-cartoes tbody tr").nth(1).scrollIntoViewIfNeeded()],
+  ["admin-detalhe-frentes", "/admin?aba=empresas&cnpj=20000036000182", ".linha-do-tempo", "admin", (p) => p.locator(".linha-do-tempo li").nth(2).scrollIntoViewIfNeeded()],
+  ["admin-execucoes", "/admin?aba=robos", ".execucoes", "admin", async (p) => {
+    await p.locator(".execucoes summary").first().click();
+    await p.locator(".frentes-execucao").first().scrollIntoViewIfNeeded();
+  }],
   ["admin-auditoria", "/admin?aba=auditoria", ".auditoria", "admin"],
 ];
 

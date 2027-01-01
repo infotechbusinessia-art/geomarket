@@ -7,7 +7,7 @@ import { Icone } from "../componentes/Icone";
 import type { Ponto } from "../lib/area";
 import { buscarNaArea, BuscaGrande, contarPorMunicipio, linhasDe, porBairro, type Achados } from "../lib/busca";
 import { alvoDe, compradoresDe, comTipos, MAX_VERTICES, type Consulta } from "../lib/consulta";
-import { curto, empresas, numero, reaisInteiros } from "../lib/formato";
+import { curto, numero, reaisInteiros } from "../lib/formato";
 import { brasil, categorias, cnae, consumo, estado, municipio, subtipos } from "../lib/pacote";
 import { useMidia } from "../lib/midia";
 import { useRecurso } from "../lib/recurso";
@@ -632,9 +632,10 @@ function marcador(b: Bolha): L.Marker {
   const icon = L.divIcon({
     className: `bolha${b.escolhida ? " bolha-escolhida" : ""}`,
     iconSize: [lado, lado],
-    html: `<b>${b.n === null ? escapar(b.nome) : curto(b.n)}</b>${b.n === null ? "" : `<span>${escapar(b.nome)}</span>`}`,
+    html: `<b>${b.n === null ? escapar(b.nome) : curto(b.n)}</b>${b.n === null ? "" : ` <span>${escapar(b.nome)}</span>`}`,
   });
-  const nome = b.n === null ? b.nome : `${b.nome}: ${empresas(b.n)}`;
+  // Começa pelo que está escrito na bolha, para quem navega por voz chamar pelo que vê.
+  const nome = b.n === null ? b.nome : `${curto(b.n)} ${b.nome} (empresas)`;
   return L.marker([b.y, b.x], { icon, title: nome, alt: nome, keyboard: true, riseOnHover: true }).on("click", b.tocar).on("add", (e) => {
     (e.target as L.Marker).getElement()?.setAttribute("aria-label", nome);
   });
