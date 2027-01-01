@@ -1,3 +1,4 @@
+import { lerRegistros } from "../dados/registros.js";
 import { compactar, deBase64, descompactar, paraBase64 } from "@infotech/core";
 import { Hono } from "hono";
 import { ErroDeUso, type Contexto, type Ctx } from "../ambiente.js";
@@ -219,6 +220,8 @@ export const compras = new Hono<Ctx>()
     }
     if (!melhor) throw naoTem;
     const { pedido, posicao, nivel } = melhor;
+    const [registro] = await lerRegistros(c.env, versao, uf, [linha]);
+    if (registro?.pn) throw new ErroDeUso(404, "Empresário individual (natureza 2135) não é exibido nesta rota.");
     const parte = await entregarParte(
       c.env,
       {

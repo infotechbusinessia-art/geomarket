@@ -416,3 +416,51 @@ describe("comprador", () => {
     expect((await m.cliente("/v1/acompanhamento")).json).toEqual({ itens: [] });
   });
 });
+
+describe("condições de segurança e cota (revisão)", () => {
+  it("exportar empresas respeita limite diário de 20.000 linhas e exige admin", async () => {
+    const m = await comAdmin([1, 3]);
+    expect((await m.cliente("/api/admin/empresas/exportar")).status).toBe(401);
+
+    const ok = await m.admin("/api/admin/empresas/exportar");
+    expect(ok.status).toBe(200);
+    expect(ok.resposta.headers.get("x-exportacao-limite-dia")).toBe("20000");
+    expect(Number(ok.resposta.headers.get("x-exportacao-restante-dia"))).toBe(19998);
+
+    const hoje = Math.floor(Date.now() / 1000);
+    m.banco.sql
+      .prepare("INSERT INTO admin_auditoria (em, por, acao, para) VALUES (?, ?, 'empresas.exportar', ?)")
+      .run(hoje, EMAIL_ADMIN, JSON.stringify({ quantidade: 19_997 }));
+    const parcial = await m.admin("/api/admin/empresas/exportar");
+    expect(parcial.status).toBe(200);
+    const linhasParcial = parcial.texto.trim().split("\n");
+    expect(linhasParcial).toHaveLength(2);
+    expect(parcial.resposta.headers.get("x-exportacao-restante-dia")).toBe("0");
+
+    const bloqueado = await m.admin("/api/admin/empresas/exportar");
+    expect(bloqueado.status).toBe(429);
+  });
+
+  it("rotas /api/robos/* têm rate limit próprio, comparação constante e recusam natureza 2135/MEI", async () => {
+    const m = montar({ ROBO_TOKEN });
+    expect((await m.cliente("/api/robos/pendencias")).status).toBe(401);
+    expect((await m.cliente("/api/robos/pendencias", undefined, { authorization: "Bearer errado-mas-longo-o-bastante-12345" })).status).toBe(401);
+
+    const corpo2135 = await lote(m, [1], { pn: false, natureza: "2135" });
+    const corpoMei = await lote(m, [3], { pn: false, mei: true });
+    const r2135 = await m.cliente(
+      "/api/robos/enriquecimento",
+      { versao: VERSAO, empresas: [...corpo2135.empresas, ...corpoMei.empresas] },
+      robo,
+    );
+    expect(r2135.status).toBe(200);
+    expect(r2135.json.gravadas).toBe(0);
+    expect(r2135.json.recusadas).toHaveLength(2);
+
+    let ultimo = 200;
+    for (let i = 0; i < 16; i++) {
+      ultimo = (await m.cliente("/api/robos/pendencias", undefined, robo)).status;
+    }
+    expect(ultimo).toBe(429);
+  });
+});

@@ -12,6 +12,7 @@ import { exigirAuditoria, gravarComAuditoria } from "./auditoria.js";
 
 const POR_PAGINA = 50;
 const POR_ARQUIVO = 1000;
+export const LIMITE_EXPORTAR_DIA = 20_000;
 /** Linhas examinadas por página. Filtro raro devolve o que achou e um cursor, em vez de ler a tabela inteira. */
 const EXAMINA = 5_000;
 const EXAMINA_ARQUIVO = 20_000;
@@ -385,19 +386,38 @@ export const empresas = new Hono<Ctx>()
 
   .get("/api/admin/empresas/exportar", async (c) => {
     const db = c.get("db");
+    const por = await exigirAdmin(c);
     const filtros = lerFiltros(c.req.query());
-    const r = await procurar(db, filtros, lerCursor(c.req.query("cursor"), filtros.ordem), POR_ARQUIVO, EXAMINA_ARQUIVO);
+    const inicioDoDiaUtc = Math.floor(agora() / 86_400) * 86_400;
+    const uso = await db
+      .prepare(
+        "SELECT COALESCE(SUM(CAST(json_extract(para, '$.quantidade') AS INTEGER)), 0) AS total FROM admin_auditoria WHERE em >= ? AND acao = 'empresas.exportar'",
+      )
+      .bind(inicioDoDiaUtc)
+      .first<{ total: number }>();
+    const usadoHoje = Number(uso?.total ?? 0);
+    const restante = LIMITE_EXPORTAR_DIA - usadoHoje;
+    if (restante <= 0) {
+      throw new ErroDeUso(429, "Limite diário de exportação atingido (20.000 linhas por dia). Tente novamente amanhã (UTC).", {
+        usado: usadoHoje,
+        limite_dia: LIMITE_EXPORTAR_DIA,
+      });
+    }
+    const limiteChamada = Math.min(POR_ARQUIVO, restante);
+    const r = await procurar(db, filtros, lerCursor(c.req.query("cursor"), filtros.ordem), limiteChamada, EXAMINA_ARQUIVO);
     const cidades = await nomesDasCidades(c.env);
     const csv = gerarCsv(
       COLUNAS.map(([t]) => t),
       r.linhas.map((l) => resumida(l, cidades)).map((l) => COLUNAS.map(([, valor]) => valor(l))),
     );
-    await exigirAuditoria(db, await exigirAdmin(c), "empresas.exportar", { filtros: filtros.usados, quantidade: r.linhas.length });
+    await exigirAuditoria(db, por, "empresas.exportar", { filtros: filtros.usados, quantidade: r.linhas.length });
     return new Response(csv, {
       headers: {
         "content-type": "text/csv; charset=utf-8",
         "content-disposition": 'attachment; filename="geomarket-empresas.csv"',
         "cache-control": "private, no-store",
+        "x-exportacao-limite-dia": String(LIMITE_EXPORTAR_DIA),
+        "x-exportacao-restante-dia": String(Math.max(0, restante - r.linhas.length)),
         ...(r.cursor ? { "x-proximo-cursor": encodeURIComponent(r.cursor) } : {}),
       },
     });

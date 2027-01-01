@@ -95,6 +95,7 @@ function lerEmpresa(e: Objeto, versao: string, ate: number): { empresa: LinhaEmp
   if (!validateCnpj(cnpj)) return "cnpj_invalido";
   // Precisa vir dito que não é: na dúvida, a empresa não entra.
   if (e.pn !== false) return "pessoa_natural";
+  if (String(e.natureza ?? "") === "2135" || String(e.natureza_juridica ?? "") === "2135") return "pessoa_natural";
   if (e.mei !== undefined && e.mei !== false) return "mei";
   const linha = Number(e.linha);
   const municipio = Number(e.municipio);

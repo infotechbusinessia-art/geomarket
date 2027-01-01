@@ -6,7 +6,21 @@ import { enviarEmail, temEmail } from "../conta/email.js";
 import { gravarControle, lerControles } from "../controle.js";
 import { gravarExecucao, gravarLote, MAX_LOTE_BYTES, pendencias } from "../enriquecimento/lote.js";
 import type { AccountUsageClient } from "../quotas/accountUsage.js";
-import { agora, sha256Hex } from "../visitante.js";
+import { agora } from "../visitante.js";
+
+/** Comparação em tempo constante sobre o SHA-256 dos dois valores (não vaza tamanho nem prefixo). */
+async function segredoIgual(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  const ba = new Uint8Array(ha);
+  const bb = new Uint8Array(hb);
+  let diff = ba.length ^ bb.length;
+  for (let i = 0; i < ba.length; i++) diff |= ba[i]! ^ bb[i]!;
+  return diff === 0;
+}
 
 const inteiro = (v: unknown) => Math.max(0, Math.floor(Number(v)) || 0);
 const texto = (v: unknown, tamanho: number) => String(v ?? "").replace(/[\u0000-\u001f<>]/g, " ").trim().slice(0, tamanho);
@@ -17,8 +31,8 @@ export function criarRobos(usage: AccountUsageClient) {
     .use("/api/robos/*", async (c, next) => {
       const esperado = c.env.ROBO_TOKEN;
       const enviado = c.req.header("authorization")?.replace(/^Bearer /, "") ?? "";
-      // Comparar os hashes não revela, pelo tempo de resposta, quanto do segredo está certo.
-      if (!esperado || esperado.length < 24 || (await sha256Hex(enviado)) !== (await sha256Hex(esperado))) {
+      // Comparação em tempo constante; nunca registra o header Authorization em log.
+      if (!esperado || esperado.length < 24 || !(await segredoIgual(enviado, esperado))) {
         throw new ErroDeUso(401, "Robô não autorizado.");
       }
       await next();
@@ -87,9 +101,18 @@ export function criarRobos(usage: AccountUsageClient) {
     })
     /** Quem pediu para sair, para a próxima carga nem incluir. */
     .get("/api/robos/optout", async (c) => {
-      const { results } = await c.get("db").prepare("SELECT cnpj FROM optout ORDER BY cnpj").all<{ cnpj: string }>();
+      const cursor = c.req.query("cursor") ?? "";
+      if (cursor && !/^[0-9A-Z]{1,14}$/.test(cursor)) throw new ErroDeUso(400, "Cursor inválido.");
+      const limite = Math.min(5000, Math.max(1, inteiro(c.req.query("limite")) || 5000));
+      const { results } = await c
+        .get("db")
+        .prepare("SELECT cnpj FROM optout WHERE cnpj > ? ORDER BY cnpj LIMIT ?")
+        .bind(cursor, limite + 1)
+        .all<{ cnpj: string }>();
+      const temMais = results.length > limite;
+      const pagina = temMais ? results.slice(0, limite) : results;
       // Pipeline (enriquecimento/carga) lê `cnpjs` para excluir quem pediu remoção.
-      return c.json({ cnpjs: results.map((r) => r.cnpj) });
+      return c.json({ cnpjs: pagina.map((r) => r.cnpj), ...(temMais ? { cursor: pagina.at(-1)!.cnpj } : {}) });
     })
     /** Resultado do enriquecimento, para o admin consultar. O arquivo completo continua cifrado na release. */
     .post("/api/robos/enriquecimento", async (c) => {

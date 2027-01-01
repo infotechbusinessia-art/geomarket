@@ -148,12 +148,10 @@ describe("compra", () => {
     for (const l of ["", "x", 999_999, -1, 1.5]) expect((await ver(m.cliente, l)).status).toBe(400);
     expect((await ver(m.cliente, 14, "XX")).status).toBe(400);
 
-    // Empresário individual: comprado ou não, sai sem nome, contato e endereço.
-    const ei = (await ver(m.cliente, 4)).json;
-    const doEi = (nome: string) => ei.empresa[ei.colunas.indexOf(nome)];
-    for (const x of ["Telefone", "Telefone 2", "E-mail", "Nome fantasia", "Endereço", "CEP", "Latitude"]) expect(doEi(x)).toBeNull();
-    expect(doEi("CNPJ")).toContain("•");
-    expect(doEi("Razão social")).toBe("Empresário individual");
+    // Empresário individual (natureza 2135): bloqueado também em /v1/compras/empresa.
+    const ei = await ver(m.cliente, 4);
+    expect(ei.status).toBe(404);
+    expect(ei.texto).not.toContain("colunas");
   });
 
   it("repetir o mesmo pedido, mesmo em paralelo, cobra uma vez", async () => {
