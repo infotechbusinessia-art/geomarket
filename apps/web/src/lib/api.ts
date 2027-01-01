@@ -34,7 +34,22 @@ export function mensagemDe(erro: unknown): string {
   return erro instanceof ErroApi ? erro.message : "Algo deu errado. Tente de novo.";
 }
 
-export type Previa = { linha: number; nome: string; cnpj: string; rua: string | null };
+export type ReputacaoPrevia = { nota: number; avaliacoes: number | null; fonte: string; url: string | null };
+export type GeoPrevia = { nivel: number; precisao: string; fonte: string };
+export type SinaisPrevia = { whatsapp: boolean; delivery: string[]; tech: string[]; horario: string | null; redes: string[] };
+export type Previa = {
+  linha: number;
+  nome: string;
+  cnpj: string;
+  tipo?: string | null;
+  rua: string | null;
+  reputacao?: ReputacaoPrevia | null;
+  geo?: GeoPrevia | null;
+  capital?: number | null;
+  unidades?: number;
+  simples?: boolean;
+  sinais?: SinaisPrevia | null;
+};
 
 export type Compra = {
   id: string;

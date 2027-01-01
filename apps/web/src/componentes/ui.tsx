@@ -207,3 +207,88 @@ export function Avisos() {
     </div>
   );
 }
+
+const NOME_FONTE_REP: Record<string, string> = {
+  google_maps: "Google Maps",
+  reclame_aqui: "Reclame Aqui",
+  tripadvisor: "TripAdvisor",
+  ifood: "iFood",
+  facebook: "Facebook",
+  yelp: "Yelp",
+  tavily: "Busca pública",
+  publica: "Avaliação pública",
+};
+
+/** Estrelas visuais + nota numérica + quantidade de avaliações + fonte. */
+export function Estrelas({
+  nota,
+  avaliacoes,
+  fonte,
+  url,
+  compacto = false,
+}: {
+  nota: number;
+  avaliacoes?: number | null;
+  fonte?: string | null;
+  url?: string | null;
+  compacto?: boolean;
+}) {
+  const n = Math.max(0, Math.min(5, nota));
+  const cheias = Math.floor(n);
+  const meia = n - cheias >= 0.4;
+  const rotuloFonte = fonte ? (NOME_FONTE_REP[fonte] ?? fonte) : null;
+  return (
+    <span className={compacto ? "estrelas estrelas-compacto" : "estrelas"} aria-label={`Nota ${n.toFixed(1).replace(".", ",")} de 5`}>
+      <span className="estrelas-icones" aria-hidden="true">
+        {[0, 1, 2, 3, 4].map((idx) => (
+          <svg key={idx} viewBox="0 0 20 20" width={compacto ? 13 : 16} height={compacto ? 13 : 16}>
+            <path
+              d="M10 1.6l2.55 5.17 5.7.83-4.12 4.02.97 5.68L10 14.6l-5.1 2.7.97-5.68-4.12-4.02 5.7-.83z"
+              fill={idx < cheias ? "#d97706" : idx === cheias && meia ? "#f59e0b" : "#e2e8f0"}
+              stroke={idx < cheias || (idx === cheias && meia) ? "#b45309" : "#cbd5e1"}
+              strokeWidth="0.9"
+            />
+          </svg>
+        ))}
+      </span>
+      <strong className="estrelas-nota">{n.toFixed(1).replace(".", ",")}</strong>
+      {avaliacoes != null && avaliacoes > 0 && (
+        <span className="apagado">({avaliacoes.toLocaleString("pt-BR")}{compacto ? "" : avaliacoes === 1 ? " avaliação" : " avaliações"})</span>
+      )}
+      {!compacto && rotuloFonte && (
+        url ? (
+          <a className="etiqueta etiqueta-neutro" href={url} target="_blank" rel="noreferrer noopener">
+            {rotuloFonte}
+          </a>
+        ) : (
+          <span className="etiqueta etiqueta-neutro">{rotuloFonte}</span>
+        )
+      )}
+    </span>
+  );
+}
+
+const ROTULO_GEO: Record<number, [string, "certo" | "azul" | "neutro" | "atencao"]> = {
+  1: ["Endereço exato", "certo"],
+  2: ["Na rua (aproximado)", "certo"],
+  3: ["Aproximado pelo CEP", "azul"],
+  4: ["Aproximado pelo bairro", "neutro"],
+  5: ["Só o município", "atencao"],
+};
+
+export function PrecisaoGeo({ nivel, pn = false, fonte }: { nivel: number; pn?: boolean; fonte?: string | null }) {
+  if (pn) {
+    return (
+      <span className="etiqueta etiqueta-neutro precisao-geo" title="Empresário individual (natureza 2135): localização limitada ao bairro ou setor censitário">
+        <Icone nome="mapa" tamanho={13} /> Bairro / setor censitário (EI)
+      </span>
+    );
+  }
+  const [texto, tom] = ROTULO_GEO[nivel] ?? ["Localização não confirmada", "neutro"];
+  const sufixo = fonte === "nominatim" ? " · Nominatim" : "";
+  return (
+    <span className={`etiqueta etiqueta-${tom} precisao-geo`}>
+      <Icone nome="mapa" tamanho={13} /> {texto}{sufixo}
+    </span>
+  );
+}

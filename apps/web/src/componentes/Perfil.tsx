@@ -14,7 +14,8 @@ import { sinaisDe } from "./CartaoEmpresa";
 import { Icone } from "./Icone";
 import { FRASE_DO_PRECO } from "./Levar";
 import { SituacaoDoLead } from "./SituacaoDoLead";
-import { avisar, Carregando, Dados, Estado, Etiqueta, Falha, Pontuacao, SituacaoFrente } from "./ui";
+import { avisar, Carregando, Dados, Estado, Estrelas, Etiqueta, Falha, Pontuacao, PrecisaoGeo, SituacaoFrente } from "./ui";
+import { analisarEntorno, faixaCapital } from "../lib/entorno";
 import "../estilo/perfil.css";
 
 export type Quem = { uf: string; cidade: number; linha: number };
@@ -88,13 +89,14 @@ export function Perfil({ quem }: { quem: Quem }) {
   const nota = seg.score[i]!;
   const fatores = fatoresDaNota(seg, i, hoje);
   const comprada = compradas.has(linha);
-  let vizinhas = 0;
-  if (bi !== NENHUM) for (let x = 0; x < seg.n; x++) if (x !== i && seg.bi[x] === bi && seg.s[x] === seg.s[i]) vizinhas++;
-  const renda = si === NENHUM ? 0 : m.s.r[si]!;
+  const caixa = ctx.estado.cx[mun]!;
+  const entorno = analisarEntorno(seg, i, caixa, m);
+  const nivelGeo = seg.a[i]! >> 5;
+  const notaFaixa = seg.e[i]! & 7;
 
   return (
     <article className="perfil">
-      {comprada ? <Comprada {...comum} nota={nota} /> : <Fechada {...comum} nota={nota} ab={seg.ab[i]!} porte={seg.a[i]! & A.porte} />}
+      {comprada ? <Comprada {...comum} nota={nota} /> : <Fechada {...comum} nota={nota} ab={seg.ab[i]!} porte={seg.a[i]! & A.porte} nivelGeo={nivelGeo} notaFaixa={notaFaixa} />}
 
       <section aria-labelledby="perfil-nota">
         <h3 id="perfil-nota">
@@ -131,12 +133,18 @@ export function Perfil({ quem }: { quem: Quem }) {
       {!comprada && <Niveis quem={quem} titulo={comum.titulo} temSite={Boolean(seg.b[i]! & SITE)} temVertical={temVertical(seg, i)} sinais={sinaisDe(seg, i).map((s) => s.nome)} />}
 
       <section aria-labelledby="perfil-local">
-        <h3 id="perfil-local">Local e mercado</h3>
+        <h3 id="perfil-local">Entorno, concorrência e mercado (IBGE)</h3>
         <Dados
           itens={[
+            ["Precisão da localização", <PrecisaoGeo nivel={entorno.precisao.nivel} />],
             ["Bairro", bairro ? capitalizar(bairro) : "Não informado"],
-            ["Renda em volta", renda ? `${reaisInteiros(renda)} por pessoa, por mês` : null],
-            ["Mesma atividade no bairro", bi === NENHUM ? null : vizinhas ? `Mais ${numero(vizinhas)}` : "Nenhuma outra"],
+            ["Renda per capita (setor censitário)", entorno.setor?.rendaPerCapita ? `${reaisInteiros(entorno.setor.rendaPerCapita)}/mês` : null],
+            ["População no setor censitário", entorno.setor?.populacao ? `${numero(entorno.setor.populacao)} moradores` : null],
+            ["Famílias no setor censitário", entorno.setor?.familias ? `${numero(entorno.setor.familias)} domicílios` : null],
+            ["Concorrentes em 500 m (mesma atividade)", entorno.temCoordenada ? (entorno.mesmaAtividade500m ? `${numero(entorno.mesmaAtividade500m)} empresas` : "Nenhuma") : null],
+            ["Concorrentes em 1 km (mesma atividade)", entorno.temCoordenada ? (entorno.mesmaAtividade1km ? `${numero(entorno.mesmaAtividade1km)} empresas` : "Nenhuma") : null],
+            ["Mesmo subtipo em 500 m / 1 km", entorno.temCoordenada && tipo ? `${numero(entorno.mesmoSubtipo500m)} em 500 m · ${numero(entorno.mesmoSubtipo1km)} em 1 km` : null],
+            ["Mesma atividade no bairro", bi === NENHUM ? null : entorno.mesmaAtividadeBairro ? `Mais ${numero(entorno.mesmaAtividadeBairro)}` : "Nenhuma outra"],
           ]}
         />
       </section>
@@ -146,7 +154,7 @@ export function Perfil({ quem }: { quem: Quem }) {
 
 type Comum = { quem: Quem; titulo: string; atividade: string; lugar: string; nota: number };
 
-function Fechada({ quem: { uf, linha }, titulo, atividade, lugar, nota, ab, porte }: Comum & { ab: number; porte: number }) {
+function Fechada({ quem: { uf, linha }, titulo, atividade, lugar, nota, ab, porte, nivelGeo, notaFaixa }: Comum & { ab: number; porte: number; nivelGeo: number; notaFaixa: number }) {
   const caminho = `/api/previa?${new URLSearchParams({ uf, l: compactar([linha]) })}`;
   const { dados, erro } = useRecurso(caminho, () => api<{ empresas: Previa[] }>(caminho));
   const previa = dados?.empresas[0];
@@ -159,7 +167,27 @@ function Fechada({ quem: { uf, linha }, titulo, atividade, lugar, nota, ab, port
         <p className="apagado">
           {lugar} · {ab ? `desde ${1900 + Math.floor(ab / 12)}` : "abertura não informada"} · {PORTE[porte]}
         </p>
-        {cliente && <Etiqueta tom="azul">Já é seu cliente</Etiqueta>}
+        <div className="perfil-badges">
+          <PrecisaoGeo nivel={previa?.geo?.nivel ?? nivelGeo} fonte={previa?.geo?.fonte} />
+          {previa?.reputacao ? (
+            <Estrelas
+              nota={previa.reputacao.nota}
+              avaliacoes={previa.reputacao.avaliacoes}
+              fonte={previa.reputacao.fonte}
+              url={previa.reputacao.url}
+            />
+          ) : notaFaixa > 0 ? (
+            <Etiqueta tom="certo">Avaliação pública: {["", "≤ 2,5", "2,5–3,4", "3,5–3,9", "4,0–4,4", "4,5+"][notaFaixa]} ★</Etiqueta>
+          ) : null}
+          {previa?.simples && <Etiqueta tom="neutro">Simples Nacional</Etiqueta>}
+          {previa?.unidades && previa.unidades > 1 && <Etiqueta tom="azul">{previa.unidades} unidades</Etiqueta>}
+          {faixaCapital(previa?.capital) && <Etiqueta tom="neutro">Capital: {faixaCapital(previa?.capital)}</Etiqueta>}
+          {previa?.sinais?.whatsapp && <Etiqueta tom="certo">WhatsApp no site</Etiqueta>}
+          {previa?.sinais?.delivery?.map((d) => <Etiqueta key={d} tom="azul">Delivery: {d}</Etiqueta>)}
+          {previa?.sinais?.tech?.slice(0, 3).map((t) => <Etiqueta key={t} tom="neutro">{t}</Etiqueta>)}
+          {cliente && <Etiqueta tom="azul">Já é seu cliente</Etiqueta>}
+        </div>
+        {previa?.sinais?.horario && <p className="apagado">Horário no site: {previa.sinais.horario}</p>}
         {dados && !previa && <p className="nota nota-atencao">Esta empresa pediu para sair da base e não é mais vendida.</p>}
         {erro && <p className="apagado">O nome parcial não pôde ser mostrado agora.</p>}
       </div>

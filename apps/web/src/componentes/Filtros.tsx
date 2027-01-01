@@ -1,7 +1,7 @@
 import { normalizar, opcoesDeSetor, nomeDoSetor, type Categoria, type Cnae, type SubtipoPublico } from "@infotech/core";
 import { useMemo, useState } from "react";
 import { contarTipos, type Achados } from "../lib/busca";
-import { comEstesTipos, MAX_TIPOS, SEM_FILTROS, type Consulta, type Contato, type Idade } from "../lib/consulta";
+import { comEstesTipos, MAX_TIPOS, SEM_FILTROS, type Consulta, type Contato, type FaixaScore, type Idade, type NaturezaFiltro, type RegimeSimples, type TipoUnidade } from "../lib/consulta";
 import { empresas, numero } from "../lib/formato";
 import { useRecurso } from "../lib/recurso";
 import { Seletor } from "./Seletor";
@@ -15,17 +15,41 @@ export const CONTATOS: Array<[Contato, string]> = [
   ["email", "Com e-mail"],
 ];
 export const IDADES: Array<[Idade, string]> = [
-  ["", "Qualquer idade"],
-  ["1m", "Aberta no último mês"],
-  ["3m", "Aberta nos últimos 3 meses"],
-  ["12m", "Aberta no último ano"],
-  ["1a5", "De 1 a 5 anos"],
-  ["5mais", "Mais de 5 anos"],
+  ["", "Qualquer tempo"],
+  ["1m", "Menos de 1 mês"],
+  ["3m", "Menos de 3 meses"],
+  ["12m", "Menos de 1 ano"],
+  ["1a3", "1 a 3 anos"],
+  ["3a5", "3 a 5 anos"],
+  ["5a10", "5 a 10 anos"],
+  ["10mais", "Mais de 10 anos"],
+];
+export const REGIMES: Array<[RegimeSimples, string]> = [
+  ["", "Qualquer regime"],
+  ["sim", "Optante pelo Simples Nacional"],
+  ["nao", "Não optante pelo Simples"],
+];
+export const UNIDADES: Array<[TipoUnidade, string]> = [
+  ["", "Matriz e filiais"],
+  ["matriz", "Somente matriz"],
+  ["filial", "Somente filiais"],
+];
+export const FAIXAS_SCORE: Array<[FaixaScore, string]> = [
+  ["", "Qualquer pontuação"],
+  ["excelente", "Excelente (80 a 100)"],
+  ["boa", "Boa (60 a 79)"],
+  ["regular", "Regular (40 a 59)"],
+  ["fraca", "Fraca (abaixo de 40)"],
+];
+export const NATUREZAS: Array<[NaturezaFiltro, string]> = [
+  ["", "Empresas PJ (LTDA, S/A, SLU...)"],
+  ["todos", "PJ + Empresário Individual (2135)"],
+  ["ei", "Somente Empresário Individual (2135)"],
 ];
 export const PORTES: Array<[number, string]> = [
-  [1, "Microempresa"],
-  [2, "Pequeno porte"],
-  [3, "Médio ou grande porte"],
+  [1, "Microempresa (ME)"],
+  [2, "Empresa de Pequeno Porte (EPP)"],
+  [3, "Demais (médio / grande porte)"],
   [0, "Porte não informado"],
 ];
 export const SINAIS: Array<[campo: "site" | "cardapio" | "reputacao" | "semSancao" | "semContador" | "ei", nome: string, dica: string]> = [
@@ -55,7 +79,7 @@ export function CamposDeFiltro({ c, mudar, achados, cnae, categorias, tipos }: P
     <>
       {tipos.length > 0 && <Tipos c={c} mudar={mudar} achados={achados} cnae={cnae} categorias={categorias} tipos={tipos} />}
       <fieldset className="grupo">
-        <legend>Setores (CNAE)</legend>
+        <legend>Atividade (CNAE — seção, divisão ou subclasse)</legend>
         {c.setores.length > 0 && (
           <div className="fichas">
             {c.setores.map((s) => (
@@ -67,7 +91,7 @@ export function CamposDeFiltro({ c, mudar, achados, cnae, categorias, tipos }: P
           rotulo={c.setores.length ? "Somar outro setor" : "Escolher setor"}
           valor=""
           opcoes={setores}
-          dica="Ex.: restaurante, 5611, oficina"
+          dica="Ex.: seção I, 56, 5611, restaurante, oficina"
           aoEscolher={(v) => mudar({ setores: [...new Set([...c.setores, v])], todos: false })}
         />
       </fieldset>
@@ -92,7 +116,7 @@ export function CamposDeFiltro({ c, mudar, achados, cnae, categorias, tipos }: P
         </select>
       </label>
       <fieldset className="grupo">
-        <legend>Porte</legend>
+        <legend>Classificação da empresa — Porte</legend>
         {PORTES.map(([v, nome]) => (
           <label key={v} className="marcar">
             <input
@@ -104,6 +128,53 @@ export function CamposDeFiltro({ c, mudar, achados, cnae, categorias, tipos }: P
           </label>
         ))}
       </fieldset>
+      <label className="grupo">
+        Regime tributário (Simples Nacional)
+        <select className="campo" value={c.simples} onChange={(e) => mudar({ simples: e.target.value as RegimeSimples })}>
+          {REGIMES.map(([v, nome]) => (
+            <option key={v} value={v}>
+              {nome}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="grupo">
+        Natureza jurídica
+        <select
+          className="campo"
+          value={c.natureza}
+          onChange={(e) => {
+            const nat = e.target.value as NaturezaFiltro;
+            mudar({ natureza: nat, ei: nat === "todos" || nat === "ei" });
+          }}
+        >
+          {NATUREZAS.map(([v, nome]) => (
+            <option key={v} value={v}>
+              {nome}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="grupo">
+        Tipo de unidade
+        <select className="campo" value={c.unidade} onChange={(e) => mudar({ unidade: e.target.value as TipoUnidade })}>
+          {UNIDADES.map(([v, nome]) => (
+            <option key={v} value={v}>
+              {nome}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="grupo">
+        Faixa de pontuação do lead
+        <select className="campo" value={c.faixaNota} onChange={(e) => mudar({ faixaNota: e.target.value as FaixaScore })}>
+          {FAIXAS_SCORE.map(([v, nome]) => (
+            <option key={v} value={v}>
+              {nome}
+            </option>
+          ))}
+        </select>
+      </label>
       <fieldset className="grupo">
         <legend>Sinais</legend>
         {SINAIS.map(([campo, nome, dica]) => (

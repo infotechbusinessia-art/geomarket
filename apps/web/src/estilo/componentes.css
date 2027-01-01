@@ -812,3 +812,36 @@ body:has(.barra-acao) {
   line-height: 1;
 }
 /* Carrinho, compras e créditos */
+
+.estrelas {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.92rem;
+}
+.estrelas-compacto {
+  gap: 4px;
+  font-size: 0.82rem;
+}
+.estrelas-icones {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+.estrelas-nota {
+  color: #92400e;
+  font-variant-numeric: tabular-nums;
+}
+.precisao-geo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.perfil-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}

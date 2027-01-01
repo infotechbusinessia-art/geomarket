@@ -591,16 +591,23 @@ function faixaDeLinhas(foco: EmFoco | null): [number, number] {
 }
 
 function filtroDoPonto(c: Consulta, subs: Uint8Array, ano: number): (p: PropsDoPonto) => boolean {
-  const desde = { "": 0, "1m": ano, "3m": ano, "12m": ano - 1, "1a5": ano - 5, "5mais": 0 }[c.idade];
+  const desde: Record<Consulta["idade"], number> = {
+    "": 0, "1m": ano, "3m": ano, "12m": ano - 1, "1a3": ano - 3, "3a5": ano - 5, "5a10": ano - 10, "10mais": 0, "1a5": ano - 5, "5mais": 0,
+  };
+  const ate: Record<Consulta["idade"], number> = {
+    "": 9999, "1m": 9999, "3m": 9999, "12m": 9999, "1a3": ano - 1, "3a5": ano - 3, "5a10": ano - 5, "10mais": ano - 10, "1a5": ano - 1, "5mais": ano - 5,
+  };
   const contato = { "": 0, algum: B.telefone | 2, telefone: 1, celular: 1, email: 2 }[c.contato];
+  const minA = desde[c.idade] ?? 0;
+  const maxA = ate[c.idade] ?? 9999;
   return (p) =>
     Boolean(subs[p.s]) &&
     (!contato || Boolean(p.f & contato)) &&
     (!c.porte.length || c.porte.includes(p.p)) &&
     (!c.site || Boolean(p.f & 4)) &&
     (!c.reputacao || p.f >> 3 > 0) &&
-    p.a >= desde &&
-    (c.idade !== "5mais" || p.a <= ano - 5);
+    p.a >= minA &&
+    p.a <= maxA;
 }
 
 /** Junta bolhas que ficariam uma em cima da outra. A maior dá o nome. */

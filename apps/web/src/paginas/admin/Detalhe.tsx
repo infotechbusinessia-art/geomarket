@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Icone } from "../../componentes/Icone";
-import { avisar, Carregando, Dados, Etiqueta, Falha, SituacaoFrente } from "../../componentes/ui";
+import { avisar, Carregando, Dados, Estrelas, Etiqueta, Falha, PrecisaoGeo, SituacaoFrente } from "../../componentes/ui";
 import { api, mensagemDe } from "../../lib/api";
 import { capitalizar, dataHora, numero, PORTES, reais } from "../../lib/formato";
 import { useRecurso } from "../../lib/recurso";
@@ -37,6 +37,7 @@ type Ficha = Omit<EmpresaResumida, "subtipo"> & {
     permitidos: Array<{ id: number; nome: string }>;
   };
   frentes: Frente[];
+  geo?: { lat: number; lon: number; nivel: number; precisao: string; fonte: string; atualizado_em: number } | null;
   pedido: { em: number; atendido_em: number | null } | null;
 };
 
@@ -60,6 +61,17 @@ export function Detalhe({ cnpj, aoCorrigir }: { cnpj: string; aoCorrigir: () => 
         <p className="apagado">
           {e.atividade ?? "Atividade não informada"} · CNAE {e.cnae} · base {e.base}
         </p>
+        <div className="perfil-badges">
+          {e.nota != null && (
+            <Estrelas
+              nota={e.nota}
+              avaliacoes={e.avaliacoes}
+              fonte={e.frentes.find((x) => x.frente === "D")?.fonte}
+              url={e.frentes.find((x) => x.frente === "D")?.endereco}
+            />
+          )}
+          {e.geo && <PrecisaoGeo nivel={e.geo.nivel} fonte={e.geo.fonte} />}
+        </div>
       </header>
 
       <TipoDeNegocio

@@ -35,15 +35,29 @@ export function mesDaBase(versao: string): number {
 export function testeDeLinha(c: Consulta, alvo: Alvo, hoje: number): (s: Segmento, i: number) => boolean {
   const portes = c.porte.length ? new Set(c.porte) : null;
   const contato = { "": 0, algum: B.telefone | B.email, telefone: B.telefone, celular: B.celular, email: B.email }[c.contato];
+  const incluiEi = c.ei || c.natureza === "todos" || c.natureza === "ei";
   return (s, i) => {
     if (!alvo.subs[s.s[i]!]) return false;
     if (alvo.tipos && !(s.t && alvo.tipos[s.t[i]!])) return false;
     const a = s.a[i]!;
     const b = s.b[i]!;
     const e = s.e[i]!;
-    if (!c.ei && a & A.pessoaNatural) return false;
+    const ehPn = Boolean(a & A.pessoaNatural);
+    if (!incluiEi && ehPn) return false;
+    if (c.natureza === "ei" && !ehPn) return false;
     if (contato && !(b & contato)) return false;
     if (portes && !portes.has(a & A.porte)) return false;
+    if (c.simples === "sim" && !(a & A.simples)) return false;
+    if (c.simples === "nao" && a & A.simples) return false;
+    if (c.unidade === "matriz" && !(a & A.matriz)) return false;
+    if (c.unidade === "filial" && a & A.matriz) return false;
+    if (c.faixaNota) {
+      const sc = s.score[i]!;
+      if (c.faixaNota === "excelente" && sc < 80) return false;
+      if (c.faixaNota === "boa" && (sc < 60 || sc >= 80)) return false;
+      if (c.faixaNota === "regular" && (sc < 40 || sc >= 60)) return false;
+      if (c.faixaNota === "fraca" && sc >= 40) return false;
+    }
     if (c.site && !(b & B.site)) return false;
     if (c.reputacao && !(e & E.nota)) return false;
     if (c.semSancao && e & (E.sancao | E.divida)) return false;
@@ -53,7 +67,11 @@ export function testeDeLinha(c: Consulta, alvo: Alvo, hoje: number): (s: Segment
       const meses = hoje - s.ab[i]!;
       if (c.idade === "1m" && meses > 1) return false;
       if (c.idade === "3m" && meses > 3) return false;
-      if (c.idade === "12m" && meses > 12) return false;
+      if (c.idade === "12m" && meses >= 12) return false;
+      if (c.idade === "1a3" && (meses < 12 || meses >= 36)) return false;
+      if (c.idade === "3a5" && (meses < 36 || meses >= 60)) return false;
+      if (c.idade === "5a10" && (meses < 60 || meses >= 120)) return false;
+      if (c.idade === "10mais" && meses < 120) return false;
       if (c.idade === "1a5" && (meses <= 12 || meses > 60)) return false;
       if (c.idade === "5mais" && meses <= 60) return false;
     }

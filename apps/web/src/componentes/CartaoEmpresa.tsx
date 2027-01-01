@@ -1,7 +1,7 @@
 import { A, B, E, type Segmento } from "@infotech/core";
 import { memo } from "react";
 import { Icone, type NomeIcone } from "./Icone";
-import { Pontuacao } from "./ui";
+import { Pontuacao, PrecisaoGeo } from "./ui";
 
 /** O que o arquivo público, anônimo, diz de uma empresa. Também aparece no perfil. */
 export function sinaisDe(s: Segmento, i: number): Array<{ icone: NomeIcone; nome: string; tom: "certo" | "atencao" }> {
@@ -15,7 +15,9 @@ export function sinaisDe(s: Segmento, i: number): Array<{ icone: NomeIcone; nome
   por(b & B.email, "email", b & B.emailContador ? "E-mail pode ser do contador" : "E-mail", b & B.emailContador ? "atencao" : "certo");
   por(b & B.site, "site", "Site no ar");
   por(e & E.cardapio, "cardapio", "Cardápio");
-  por(e & E.nota, "estrela", "Nota de clientes");
+  const faixaNota = e & E.nota;
+  const ROTULO_NOTA = ["", "Nota ≤ 2,5", "Nota 2,5–3,4", "Nota 3,5–3,9", "Nota 4,0–4,4", "Nota 4,5+"];
+  por(faixaNota, "estrela", ROTULO_NOTA[faixaNota] ?? "Nota de clientes");
   por(e & (E.sancao | E.divida), "alerta", e & E.sancao ? "Sanção pública" : "Dívida ativa", "atencao");
   return sinais;
 }
@@ -83,7 +85,7 @@ export const CartaoEmpresa = memo(function CartaoEmpresa({
             </button>
           </h3>
           <p>{detalhe}</p>
-          <p className="apagado">{lugar}</p>
+          <p className="apagado">{lugar} · <PrecisaoGeo nivel={seg.a[i]! >> 5} pn={pn} /></p>
         </div>
         <Pontuacao n={seg.score[i]!} />
         <ul className={sinais.length + (marca ? 1 : 0) > 4 ? "sinais sinais-muitos" : "sinais"}>

@@ -49,15 +49,52 @@ const APELIDOS: Array<[setor: string, nomes: string]> = [
 export type OpcaoSetor = { codigo: string; nome: string; apelidos: string };
 
 /** Divisões e subclasses da base, na ordem da classificação: cada divisão e depois as subclasses dela. */
+
+/** 21 seções oficiais da CNAE 2.0 (IBGE), com intervalo de divisões (2 dígitos). */
+export const SECOES_CNAE: ReadonlyArray<{ codigo: string; nome: string; ini: number; fim: number }> = [
+  { codigo: "A", nome: "Seção A — Agricultura, pecuária, produção florestal, pesca e aquicultura", ini: 1, fim: 3 },
+  { codigo: "B", nome: "Seção B — Indústrias extrativas", ini: 5, fim: 9 },
+  { codigo: "C", nome: "Seção C — Indústrias de transformação", ini: 10, fim: 33 },
+  { codigo: "D", nome: "Seção D — Eletricidade e gás", ini: 35, fim: 35 },
+  { codigo: "E", nome: "Seção E — Água, esgoto, atividades de gestão de resíduos", ini: 36, fim: 39 },
+  { codigo: "F", nome: "Seção F — Construção", ini: 41, fim: 43 },
+  { codigo: "G", nome: "Seção G — Comércio; reparação de veículos automotores e motocicletas", ini: 45, fim: 47 },
+  { codigo: "H", nome: "Seção H — Transporte, armazenagem e correio", ini: 49, fim: 53 },
+  { codigo: "I", nome: "Seção I — Alojamento e alimentação", ini: 55, fim: 56 },
+  { codigo: "J", nome: "Seção J — Informação e comunicação", ini: 58, fim: 63 },
+  { codigo: "K", nome: "Seção K — Atividades financeiras, de seguros e serviços relacionados", ini: 64, fim: 66 },
+  { codigo: "L", nome: "Seção L — Atividades imobiliárias", ini: 68, fim: 68 },
+  { codigo: "M", nome: "Seção M — Atividades profissionais, científicas e técnicas", ini: 69, fim: 75 },
+  { codigo: "N", nome: "Seção N — Atividades administrativas e serviços complementares", ini: 77, fim: 82 },
+  { codigo: "O", nome: "Seção O — Administração pública, defesa e seguridade social", ini: 84, fim: 84 },
+  { codigo: "P", nome: "Seção P — Educação", ini: 85, fim: 85 },
+  { codigo: "Q", nome: "Seção Q — Saúde humana e serviços sociais", ini: 86, fim: 88 },
+  { codigo: "R", nome: "Seção R — Artes, cultura, esporte e recreação", ini: 90, fim: 93 },
+  { codigo: "S", nome: "Seção S — Outras atividades de serviços", ini: 94, fim: 96 },
+  { codigo: "T", nome: "Seção T — Serviços domésticos", ini: 97, fim: 97 },
+  { codigo: "U", nome: "Seção U — Organismos internacionais", ini: 99, fim: 99 },
+];
+
+export function divisoesDaSecao(codigo: string): string[] {
+  const s = SECOES_CNAE.find((x) => x.codigo === codigo.toUpperCase());
+  if (!s) return [];
+  const out: string[] = [];
+  for (let d = s.ini; d <= s.fim; d++) out.push(String(d).padStart(2, "0"));
+  return out;
+}
+
 export function opcoesDeSetor(c: Cnae): OpcaoSetor[] {
   const apelidos = new Map(APELIDOS);
   const nomes = new Map([...Object.entries(c.divisoes), ...c.subs]);
-  return [...nomes]
+  const secoes: OpcaoSetor[] = SECOES_CNAE.map((s) => ({ codigo: s.codigo, nome: s.nome, apelidos: `secao ${s.codigo.toLowerCase()}` }));
+  const resto = [...nomes]
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([codigo, nome]) => ({ codigo, nome, apelidos: apelidos.get(codigo) ?? "" }));
+  return [...secoes, ...resto];
 }
 
 export function nomeDoSetor(c: Cnae, codigo: string): string | null {
+  if (codigo.length === 1) return SECOES_CNAE.find((s) => s.codigo === codigo.toUpperCase())?.nome ?? null;
   return (codigo.length === 2 ? c.divisoes[codigo] : c.subs.find(([x]) => x === codigo)?.[1]) ?? null;
 }
 
