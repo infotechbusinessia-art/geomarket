@@ -222,9 +222,12 @@ def ler_pagina(html: str, url: str, *, empresa: Any = None, rede: Rede | None = 
     st["ia_estado"], st["ia_motivo"] = "", ""
     a, doc, texto = cardapio.explorar(html, url, rede)
     cl = _subtipo.padrao()
-    cnae = str(getattr(empresa, "cnae", None) or "")
+    # Campos vazios chegam como NaN (float) do parquet, que é verdadeiro num teste "or".
+    texto_ou_none = lambda k: v if isinstance(v := getattr(empresa, k, None), str) and v else None  # noqa: E731
+    cnae_bruto = getattr(empresa, "cnae", None)
+    cnae = texto_ou_none("cnae") or (str(cnae_bruto) if isinstance(cnae_bruto, int) else "")
     diz = " ".join([doc.resumo, a.cozinha, *a.secoes])
-    nomes = {"fantasia": getattr(empresa, "fantasia", None) or None, "razao": getattr(empresa, "razao", None) or None}
+    nomes = {"fantasia": texto_ou_none("fantasia"), "razao": texto_ou_none("razao")}
     tipo = cl.classificar(cnae, site=diz, **nomes)
     duvida = tipo.confianca < _subtipo.MINIMO_FILTRO and bool(cl.permitidos(cnae))
     resposta, quem = {}, ""
@@ -291,7 +294,8 @@ def enriquecer_sites(
             break
         stats["vistos"] += 1
         cnpj = _limpo.limpar(row.cnpj)
-        site = str(getattr(row, "site", None) or "")
+        site_bruto = getattr(row, "site", None)
+        site = site_bruto if isinstance(site_bruto, str) else ""
         html, motivo = htmls.get(cnpj), "sem página para ler"
         if html:
             stats["html_reusado"] += 1

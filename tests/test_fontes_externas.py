@@ -362,3 +362,17 @@ def test_warc_e_html_ficam_so_na_memoria_e_resultado_segue_cifrado(tmp_path, mon
     for arq in enriq.rglob("*"):
         if arq.is_file():
             assert arq.suffix not in (".html", ".htm", ".warc", ".gz")
+
+
+@pytest.mark.parametrize("campo", ["fantasia", "razao", "cnae"])
+def test_frente_c_ignora_campos_vazios_nan(campo):
+    from types import SimpleNamespace
+
+    class IAVazia(_IAMuda):
+        def pedir_json(self, *a, **k):
+            return SimpleNamespace(estado="falhou", motivo="", dados={}, provedor="")
+
+    df = empresa(**{campo: float("nan")})
+    out, _ = c_ia.enriquecer_sites(df, {CNPJ: CHEIO}, limite=1, rede=RedeFalsa(CHEIO), ia=IAVazia(), plano_b=None)
+    assert len(out) == 1
+    assert json.loads(out.iloc[0]["extra"])["ficha"]["cardapio"]["tem"]
