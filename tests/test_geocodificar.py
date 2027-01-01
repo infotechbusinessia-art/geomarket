@@ -29,7 +29,7 @@ def test_selecionar_fila_respeita_prioridade_e_exclui_2135():
     fila = g.selecionar_fila(
         df,
         prioridade_cnpjs={"00000000000515"},
-        enriquecidos_cnpjs={"00000000000434"},
+        enriquecidos_cnpjs={"00000000000434": 1},
         limite=10,
     )
     assert list(fila["cnpj"]) == ["00000000000515", "00000000000434", "00000000000353"]

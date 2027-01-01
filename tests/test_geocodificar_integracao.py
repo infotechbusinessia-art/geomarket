@@ -190,7 +190,7 @@ def amb(tmp_path, monkeypatch):
     ]
     a.armazem.releases["dados-2026-11"] = gravar_base(dados)
     a.armazem.releases["enriquecimento"] = {
-        "atual.parquet.aes": parquet(esquema.normalizar(pd.DataFrame([{"cnpj": dados[1]["cnpj"], "site": None, "sancao": False, "divida": False,
+        "atual.parquet.aes": parquet(esquema.normalizar(pd.DataFrame([{"cnpj": dados[1]["cnpj"], "site": "https://empresa.exemplo.test", "sancao": False, "divida": False,
                                       "nota_faixa": 0, "redes": False, "cardapio": False, "extra": None}])), "enriquecimento/atual.parquet")
     }
     for k, v in {
@@ -422,7 +422,7 @@ def test_fila_em_blocos_igual_a_selecao_completa(amb, tmp_path):
         (tmp_path / nome).write_bytes(corpo)
     completo = de_privado.ler_uf(tmp_path / "privado-AC.bin", tmp_path / "privado-AC.indice",
                                  versao="2026-11", uf="AC", chave=CHAVE)
-    enriq = {empresa(2)["cnpj"]}
+    enriq = {empresa(2)["cnpj"]: 2}
     esperada = g.selecionar_fila(completo, enriquecidos_cnpjs=enriq, limite=20)
     fila = g.ler_fila_cifrada(tmp_path / "privado-AC.bin", tmp_path / "privado-AC.indice", versao="2026-11",
                               uf="AC", chave=CHAVE, limite=20, enriquecidos=enriq, feitos=set())
@@ -460,3 +460,108 @@ def test_workflow_passa_o_mesmo_ambiente_do_enriquecimento():
         assert linha in [x.strip() for x in geo], nome
     assert any(x.strip() == "environment: geocodificar" for x in geo)
     assert any('cron: "17 3,9,15,21 * * *"' in x for x in geo)
+
+
+def enriquecimento(i: int, extra: dict | None = None, **k) -> dict:
+    return {
+        "cnpj": empresa(i)["cnpj"], "site": None, "sancao": False, "divida": False,
+        "nota_faixa": 0, "redes": False, "cardapio": False,
+        "extra": json.dumps(extra) if extra is not None else None,
+    } | k
+
+
+SITE = "https://empresa.exemplo.test"
+FICHA_COMPLETA = {
+    "ficha": {
+        "v": 2,
+        "cardapio": {"tem": True, "url": None, "tipo": "html", "qtd": 1, "itens": [{"n": "Pizza"}]},
+        "resumo": "Pizzaria com forno a lenha e salão.",
+        "sinais": {"whatsapp": True},
+    }
+}
+FICHA_VAZIA = {"ficha": {"v": 2, "cardapio": {"tem": False, "url": None, "tipo": None, "qtd": 0, "itens": []}}}
+
+
+def cenario_qualidade():
+    # Entrada propositalmente fora da ordem esperada.
+    empresas = [
+        empresa(10, score="100", nivel="2"),  # qualidade 0 -> grupo 3
+        empresa(9, score="20"),               # qualidade 0 -> grupo 2
+        empresa(8, score="20"),               # qualidade 2, empate com a 5 e a 6
+        empresa(7, score="0", pn="1"),        # 2135 -> fora
+        empresa(6, score="20"),               # qualidade 2
+        empresa(5, score="20"),               # qualidade 2
+        empresa(4, score="60"),               # qualidade 2
+        empresa(3, score="100"),              # qualidade 0 -> grupo 2
+        empresa(2, score="90"),               # qualidade 1
+        empresa(1, score="1"),                # qualidade 8
+        empresa(11, score="0"),               # prioridade em selecionar_fila
+    ]
+    linhas = [
+        enriquecimento(10, FICHA_VAZIA),
+        enriquecimento(9, {"subtipo": {"id": 1, "c": 90, "o": "nome"}, "alerta": "sem resposta"}),
+        enriquecimento(8, {"nota": 4.2}, nota_faixa=6),
+        enriquecimento(7, FICHA_COMPLETA, site=SITE),
+        enriquecimento(6, site=SITE),
+        enriquecimento(5, site=SITE),
+        enriquecimento(4, site=SITE),
+        enriquecimento(3),
+        enriquecimento(2, redes=True),
+        enriquecimento(1, {**FICHA_COMPLETA, "nota": 4.7}, site=SITE, cardapio=True, nota_faixa=7),
+    ]
+    esperado = [empresa(i)["cnpj"] for i in (1, 4, 5, 6, 8, 2, 3, 9, 10)]
+    return empresas, esquema.normalizar(pd.DataFrame(linhas)), esperado
+
+
+def test_calcular_qualidade_conta_achados_reais():
+    _, dados, _ = cenario_qualidade()
+    q = g.calcular_qualidade(dados)
+    c = lambda i: empresa(i)["cnpj"]
+    assert q == {c(1): 8, c(2): 1, c(4): 2, c(5): 2, c(6): 2, c(7): 6, c(8): 2}
+    assert g.calcular_qualidade(None) == {}
+    assert g.calcular_qualidade(esquema.vazio()) == {}
+
+    outros = pd.DataFrame([
+        enriquecimento(20, sancao=True),
+        enriquecimento(21, {"resumo": "Loja de roupas no centro da cidade."}),
+        enriquecimento(22, cardapio=pd.NA, redes=pd.NA, nota_faixa=float("nan"), site=float("nan")),
+        enriquecimento(23, {"cardapio": "mencionado"}),
+    ])
+    assert g.calcular_qualidade(outros) == {c(20): 1, c(21): 1}
+
+
+@pytest.mark.parametrize("limite", [20, 3])
+def test_filas_priorizam_qualidade_depois_score_e_cnpj(amb, tmp_path, limite):
+    empresas, dados, esperado = cenario_qualidade()
+    for nome, corpo in gravar_base(empresas).items():
+        (tmp_path / nome).write_bytes(corpo)
+    qualidade = g.calcular_qualidade(dados)
+    qualidade[empresa(3)["cnpj"]] = 0  # presença explícita com zero também cai nos grupos finais
+
+    completo = de_privado.ler_uf(tmp_path / "privado-AC.bin", tmp_path / "privado-AC.indice",
+                                 versao="2026-11", uf="AC", chave=CHAVE)
+    # A empresa 11, sem prioridade, fica no fim do grupo 2.
+    completo_esperado = esperado[:-1] + [empresa(11)["cnpj"], esperado[-1]]
+
+    fluxo = g.ler_fila_cifrada(tmp_path / "privado-AC.bin", tmp_path / "privado-AC.indice", versao="2026-11",
+                               uf="AC", chave=CHAVE, limite=limite, enriquecidos=qualidade, feitos=set())
+    assert list(fluxo["cnpj"]) == completo_esperado[:limite]
+
+    comum = g.selecionar_fila(completo, enriquecidos_cnpjs=qualidade, limite=limite)
+    assert list(comum["cnpj"]) == completo_esperado[:limite]
+
+    prio = g.selecionar_fila(completo, prioridade_cnpjs={empresa(11)["cnpj"]},
+                             enriquecidos_cnpjs=qualidade, limite=limite)
+    assert list(prio["cnpj"]) == ([empresa(11)["cnpj"]] + esperado)[:limite]
+
+
+def test_main_consulta_na_ordem_de_qualidade_e_score(amb, capsys):
+    empresas, dados, esperado = cenario_qualidade()
+    amb.armazem.releases["dados-2026-11"] = gravar_base(empresas)
+    amb.armazem.releases["enriquecimento"]["atual.parquet.aes"] = parquet(dados, "enriquecimento/atual.parquet")
+    assert g.main(["--uf", "AC", "--limite", "20"]) == 0
+    ordem = [int(q["street"].split()[-1]) for q in amb.consultas]
+    assert ordem == [1, 4, 5, 6, 8, 2, 3, 9, 11, 10]
+    saida = capsys.readouterr()
+    for cnpj in esperado:
+        assert cnpj not in saida.out + saida.err

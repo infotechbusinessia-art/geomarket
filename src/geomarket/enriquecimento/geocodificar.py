@@ -10,6 +10,9 @@ Regras da política do Nominatim (https://operations.osmfoundation.org/policies/
   - Natureza 2135 (empresário individual / pn=True): nunca envia logradouro/número ao Nominatim
     (somente CEP ou bairro + município) e precisão máxima gravada é bairro (nivel >= 4).
   - Logs públicos: imprime somente contadores (processados, melhorados, erros, erro_429).
+
+Ordem da fila: empresas prioritárias primeiro; depois, maior qualidade do enriquecimento (calcular_qualidade),
+maior score do lead e, por fim, CNPJ. Empresas sem achado de enriquecimento ficam nos grupos 2 e 3.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from geomarket.fontes import UFS
 
 from . import de_privado
 from .deposito import Deposito, ETIQUETA
+from .esquema import COLUNAS as COLUNAS_ENRIQUECIMENTO, _cardapio_falso, _como_dict_extra
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 CONTATO_EMAIL = "infotech.business.ia@gmail.com"
@@ -305,18 +309,104 @@ def consultar_nominatim(
     }, None
 
 
+def _tem(v: Any) -> bool:
+    """Verdadeiro só para um achado com conteúdo; trata NaN e pd.NA como ausentes."""
+    if v is None:
+        return False
+    if isinstance(v, str):
+        return bool(v.strip()) and v.strip().lower() not in ("nan", "none", "null")
+    if isinstance(v, dict):
+        return any(_tem(x) for x in v.values())
+    if isinstance(v, (list, tuple)):
+        return any(_tem(x) for x in v)
+    try:
+        if pd.isna(v):
+            return False
+    except (TypeError, ValueError):
+        return False
+    if isinstance(v, (bool, int, float)) or type(v).__module__ == "numpy":
+        return bool(v)
+    return False
+
+
+_CONTATOS = ("instagram", "facebook", "tiktok", "youtube", "linkedin", "twitter", "x", "link_bio",
+             "whatsapp", "telefone", "email", "phone", "nome_osm")
+
+
+def calcular_qualidade(atual: pd.DataFrame | None) -> dict[str, int]:
+    """Qualidade do enriquecimento por CNPJ, a partir de Deposito.atual(). Só entram empresas com pontos > 0.
+
+    Cada frente conta apenas achados reais; conferência sem achado, erro, alerta e subtipo não pontuam.
+      - A: 1 ponto se há registro encontrado nas listas públicas (sanção ou dívida ativa).
+      - B: 2 pontos por site encontrado e 1 por sinais de contato/redes (uma vez).
+      - C: 2 pontos por cardápio ou produtos e 1 por outro conteúdo extraído do site.
+      - D: 2 pontos por avaliação de reputação encontrada.
+    Máximo: 9 pontos.
+    """
+    if atual is None or atual.empty:
+        return {}
+    out: dict[str, int] = {}
+    dados = atual.reindex(columns=COLUNAS_ENRIQUECIMENTO)
+    for cnpj, site, sancao, divida, nota_faixa, redes, cardapio, extra in dados.itertuples(index=False, name=None):
+        empresa = str(cnpj)
+        if not _CNPJ_DIRETO.fullmatch(empresa):
+            empresa = _cnpj.limpar(cnpj)
+        if not empresa:
+            continue
+        x = _como_dict_extra(extra)
+        ficha = x.get("ficha") if isinstance(x.get("ficha"), dict) else {}
+        menu = ficha.get("cardapio") if isinstance(ficha.get("cardapio"), dict) else {}
+        sinais = ficha.get("sinais") if isinstance(ficha.get("sinais"), dict) else {}
+        q = 0
+        if _tem(sancao) or _tem(divida):
+            q += 1
+        if isinstance(site, str) and _tem(site):
+            q += 2
+        if (_tem(redes) or any(_tem(x.get(k)) for k in _CONTATOS)
+                or any(_tem(sinais.get(k)) for k in ("whatsapp", "delivery"))):
+            q += 1
+        legado = isinstance(x.get("cardapio"), str) and _tem(x.get("cardapio")) and (
+            "ficha" in x or not _cardapio_falso(x))
+        if _tem(cardapio) or _tem(menu.get("tem")) or _tem(menu.get("itens")) or _tem(x.get("produtos")) or legado:
+            q += 2
+        if any(_tem(x.get(k)) for k in ("cozinha", "cuisine", "resumo", "horario", "opening_hours", "preco")) or any(
+            _tem(ficha.get(k)) for k in ("resumo", "diferenciais", "preco")
+        ):
+            q += 1
+        nota = None
+        for v in (x.get("nota"), x.get("nota_ra"), nota_faixa):
+            if isinstance(v, bool) or not _tem(v):
+                continue
+            try:
+                n = float(v)
+            except (TypeError, ValueError):
+                continue
+            if n > 0 and n != float("inf"):
+                nota = n
+                break
+        if nota is not None:
+            q += 2
+        if q > 0:
+            out[empresa] = max(q, out.get(empresa, 0))
+    return out
+
+
 def selecionar_fila(
     df: pd.DataFrame,
     *,
     prioridade_cnpjs: set[str] | None = None,
-    enriquecidos_cnpjs: set[str] | None = None,
+    enriquecidos_cnpjs: dict[str, int] | None = None,
     ja_melhorados: set[str] | None = None,
     limite: int = LIMITE_PADRAO,
 ) -> pd.DataFrame:
     """Seleciona empresas elegíveis em ordem de prioridade:
-    1. Compradas / mais buscadas / pedidas pelo admin
-    2. Já enriquecidas pelas frentes A-D
-    3. Demais vendáveis com precisão >= 3 (CEP/bairro/município) ou 0, por maior score.
+    0. Compradas / mais buscadas / pedidas pelo admin
+    1. Enriquecidas pelas frentes A-D, com qualidade > 0, da maior para a menor qualidade
+    2. Demais vendáveis (ou com qualidade 0) com precisão >= 3 (CEP/bairro/município) ou 0
+    3. Demais vendáveis (ou com qualidade 0) já localizadas na rua (precisão 2)
+
+    Dentro de cada grupo: maior qualidade do enriquecimento, depois maior score do lead, depois CNPJ.
+    enriquecidos_cnpjs mapeia CNPJ -> qualidade (calcular_qualidade).
 
     Regra de privacidade: natureza 2135 (pn=True) nunca entra na fila de geocodificação exata.
     """
@@ -324,7 +414,7 @@ def selecionar_fila(
         return df.iloc[0:0].copy()
     lim = max(1, min(LIMITE_MAX, int(limite)))
     prio = prioridade_cnpjs or set()
-    enriq = enriquecidos_cnpjs or set()
+    enriq = enriquecidos_cnpjs or {}
     feitos = ja_melhorados or set()
 
     work = df.copy()
@@ -346,14 +436,15 @@ def selecionar_fila(
     def _tier(row_cnpj: str, niv: int) -> int:
         if row_cnpj in prio:
             return 0
-        if row_cnpj in enriq:
+        if enriq.get(row_cnpj, 0) > 0:
             return 1
         return 2 if (niv == 0 or niv >= 3) else 3
 
     work["_tier"] = [_tier(c, n) for c, n in zip(work["cnpj"], work["_nivel"])]
     work["_score"] = pd.to_numeric(work.get("score", 0), errors="coerce").fillna(0).astype(int)
-    work = work.sort_values(["_tier", "_score", "cnpj"], ascending=[True, False, True])
-    return work.head(lim).drop(columns=["_tier", "_score", "_nivel"])
+    work["_qualidade"] = [max(0, int(enriq.get(c, 0))) for c in work["cnpj"]]
+    work = work.sort_values(["_tier", "_qualidade", "_score", "cnpj"], ascending=[True, False, False, True])
+    return work.head(lim).drop(columns=["_tier", "_qualidade", "_score", "_nivel"])
 
 
 def geocodificar_lote(
@@ -748,7 +839,7 @@ class _Candidato:
 
     __slots__ = ("ordem", "dados")
 
-    def __init__(self, ordem: tuple[int, int, str], dados: tuple):
+    def __init__(self, ordem: tuple[int, int, int, str], dados: tuple):
         self.ordem = ordem
         self.dados = dados
 
@@ -764,13 +855,15 @@ def ler_fila_cifrada(
     uf: str,
     chave: bytes,
     limite: int,
-    enriquecidos: set[str],
+    enriquecidos: dict[str, int],
     feitos: set[str],
 ) -> pd.DataFrame:
     """Lê privado-UF bloco a bloco e guarda só as melhores empresas da fila.
 
     SP tem quase 5 milhões de empresas: carregar tudo em memória de uma vez derruba o runner.
     As colunas e a chave são as mesmas de de_privado.ler_uf.
+    Mesma ordem de selecionar_fila: grupo, maior qualidade do enriquecimento, maior score do lead e CNPJ.
+    enriquecidos mapeia CNPJ -> qualidade; qualidade 0 fica nos grupos 2 e 3.
     """
     import numpy as np
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -804,8 +897,9 @@ def ler_fila_cifrada(
                 if not empresa or empresa in feitos:
                     continue
                 score = int(c[26] or 0)
-                tier = 1 if empresa in enriquecidos else (2 if nivel == 0 or nivel >= 3 else 3)
-                ordem = (tier, -score, empresa)
+                qualidade = max(0, int(enriquecidos.get(empresa, 0)))
+                tier = 1 if qualidade > 0 else (2 if nivel == 0 or nivel >= 3 else 3)
+                ordem = (tier, -qualidade, -score, empresa)
                 if len(heap) < lim:
                     heapq.heappush(heap, _Candidato(ordem, tuple(c)))
                 elif ordem < heap[0].ordem:
@@ -815,7 +909,7 @@ def ler_fila_cifrada(
         c = cand.dados
         mun = int(c[11] or 0)
         rows.append({
-            "cnpj": cand.ordem[2],
+            "cnpj": cand.ordem[-1],
             "uf": uf,
             "pn": c[10] == "1",
             "municipio": mun,
@@ -848,6 +942,7 @@ def _publicar_na_api(dep: Deposito, estado: dict[str, Any], resumo: dict[str, An
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Geocodifica um lote, priorizando maior qualidade do enriquecimento e, depois, maior score do lead."""
     ap = argparse.ArgumentParser(description="Geocodificação lenta via OSM Nominatim (<= 1 req/s)")
     ap.add_argument("--uf", default="", help="UF de 2 letras; vazio usa rodízio diário")
     ap.add_argument("--limite", type=int, default=int(os.environ.get("NOMINATIM_LIMITE", LIMITE_PADRAO)))
@@ -870,7 +965,7 @@ def main(argv: list[str] | None = None) -> int:
     chave = de_privado.chave_de_env()
 
     dep: Deposito | None = None
-    enriq_cnpjs: set[str] = set()
+    enriq_cnpjs: dict[str, int] = {}
     if args.privado_dir:
         pdir = Path(args.privado_dir)
         estado = estado_vazio()
@@ -878,7 +973,7 @@ def main(argv: list[str] | None = None) -> int:
         geo_antigo = geo_vazio()
         fila = ler_fila_cifrada(
             pdir / f"privado-{uf}.bin", pdir / f"privado-{uf}.indice",
-            versao=args.versao, uf=uf, chave=chave, limite=args.limite, enriquecidos=set(), feitos=set(),
+            versao=args.versao, uf=uf, chave=chave, limite=args.limite, enriquecidos={}, feitos=set(),
         )
     else:
         if not repo_dados or not token_dados:
@@ -916,8 +1011,7 @@ def main(argv: list[str] | None = None) -> int:
         cache_df = _ler_parquet_cifrado(dep, CACHE_ARQUIVO, "nominatim/cache")
         geo_antigo = _ler_parquet_cifrado(dep, GEO_ATUAL_ARQUIVO, "nominatim/geo")
         atual_df = dep.atual()
-        if atual_df is not None and not atual_df.empty:
-            enriq_cnpjs = set(atual_df["cnpj"].astype(str))
+        enriq_cnpjs = calcular_qualidade(atual_df)
         del atual_df
 
         feitos = set(map(str, estado.get("empresas_feitas") or []))
