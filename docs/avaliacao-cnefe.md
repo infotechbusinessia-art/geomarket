@@ -1,0 +1,112 @@
+# Avaliação do CNEFE do IBGE para geocodificar em massa (teste no Acre)
+
+Data: 01/01/2027. Branch local `avaliar-cnefe`, sem deploy e sem push.
+Protótipo: `src/geomarket/enriquecimento/cnefe.py`; testes: `tests/test_cnefe.py` (6 testes, dados sintéticos, sem rede).
+
+## Conclusão principal
+
+A base vendável **já é geocodificada pelo CNEFE**. O pipeline (`src/geomarket/geo.py`, função `localizar`) cruza o
+endereço da Receita com o CNEFE 2022 desde a montagem da base `dados-2026-11`. Por isso o ganho de rodar o CNEFE de
+novo é pequeno e vem só de regras mais soltas e de uma diferença de rótulo (centro da rua).
+
+## Fonte, licença e campos
+
+- URL: `https://ftp.ibge.gov.br/Cadastro_Nacional_de_Enderecos_para_Fins_Estatisticos/Censo_Demografico_2022/Arquivos_CNEFE/CSV/UF/12_AC.zip`
+  (mesmo caminho já usado em `src/geomarket/fontes.py`). Dicionário: `.../CSV/Dicionario_CNEFE_Censo_2022.xls`.
+- Tamanho AC: zip 7,0 MB; CSV 65,3 MB; 410.524 registros (373.843 endereços únicos; um registro por espécie).
+- Licença: o diretório do IBGE diz "Todos os arquivos aqui disponíveis são públicos". Não há arquivo de licença
+  próprio; o Plano de Dados Abertos do IBGE trata os dados como abertos, com livre uso e, no máximo, exigência de
+  citar a fonte. Usar com crédito "Fonte: IBGE, CNEFE, Censo Demográfico 2022".
+- Campos usados: `COD_MUNICIPIO`, `COD_SETOR`, `CEP`, `DSC_LOCALIDADE` (bairro/localidade), `NOM_TIPO_SEGLOGR`,
+  `NOM_TITULO_SEGLOGR`, `NOM_SEGLOGR`, `NUM_ENDERECO` (e `LOTE`/`CASA` no complemento), `LATITUDE`, `LONGITUDE`,
+  `NV_GEO_COORD` (1 original, 2 modificada, 3 estimada, 4 face de quadra, 5 localidade, 6 setor). Só `NV_GEO_COORD <= 4`.
+- No AC: NV 1 = 390.966; 2 = 18.528; 3 = 869; 4 = 85; 5 = 41; 6 = 35. Todos têm coordenada. 131.074 registros sem número.
+- Existe também `Coordenadas_enderecos/` (AC 2,6 MB), mas sem logradouro/número/CEP, então não serve para casar endereço.
+
+## Método do protótipo
+
+Normalização reaproveitada de `geo.py` (acentos, abreviações, tipo e título do logradouro, número).
+Cascata: exato CEP+rua+número (1) > exato município+rua+número com endereço compacto (1) > número vizinho até 200
+no mesmo CEP (2) > número vizinho na mesma rua do município se compacta, ou no mesmo bairro (2) > grafia aproximada
+(Jaro-Winkler >= 0,95, candidato único) dentro do CEP (1 ou 2) > centro da rua no CEP ou no município (2) > centro do
+CEP pequeno (3) > centro do bairro (4) > município (5). Cada resultado guarda método e score.
+Resultado final = melhor nível entre o atual e o CNEFE (nunca piora).
+
+Natureza 2135: o pacote privado já vem sem logradouro, número e CEP; o protótipo também descarta esses campos e
+limita o nível a 4.
+
+## Acre: resultado
+
+32.778 empresas vendáveis: 23.257 PJ e 9.521 de natureza 2135.
+
+PJ, antes (nível atual) e depois (melhor entre atual e CNEFE):
+
+| nível | antes | depois, sem grafia aproximada | depois, com grafia aproximada |
+|---|---|---|---|
+| 1 endereço exato | 10.575 | 10.584 | 10.772 |
+| 2 rua | 5.582 | 7.145 | 7.332 |
+| 3 CEP | 2.221 | 820 | 773 |
+| 4 bairro | 2.918 | 2.759 | 2.466 |
+| 5 município | 1.961 | 1.949 | 1.914 |
+| níveis 1 ou 2 | 16.157 (69,5%) | 17.729 (76,2%) | 18.104 (77,8%) |
+
+Das 7.100 PJ hoje nos níveis 3 a 5:
+
+- 1.947 passam para 1 ou 2 com grafia aproximada (1.572 sem ela).
+- Dessas, 1.132 já tinham o mesmo ponto (menos de 20 m): eram centro da rua gravado como nível 3 e agora são
+  rotuladas como nível 2, igual ao "rua" do Nominatim. É mudança de rótulo, não de local.
+- Ganho real de local: cerca de 815 PJ. 316 estavam no nível 3 e mudam de ponto (número vizinho na mesma rua em
+  outro CEP, ou grafia aproximada); 499 estavam nos níveis 4 ou 5, sem coordenada gravada, e ganham ponto de rua ou endereço.
+- Sobram cerca de 5.150 PJ nos níveis 3 a 5. Boa parte é "SN" (2.711 das 7.100) ou endereço rural
+  (ramal, rodovia, estrada, seringal, colônia), que o CNEFE não resolve melhor.
+
+Natureza 2135: nenhuma melhora possível pelo CNEFE além do que já existe, e a saída fica limitada a bairro (nível 4 ou 5).
+
+## Precisão contra o Nominatim
+
+Referência: `geo-atual` (release privada `enriquecimento`), 163 empresas do AC geocodificadas pelo Nominatim
+(37 rooftop, 126 rua). 155 têm ponto do CNEFE no protótipo.
+
+| grupo | n | mediana | p90 |
+|---|---|---|---|
+| todos com os dois pontos | 155 | 461 m | 4.087 m |
+| CNEFE nível 2 (rua) | 94 | 288 m | 1.758 m |
+| CNEFE nível 3 (CEP) | 8 | 198 m | 4.659 m |
+| CNEFE nível 4 (bairro) | 53 | 1.169 m | 5.148 m |
+
+Por método, nível 2: número vizinho na rua 166 m (mediana, n=24); centro da rua no CEP 450 m (n=53); centro da rua no
+município 344 m (n=13).
+
+O Nominatim não é verdade absoluta aqui: em só 80 dos 155 casos o ponto do Nominatim cai na mesma rua da empresa
+(rua do ponto CNEFE mais próximo), contra 87 do CNEFE. 67 das 163 empresas do Nominatim são "SN".
+
+Conferência manual de 10 casos (amostra fixa; endereços ficaram só no ambiente local):
+
+- 4 casos em que os dois caem na mesma rua da empresa: 12 m, 12 m, 158 m e 461 m.
+- 3 casos de CNEFE nível 4 (bairro): 1.456 m, 4.087 m e 5.318 m; em 2 deles o Nominatim também caiu em outra rua.
+- 2 casos de CNEFE nível 3 (CEP): 23 m e 198 m, os dois com os dois pontos em outra rua.
+- 1 caso de nível 3 com ponto de CEP.
+- Leitura: quando o CNEFE acha a rua, fica perto; quando só acha o bairro, o erro passa de 1 km.
+
+## Tempo e memória
+
+- AC: preparar o CNEFE 0,7 s; casar 32.778 empresas 1,2 s (5,1 s com grafia aproximada); pico de memória 650 MB.
+- SP (medido, não estimado): zip 1,08 GB, CSV 3,83 GB, parquet enxuto 419 MB, 13,09 milhões de endereços agrupados.
+  Preparar 47 s; casar 4,85 milhões de empresas 85 s sem grafia aproximada e 127 s com ela; pico de memória 11,6 GB
+  (inclui a leitura do pacote privado inteiro em pandas). Cabe no runner público (16 GB de RAM, ~14 GB de disco):
+  pico de disco ~5,6 GB (zip + CSV + parquet + privado-SP). Com limite de memória do DuckDB em 3 GB falhou; com 6 GB funcionou.
+- Achado: no DuckDB 2.0.1, `median` junto com `quantile_cont` no mesmo GROUP BY estoura disco/memória em SP
+  (mais de 60 GB de spill). O protótipo calcula a dispersão numa agregação separada e junta depois.
+- SP, PJ nos níveis 3 a 5 hoje: 440.575. Passam para 1 ou 2: 103.222 sem grafia aproximada, 166.621 com ela
+  (boa parte é centro da rua reclassificado de 3 para 2, como no AC).
+
+## Recomendação
+
+1. Não vale um robô novo só para o CNEFE: a base já sai dele. Vale incorporar ao pipeline mensal (`geo.localizar`)
+   as regras extras do protótipo: número vizinho na mesma rua e mesmo bairro, e grafia aproximada dentro do CEP.
+2. Decidir o rótulo do centro da rua: hoje nível 3, no Nominatim nível 2. Se passar para 2, a precisão mostrada
+   fica coerente entre as fontes, mas é só rótulo.
+3. Job mensal por UF, depois do ETL: baixa o CNEFE da UF, gera o parquet, casa e grava só o resultado no fluxo
+   privado cifrado. Custo estimado: menos de 5 minutos por UF, cerca de 1 hora para as 27 UFs, dentro da franquia grátis.
+4. Nominatim fica só para o que continuar nos níveis 3 a 5, mantendo o limite de ~1.000 por dia e a prioridade atual.
+5. Natureza 2135 continua limitada a bairro; nada de CNPJ + coordenada fora do fluxo privado cifrado.
