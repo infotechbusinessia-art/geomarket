@@ -2,6 +2,7 @@ name: Geocodificação lenta (Nominatim)
 
 # Política pública OSM Nominatim: <= 1 req/s, User-Agent identificável, cache permanente cifrado,
 # zero paralelismo. 4 execuções/dia x ~250 endereços = ~1.000 endereços/dia (~5 min/execução).
+# Logs públicos: o script imprime apenas contadores (processados, melhorados, erros, 429).
 on:
   schedule:
     - cron: "17 3,9,15,21 * * *"
@@ -25,11 +26,12 @@ permissions:
 
 jobs:
   nominatim:
+    environment: geocodificar
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13"
       - name: Instalar dependências

@@ -126,7 +126,7 @@ export function criarRobos(usage: AccountUsageClient) {
       return c.json({ ok: true });
     })
 
-    /** Coordenadas melhoradas pelo robô Nominatim (nunca para natureza 2135). */
+    /** Coordenadas melhoradas pelo robô Nominatim (natureza 2135 limitada no máximo a bairro). */
     .post("/api/robos/geo", async (c) => {
       const { itens } = await c.req.json<{ itens?: unknown }>();
       if (!Array.isArray(itens) || itens.length > 200) throw new ErroDeUso(400, "Lote de geocodificação inválido (máx 200).");
@@ -140,23 +140,38 @@ export function criarRobos(usage: AccountUsageClient) {
         const uf = String(r.uf ?? "").toUpperCase();
         const lat = Number(r.lat);
         const lon = Number(r.lon);
-        const nivel = Math.floor(Number(r.nivel));
-        const precisao = texto(r.precisao, 24) || "nao_localizado";
+        const nivelRaw = Math.floor(Number(r.nivel));
+        const precisaoRaw = texto(r.precisao, 24) || "nao_localizado";
         const fonte = texto(r.fonte, 24) || "nominatim";
         if (cnpj.length !== 14 || !/^[A-Z]{2}$/.test(uf)) continue;
         if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -34 || lat > 5.5 || lon < -74.5 || lon > -34) continue;
-        if (nivel < 1 || nivel > 5) continue;
+        if (nivelRaw < 1 || nivelRaw > 5) continue;
+        // LGPD: empresário individual (natureza 2135 / pn !== false) fica no máximo em bairro (nivel >= 4).
+        const nat = String(r.natureza ?? r.natureza_juridica ?? "").trim();
+        const ehEi = r.pn !== false || nat === "2135";
+        const nivel = ehEi ? Math.max(4, nivelRaw) : nivelRaw;
+        const precisao = ehEi ? (nivel <= 4 ? "bairro" : "municipio") : precisaoRaw;
         await db
           .prepare(
-            `INSERT INTO geo_enriquecimento (cnpj, uf, lat, lon, nivel, precisao, fonte, atualizado_em)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (cnpj) DO UPDATE SET
-               lat = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.lat ELSE geo_enriquecimento.lat END,
-               lon = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.lon ELSE geo_enriquecimento.lon END,
-               nivel = MIN(geo_enriquecimento.nivel, excluded.nivel),
-               precisao = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.precisao ELSE geo_enriquecimento.precisao END,
-               fonte = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.fonte ELSE geo_enriquecimento.fonte END,
-               atualizado_em = excluded.atualizado_em`,
+            ehEi
+              ? `INSERT INTO geo_enriquecimento (cnpj, uf, lat, lon, nivel, precisao, fonte, atualizado_em)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (cnpj) DO UPDATE SET
+                   lat = excluded.lat,
+                   lon = excluded.lon,
+                   nivel = excluded.nivel,
+                   precisao = excluded.precisao,
+                   fonte = excluded.fonte,
+                   atualizado_em = excluded.atualizado_em`
+              : `INSERT INTO geo_enriquecimento (cnpj, uf, lat, lon, nivel, precisao, fonte, atualizado_em)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (cnpj) DO UPDATE SET
+                   lat = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.lat ELSE geo_enriquecimento.lat END,
+                   lon = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.lon ELSE geo_enriquecimento.lon END,
+                   nivel = MIN(geo_enriquecimento.nivel, excluded.nivel),
+                   precisao = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.precisao ELSE geo_enriquecimento.precisao END,
+                   fonte = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.fonte ELSE geo_enriquecimento.fonte END,
+                   atualizado_em = excluded.atualizado_em`,
           )
           .bind(cnpj, uf, lat, lon, nivel, precisao, fonte, ts)
           .all();

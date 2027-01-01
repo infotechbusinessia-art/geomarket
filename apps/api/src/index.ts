@@ -37,10 +37,12 @@ const TETOS: Record<string, number> = {
   "/api/robos/progresso": 60,
   "/api/robos/optout": 15,
   "/api/robos/enriquecimento": 30,
+  "/api/robos/geo": 30,
   "/api/robos/execucao": 30,
   "/api/robos/pendencias": 15,
   "/api/robos/resumo": 5,
   "/api/robos/:acao": 30,
+  "/api/previa": 30,
   "/v1/entrar": 8,
   "/v1/entrar/codigo": 4,
   "/v1/entrar/codigo-pessoal": 5,
@@ -116,6 +118,7 @@ export function criarApp({
     const pathConsome =
       path.startsWith("/v1/ia/") ||
       path === "/api/robos/enriquecimento" ||
+      path === "/api/robos/geo" ||
       (method !== "GET" &&
         (path.startsWith("/v1/compras") || path.startsWith("/v1/listas") || path === "/v1/dedupe" || path === "/v1/acompanhamento"));
     if (corte.ativo && pathConsome) {

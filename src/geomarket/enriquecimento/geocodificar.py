@@ -5,9 +5,11 @@ Regras da política do Nominatim (https://operations.osmfoundation.org/policies/
   - User-Agent identificável com projeto e e-mail de contato.
   - Cache permanente cifrado no repositório privado: o mesmo endereço nunca é consultado duas vezes.
   - Zero requisições paralelas; zero uso como autocomplete.
-  - Parada imediata em HTTP 429/503 ou 3 erros seguidos de rede.
-  - Natureza 2135 (empresário individual / pn=True) é pulada: a regra do produto limita sua
-    localização ao bairro ou setor censitário, mesmo que geocodificada.
+  - Parada definitiva no dia em HTTP 429 ou 403, com data "parado_ate" persistida em estado cifrado.
+  - Teto rígido de 1.000 consultas HTTP por dia (UTC).
+  - Natureza 2135 (empresário individual / pn=True): nunca envia logradouro/número ao Nominatim
+    (somente CEP ou bairro + município) e precisão máxima gravada é bairro (nivel >= 4).
+  - Logs públicos: imprime somente contadores (processados, melhorados, erros, erro_429).
 """
 
 from __future__ import annotations
@@ -40,10 +42,11 @@ INTERVALO_MIN_S = 1.1
 TIMEOUT = (5, 15)
 LIMITE_PADRAO = 250
 LIMITE_MAX = 400
-DIAS_RECONSULTA_NEGATIVO = 180
+TETO_DIARIO = 1000
 FALHAS_PARA_PARAR = 3
 CACHE_ARQUIVO = "nominatim-cache.parquet.aes"
 GEO_ATUAL_ARQUIVO = "geo-atual.parquet.aes"
+ESTADO_ARQUIVO = "nominatim-estado.json.aes"
 
 # Caixa geográfica aproximada do Brasil para descartar resultados fora do país.
 BR_LAT = (-34.0, 5.5)
@@ -95,15 +98,53 @@ def _cep_limpo(cep: Any) -> str:
     return dig if len(dig) == 8 else ""
 
 
-def chave_endereco(logradouro: Any, numero: Any, cep: Any, municipio: Any, uf: Any) -> str:
-    """Chave determinística para o cache permanente de endereços."""
-    partes = [
-        _norm(logradouro),
-        _norm(numero),
-        _cep_limpo(cep),
-        _norm(municipio),
-        _norm(uf)[:2],
-    ]
+def _eh_ei(row: dict[str, Any]) -> bool:
+    """Identifica empresário individual (natureza 2135 / pn=True) para aplicar restrição LGPD."""
+    if bool(row.get("pn")):
+        return True
+    nat = str(row.get("natureza") or row.get("natureza_juridica") or "").strip()
+    return nat == "2135"
+
+
+def _hoje_utc(agora_ts: int | None = None) -> str:
+    dt = datetime.fromtimestamp(agora_ts, tz=timezone.utc) if agora_ts is not None else datetime.now(timezone.utc)
+    return dt.strftime("%Y-%m-%d")
+
+
+def estado_vazio(hoje: str | None = None) -> dict[str, Any]:
+    return {"dia": hoje or _hoje_utc(), "consultas": 0, "parado_ate": None}
+
+
+def chave_endereco(
+    logradouro: Any,
+    numero: Any,
+    cep: Any,
+    municipio: Any,
+    uf: Any,
+    *,
+    ei: bool = False,
+    bairro: Any = None,
+) -> str:
+    """Chave determinística para o cache permanente de endereços.
+
+    Para empresário individual (ei=True), nunca inclui logradouro ou número.
+    """
+    if ei:
+        partes = [
+            "EI",
+            _norm(bairro),
+            _cep_limpo(cep),
+            _norm(municipio),
+            _norm(uf)[:2],
+        ]
+    else:
+        partes = [
+            _norm(logradouro),
+            _norm(numero),
+            _cep_limpo(cep),
+            _norm(municipio),
+            _norm(uf)[:2],
+        ]
     base = "|".join(partes)
     return hashlib.sha256(base.encode("utf-8")).hexdigest()[:20]
 
@@ -153,22 +194,22 @@ def geo_vazio() -> pd.DataFrame:
     return pd.DataFrame(columns=COLUNAS_GEO)
 
 
-def _cache_valido(linha: dict[str, Any], agora_ts: int) -> bool:
-    if bool(linha.get("achou")):
-        return True
-    consultado = int(linha.get("consultado_em") or 0)
-    return (agora_ts - consultado) < DIAS_RECONSULTA_NEGATIVO * 86400
+def _cache_valido(linha: dict[str, Any], _agora_ts: int) -> bool:
+    """Política Nominatim: nunca repetir um endereço que já está no cache (positivo ou negativo)."""
+    return bool(linha)
 
 
 def montar_query_nominatim(row: dict[str, Any]) -> dict[str, str] | None:
-    """Monta busca estruturada para o Nominatim (mais precisa e leve que texto livre)."""
-    logr = _norm(row.get("logradouro"))
-    num = _norm(row.get("numero"))
+    """Monta busca estruturada para o Nominatim.
+
+    LGPD (natureza 2135 / empresário individual): nunca envia logradouro nem número —
+    somente CEP ou bairro + município.
+    """
     cep = _cep_limpo(row.get("cep"))
     mun = str(row.get("municipio_nome") or "").strip()
     uf = _norm(row.get("uf"))[:2]
-    if not logr and not cep:
-        return None
+    bairro = _norm(row.get("bairro"))
+
     params: dict[str, str] = {
         "format": "jsonv2",
         "addressdetails": "1",
@@ -177,6 +218,31 @@ def montar_query_nominatim(row: dict[str, Any]) -> dict[str, str] | None:
         "country": "Brazil",
         "email": CONTATO_EMAIL,
     }
+
+    if _eh_ei(row):
+        if cep:
+            params["postalcode"] = f"{cep[:5]}-{cep[5:]}"
+            if mun:
+                params["city"] = mun
+            if uf:
+                params["state"] = uf
+            return params
+        if bairro and mun:
+            partes = [bairro, mun] + ([uf] if uf else []) + ["Brazil"]
+            return {
+                "format": "jsonv2",
+                "addressdetails": "1",
+                "limit": "1",
+                "countrycodes": "br",
+                "email": CONTATO_EMAIL,
+                "q": ", ".join(partes),
+            }
+        return None
+
+    logr = _norm(row.get("logradouro"))
+    num = _norm(row.get("numero"))
+    if not logr and not cep:
+        return None
     if logr:
         params["street"] = f"{num} {logr}".strip() if num and num not in ("SN", "S N", "0") else logr
     if mun:
@@ -206,7 +272,7 @@ def consultar_nominatim(
         resp = s.get(NOMINATIM_URL, params=params, headers=headers, timeout=TIMEOUT)
     except requests.RequestException as e:
         return None, f"rede:{type(e).__name__}"
-    if resp.status_code in (429, 503):
+    if resp.status_code in (429, 403, 503):
         return None, f"rate_limit:{resp.status_code}"
     if resp.status_code >= 400:
         return None, f"http:{resp.status_code}"
@@ -261,14 +327,18 @@ def selecionar_fila(
     work["cnpj"] = _cnpj.coluna(work["cnpj"])
     # Exclui pessoa natural (2135), quem já tem endereço exato (nivel 1) e quem já foi melhorado.
     pn_col = work["pn"].fillna(False).astype(bool) if "pn" in work.columns else pd.Series(False, index=work.index)
+    nat_col = (
+        work["natureza"].astype(str).str.strip() == "2135"
+        if "natureza" in work.columns
+        else pd.Series(False, index=work.index)
+    )
     nivel_col = pd.to_numeric(work.get("nivel", 0), errors="coerce").fillna(0).astype(int)
-    mask = (~pn_col) & ((nivel_col == 0) | (nivel_col >= 2)) & (~work["cnpj"].isin(feitos))
+    mask = (~(pn_col | nat_col)) & ((nivel_col == 0) | (nivel_col >= 2)) & (~work["cnpj"].isin(feitos))
     work = work.loc[mask].copy()
     if work.empty:
         return work
 
     work["_nivel"] = nivel_col.loc[work.index]
-    # Prioridade: 0 = comprada/buscada, 1 = já enriquecida, 2 = demais (preferindo nivel 0 ou >=3 antes de nivel 2)
     def _tier(row_cnpj: str, niv: int) -> int:
         if row_cnpj in prio:
             return 0
@@ -291,12 +361,28 @@ def geocodificar_lote(
     dormir: Callable[[float], None] = time.sleep,
     relogio: Callable[[], float] = time.monotonic,
     agora_ts: int | None = None,
+    estado: dict[str, Any] | None = None,
+    teto_diario: int = TETO_DIARIO,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
     """Executa geocodificação sequencial (<= 1 req/s) usando cache permanente.
+
+    Respeita:
+      - parada definitiva no dia em 429/403 (persiste parado_ate no estado);
+      - teto diário rígido (padrão 1.000 consultas HTTP/dia UTC);
+      - cache permanente sem reconsulta;
+      - LGPD natureza 2135 (sem logradouro/número, precisão máxima = bairro).
 
     Retorna (novos_geo_df, cache_atualizado_df, resumo).
     """
     ts = int(agora_ts if agora_ts is not None else time.time())
+    hoje = _hoje_utc(ts)
+    est = estado if estado is not None else estado_vazio(hoje)
+    if est.get("dia") != hoje:
+        est["dia"] = hoje
+        est["consultas"] = 0
+        if est.get("parado_ate") and str(est["parado_ate"]) < hoje:
+            est["parado_ate"] = None
+
     cache_map: dict[str, dict[str, Any]] = {}
     if cache_df is not None and not cache_df.empty:
         for rec in cache_df.to_dict("records"):
@@ -304,27 +390,54 @@ def geocodificar_lote(
             if k:
                 cache_map[k] = rec
 
+    if est.get("parado_ate") and str(est["parado_ate"]) >= hoje:
+        cache_out = pd.DataFrame(list(cache_map.values()), columns=COLUNAS_CACHE) if cache_map else cache_vazio()
+        return geo_vazio(), cache_out, {
+            "processados": 0,
+            "fila": len(fila),
+            "consultas_http": 0,
+            "acertos_cache": 0,
+            "melhorados": 0,
+            "nao_encontrados": 0,
+            "erros": 0,
+            "erro_429": 0,
+            "parou_por": f"parado_ate:{est['parado_ate']}",
+            "parado_ate": est["parado_ate"],
+            "consultas_dia": int(est.get("consultas") or 0),
+            "cache_total": len(cache_out),
+        }
+
+    consultas_previas = int(est.get("consultas") or 0)
+    restante_dia = max(0, int(teto_diario) - consultas_previas)
+
     sessao = requests.Session()
     chamar = consultar or (lambda p, pn: consultar_nominatim(p, sessao=sessao, pediu_numero=pn))
 
     resultados: list[dict[str, Any]] = []
+    processados = 0
     consultas_http = 0
     acertos_cache = 0
     melhorados = 0
     nao_encontrados = 0
     erros = 0
+    erro_429 = 0
     falhas_seguidas = 0
     parou_por: str | None = None
     ultima_chamada = 0.0
 
     for row in fila.to_dict("records"):
-        if bool(row.get("pn")):
-            continue
+        eh_ei = _eh_ei(row)
         params = montar_query_nominatim(row)
         if not params:
             continue
         chave = chave_endereco(
-            row.get("logradouro"), row.get("numero"), row.get("cep"), row.get("municipio_nome"), row.get("uf")
+            row.get("logradouro"),
+            row.get("numero"),
+            row.get("cep"),
+            row.get("municipio_nome"),
+            row.get("uf"),
+            ei=eh_ei,
+            bairro=row.get("bairro"),
         )
         nivel_atual = int(row.get("nivel") or 0)
         cached = cache_map.get(chave)
@@ -332,19 +445,29 @@ def geocodificar_lote(
         achado: dict[str, Any] | None = None
         if cached and _cache_valido(cached, ts):
             acertos_cache += 1
+            processados += 1
             if bool(cached.get("achou")):
                 achado = cached
         else:
+            if consultas_http >= restante_dia:
+                parou_por = "teto_diario"
+                break
             if consultas_http > 0 and intervalo_s > 0:
                 espera = intervalo_s - (relogio() - ultima_chamada)
                 if espera > 0:
                     dormir(espera)
             ultima_chamada = relogio()
-            pediu_num = bool(_norm(row.get("numero")) and _norm(row.get("numero")) not in ("SN", "S N", "0"))
+            pediu_num = (not eh_ei) and bool(_norm(row.get("numero")) and _norm(row.get("numero")) not in ("SN", "S N", "0"))
             achado, erro = chamar(params, pediu_num)
             consultas_http += 1
+            processados += 1
             if erro:
                 erros += 1
+                if erro in ("rate_limit:429", "rate_limit:403"):
+                    erro_429 += 1
+                    est["parado_ate"] = hoje
+                    parou_por = erro
+                    break
                 if erro.startswith("rate_limit"):
                     parou_por = erro
                     break
@@ -380,6 +503,10 @@ def geocodificar_lote(
 
         if achado and achado.get("lat") is not None and achado.get("lon") is not None:
             novo_nivel = int(achado["nivel"])
+            nova_precisao = str(achado["precisao"])
+            if eh_ei:
+                novo_nivel = max(4, novo_nivel)
+                nova_precisao = "bairro" if novo_nivel <= 4 else "municipio"
             if nivel_atual == 0 or novo_nivel < nivel_atual:
                 melhorados += 1
                 resultados.append({
@@ -388,21 +515,37 @@ def geocodificar_lote(
                     "lat": float(achado["lat"]),
                     "lon": float(achado["lon"]),
                     "nivel": novo_nivel,
-                    "precisao": str(achado["precisao"]),
+                    "precisao": nova_precisao,
                     "fonte": "nominatim",
                     "atualizado_em": ts,
+                    "pn": bool(eh_ei),
                 })
 
-    novos_df = pd.DataFrame(resultados, columns=COLUNAS_GEO) if resultados else geo_vazio()
+    est["dia"] = hoje
+    est["consultas"] = consultas_previas + consultas_http
+
+    if resultados:
+        novos_df = pd.DataFrame(resultados)
+        for col in COLUNAS_GEO:
+            if col not in novos_df.columns:
+                novos_df[col] = None
+        novos_df = novos_df[COLUNAS_GEO + (["pn"] if "pn" in novos_df.columns else [])]
+    else:
+        novos_df = geo_vazio()
+
     cache_out = pd.DataFrame(list(cache_map.values()), columns=COLUNAS_CACHE) if cache_map else cache_vazio()
     resumo = {
+        "processados": processados,
         "fila": len(fila),
         "consultas_http": consultas_http,
         "acertos_cache": acertos_cache,
         "melhorados": melhorados,
         "nao_encontrados": nao_encontrados,
         "erros": erros,
+        "erro_429": erro_429,
         "parou_por": parou_por,
+        "parado_ate": est.get("parado_ate"),
+        "consultas_dia": int(est["consultas"]),
         "cache_total": len(cache_out),
     }
     return novos_df, cache_out, resumo
@@ -410,7 +553,7 @@ def geocodificar_lote(
 
 def mesclar_geo(antigo: pd.DataFrame | None, novo: pd.DataFrame) -> pd.DataFrame:
     """Mescla resultados mantendo sempre a melhor precisão (menor nivel > 0) por CNPJ."""
-    partes = [d for d in (antigo, novo) if d is not None and not d.empty]
+    partes = [d[COLUNAS_GEO] for d in (antigo, novo) if d is not None and not d.empty]
     if not partes:
         return geo_vazio()
     df = pd.concat(partes, ignore_index=True)
@@ -434,6 +577,24 @@ def _gravar_parquet_cifrado(dep: Deposito, nome: str, contexto: str, df: pd.Data
     dep._gravar(nome, de_privado.cifrar_bytes(buf.getvalue(), dep.chave, contexto))
 
 
+def _ler_estado(dep: Deposito | None) -> dict[str, Any]:
+    if dep is None or ESTADO_ARQUIVO not in dep.r.arquivos:
+        return estado_vazio()
+    try:
+        raw = dep._abrir(ESTADO_ARQUIVO, "nominatim/estado")
+        dados = json.loads(raw.decode("utf-8"))
+        if isinstance(dados, dict):
+            return dados
+    except Exception:
+        pass
+    return estado_vazio()
+
+
+def _gravar_estado(dep: Deposito, estado: dict[str, Any]) -> None:
+    raw = json.dumps(estado, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    dep._gravar(ESTADO_ARQUIVO, de_privado.cifrar_bytes(raw, dep.chave, "nominatim/estado"))
+
+
 def enviar_geo_api(novos: pd.DataFrame, resumo: dict[str, Any], uf: str) -> None:
     """Envia coordenadas melhoradas ao D1 (admin) se API e ROBO_TOKEN estiverem configurados."""
     api_url = os.environ.get("GEOMARKET_API_URL", "").strip().rstrip("/")
@@ -443,6 +604,9 @@ def enviar_geo_api(novos: pd.DataFrame, resumo: dict[str, Any], uf: str) -> None
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     if not novos.empty:
         itens = novos.to_dict("records")
+        for it in itens:
+            if "pn" not in it:
+                it["pn"] = False
         for i in range(0, len(itens), 200):
             try:
                 requests.post(
@@ -460,9 +624,9 @@ def enviar_geo_api(novos: pd.DataFrame, resumo: dict[str, Any], uf: str) -> None
             json={
                 "frente": "G",
                 "uf": uf,
-                "estado": "bloqueada" if (resumo.get("parou_por") or "").startswith("rate_limit") else "ok",
+                "estado": "bloqueada" if (resumo.get("parou_por") or "").startswith(("rate_limit", "parado_ate")) else "ok",
                 "fila": resumo.get("fila", 0),
-                "feitos": resumo.get("consultas_http", 0) + resumo.get("acertos_cache", 0),
+                "feitos": resumo.get("processados", 0),
                 "achados": resumo.get("melhorados", 0),
                 "erros": resumo.get("erros", 0),
                 "detalhe": f"Nominatim {uf}: {resumo.get('melhorados', 0)} melhorados, {resumo.get('acertos_cache', 0)} cache",
@@ -497,22 +661,24 @@ def main(argv: list[str] | None = None) -> int:
             pdir / f"privado-{uf}.bin", pdir / f"privado-{uf}.indice", versao=args.versao, uf=uf, chave=chave
         )
         dep = None
+        estado = estado_vazio()
         cache_df = cache_vazio()
         geo_antigo = geo_vazio()
         enriq_cnpjs: set[str] = set()
     else:
         if not repo_dados or not token_dados:
             raise SystemExit("GEOMARKET_REPO_DADOS e DADOS_TOKEN são obrigatórios sem --privado-dir.")
-        rel_dados = Release(repo_dados, f"dados-{args.versao}", token_dados)
-        rel_enriq = Release(repo_dados, ETIQUETA, token_dados)
-        dep = Deposito(rel_enriq, chave)
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            tp = Path(tmp)
-            b_path, i_path = tp / f"privado-{uf}.bin", tp / f"privado-{uf}.indice"
-            rel_dados.trazer(f"privado-{uf}.bin", b_path)
-            rel_dados.trazer(f"privado-{uf}.indice", i_path)
-            df_uf = de_privado.ler_uf(b_path, i_path, versao=args.versao, uf=uf, chave=chave)
+        rel = Release(repo_dados, f"dados-{args.versao}", token=token_dados)
+        dep = Deposito(rel, chave)
+        estado = _ler_estado(dep)
+        hoje = _hoje_utc()
+        if estado.get("parado_ate") and str(estado["parado_ate"]) >= hoje:
+            print(json.dumps({"uf": uf, "processados": 0, "melhorados": 0, "erros": 0, "erro_429": 0, "parou_por": f"parado_ate:{estado['parado_ate']}"}, ensure_ascii=False), flush=True)
+            return 0
+        if estado.get("dia") == hoje and int(estado.get("consultas") or 0) >= TETO_DIARIO:
+            print(json.dumps({"uf": uf, "processados": 0, "melhorados": 0, "erros": 0, "erro_429": 0, "parou_por": "teto_diario"}, ensure_ascii=False), flush=True)
+            return 0
+        df_uf = dep.privado_uf(uf)
         cache_df = _ler_parquet_cifrado(dep, CACHE_ARQUIVO, "nominatim/cache")
         geo_antigo = _ler_parquet_cifrado(dep, GEO_ATUAL_ARQUIVO, "nominatim/geo")
         atual_df = dep.atual()
@@ -534,7 +700,7 @@ def main(argv: list[str] | None = None) -> int:
         else set()
     )
     fila = selecionar_fila(df_uf, enriquecidos_cnpjs=enriq_cnpjs, ja_melhorados=ja_melhorados, limite=args.limite)
-    novos_df, cache_out, resumo = geocodificar_lote(fila, cache_df)
+    novos_df, cache_out, resumo = geocodificar_lote(fila, cache_df, estado=estado)
 
     if dep is not None:
         if not cache_out.empty:
@@ -542,9 +708,19 @@ def main(argv: list[str] | None = None) -> int:
         geo_final = mesclar_geo(geo_antigo, novos_df)
         if not geo_final.empty:
             _gravar_parquet_cifrado(dep, GEO_ATUAL_ARQUIVO, "nominatim/geo", geo_final)
+        _gravar_estado(dep, estado)
         enviar_geo_api(novos_df, resumo, uf)
 
-    print(json.dumps({"uf": uf, **resumo}, ensure_ascii=False), flush=True)
+    # Logs públicos: apenas contadores agregados (sem endereços, CNPJs, coordenadas ou respostas do Nominatim).
+    print(json.dumps({
+        "uf": uf,
+        "processados": resumo["processados"],
+        "melhorados": resumo["melhorados"],
+        "erros": resumo["erros"],
+        "erro_429": resumo["erro_429"],
+        "acertos_cache": resumo["acertos_cache"],
+        "parou_por": resumo["parou_por"],
+    }, ensure_ascii=False), flush=True)
     return 0
 
 

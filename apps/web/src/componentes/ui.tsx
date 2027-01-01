@@ -276,19 +276,39 @@ const ROTULO_GEO: Record<number, [string, "certo" | "azul" | "neutro" | "atencao
   5: ["Só o município", "atencao"],
 };
 
+export function CreditoOsm() {
+  return (
+    <a
+      className="osm-credito"
+      href="https://opendatacommons.org/licenses/odbl/"
+      target="_blank"
+      rel="noreferrer noopener"
+      title="Dados geográficos OpenStreetMap sob licença ODbL"
+    >
+      © OpenStreetMap contributors (ODbL)
+    </a>
+  );
+}
+
 export function PrecisaoGeo({ nivel, pn = false, fonte }: { nivel: number; pn?: boolean; fonte?: string | null }) {
   if (pn) {
     return (
-      <span className="etiqueta etiqueta-neutro precisao-geo" title="Empresário individual (natureza 2135): localização limitada ao bairro ou setor censitário">
-        <Icone nome="mapa" tamanho={13} /> Bairro / setor censitário (EI)
+      <span className="precisao-geo-bloco">
+        <span className="etiqueta etiqueta-neutro precisao-geo" title="Empresário individual (natureza 2135): localização limitada ao bairro ou setor censitário">
+          <Icone nome="mapa" tamanho={13} /> Bairro / setor censitário (EI)
+        </span>{" "}
+        <CreditoOsm />
       </span>
     );
   }
   const [texto, tom] = ROTULO_GEO[nivel] ?? ["Localização não confirmada", "neutro"];
   const sufixo = fonte === "nominatim" ? " · Nominatim" : "";
   return (
-    <span className={`etiqueta etiqueta-${tom} precisao-geo`}>
-      <Icone nome="mapa" tamanho={13} /> {texto}{sufixo}
+    <span className="precisao-geo-bloco">
+      <span className={`etiqueta etiqueta-${tom} precisao-geo`}>
+        <Icone nome="mapa" tamanho={13} /> {texto}{sufixo}
+      </span>{" "}
+      <CreditoOsm />
     </span>
   );
 }

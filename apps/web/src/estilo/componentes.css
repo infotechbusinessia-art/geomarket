@@ -833,10 +833,22 @@ body:has(.barra-acao) {
   color: #92400e;
   font-variant-numeric: tabular-nums;
 }
+.precisao-geo-bloco {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
 .precisao-geo {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+.osm-credito {
+  font-size: 0.72rem;
+  color: var(--apagado, #64748b);
+  text-decoration: underline;
+  white-space: nowrap;
 }
 .perfil-badges {
   display: flex;

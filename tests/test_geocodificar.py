@@ -86,3 +86,114 @@ def test_geocodificar_lote_para_em_rate_limit():
     assert chamadas == 1
     assert resumo["parou_por"] == "rate_limit:429"
     assert novos.empty
+
+
+def test_cache_negativo_nunca_reconsulta_mesmo_apos_um_ano():
+    fila = pd.DataFrame([
+        {"cnpj": "11111111000101", "uf": "AC", "pn": False, "nivel": 3, "logradouro": "Rua Inexistente", "numero": "999", "cep": "69900000", "municipio_nome": "Rio Branco"},
+    ])
+    chave = g.chave_endereco("Rua Inexistente", "999", "69900000", "Rio Branco", "AC")
+    cache_antigo = pd.DataFrame([
+        {"chave": chave, "lat": None, "lon": None, "nivel": 0, "precisao": "nao_localizado", "osm_tipo": "", "achou": False, "consultado_em": 1700000000},
+    ])
+    chamadas = 0
+
+    def fake_query(params, pediu_num):
+        nonlocal chamadas
+        chamadas += 1
+        return (None, None)
+
+    _, _, resumo = g.geocodificar_lote(
+        fila, cache_antigo, consultar=fake_query, intervalo_s=0, agora_ts=1700000000 + 400 * 86400
+    )
+    assert chamadas == 0
+    assert resumo["acertos_cache"] == 1
+    assert resumo["consultas_http"] == 0
+
+
+def test_429_e_403_param_dia_inteiro_com_parado_ate():
+    fila = pd.DataFrame([
+        {"cnpj": "11111111000101", "uf": "AC", "pn": False, "nivel": 3, "logradouro": "Rua A", "numero": "1", "cep": "69900000", "municipio_nome": "Rio Branco"},
+        {"cnpj": "22222222000102", "uf": "AC", "pn": False, "nivel": 3, "logradouro": "Rua B", "numero": "2", "cep": "69900001", "municipio_nome": "Rio Branco"},
+    ])
+    for codigo in ("429", "403"):
+        estado = g.estado_vazio("2026-12-31")
+        chamadas = 0
+
+        def fake_query(params, pediu_num):
+            nonlocal chamadas
+            chamadas += 1
+            return (None, f"rate_limit:{codigo}")
+
+        # 2026-12-31T12:00:00Z = 1798718400
+        _, _, r1 = g.geocodificar_lote(fila, consultar=fake_query, intervalo_s=0, agora_ts=1798718400, estado=estado)
+        assert chamadas == 1
+        assert r1["erro_429"] == 1
+        assert estado["parado_ate"] == "2026-12-31"
+
+        # Segunda tentativa no mesmo dia: zero consultas HTTP
+        _, _, r2 = g.geocodificar_lote(fila, consultar=fake_query, intervalo_s=0, agora_ts=1798722000, estado=estado)
+        assert chamadas == 1
+        assert r2["consultas_http"] == 0
+        assert r2["parou_por"] == "parado_ate:2026-12-31"
+
+
+def test_teto_diario_limita_consultas():
+    fila = pd.DataFrame([
+        {"cnpj": f"{i:014d}", "uf": "AC", "pn": False, "nivel": 3, "logradouro": f"Rua {i}", "numero": str(i), "cep": "69900000", "municipio_nome": "Rio Branco"}
+        for i in range(1, 6)
+    ])
+    estado = {"dia": "2026-12-31", "consultas": 998, "parado_ate": None}
+    chamadas = 0
+
+    def fake_query(params, pediu_num):
+        nonlocal chamadas
+        chamadas += 1
+        return ({"lat": -9.97, "lon": -67.81, "nivel": 1, "precisao": "rooftop", "osm_tipo": "house"}, None)
+
+    _, _, resumo = g.geocodificar_lote(
+        fila, consultar=fake_query, intervalo_s=0, agora_ts=1798718400, estado=estado, teto_diario=1000
+    )
+    assert chamadas == 2
+    assert estado["consultas"] == 1000
+    assert resumo["parou_por"] == "teto_diario"
+
+
+def test_lgpd_natureza_2135_nunca_envia_rua_e_limita_a_bairro():
+    row_ei = {
+        "cnpj": "99999999000199",
+        "uf": "SP",
+        "pn": True,
+        "natureza": "2135",
+        "nivel": 5,
+        "logradouro": "Rua Residencial Privada",
+        "numero": "42",
+        "bairro": "Pirituba",
+        "cep": "05172185",
+        "municipio_nome": "São Paulo",
+    }
+    params = g.montar_query_nominatim(row_ei)
+    assert params is not None
+    assert "street" not in params
+    assert "42" not in str(params)
+    assert "RESIDENCIAL" not in str(params).upper()
+    assert params["postalcode"] == "05172-185"
+
+    # Mesmo se o Nominatim devolver nível 1 (rooftop), o robô limita a bairro (nível 4)
+    fila = pd.DataFrame([row_ei])
+
+    def fake_query(p, pediu_num):
+        assert "street" not in p
+        assert pediu_num is False
+        return ({"lat": -23.48, "lon": -46.72, "nivel": 1, "precisao": "rooftop", "osm_tipo": "house"}, None)
+
+    novos, _, resumo = g.geocodificar_lote(fila, consultar=fake_query, intervalo_s=0, agora_ts=1798718400)
+    assert len(novos) == 1
+    assert int(novos.iloc[0]["nivel"]) == 4
+    assert novos.iloc[0]["precisao"] == "bairro"
+    assert bool(novos.iloc[0]["pn"]) is True
+    # Resumo só contém contadores, nunca endereço/CNPJ/coordenadas
+    txt = str(resumo)
+    assert "99999999000199" not in txt
+    assert "RESIDENCIAL" not in txt.upper()
+    assert "-23.48" not in txt

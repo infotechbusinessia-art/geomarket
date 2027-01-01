@@ -20,8 +20,8 @@ describe("geocodificação Nominatim (/api/robos/geo) e prévia enriquecida (/ap
       "/api/robos/geo",
       {
         itens: [
-          { cnpj: r1!.cnpj, uf: "SP", lat: -23.5505, lon: -46.6333, nivel: 2, precisao: "rua", fonte: "nominatim" },
-          { cnpj: "11111111000191", uf: "SP", lat: 48.8566, lon: 2.3522, nivel: 1, precisao: "rooftop", fonte: "nominatim" },
+          { cnpj: r1!.cnpj, uf: "SP", pn: false, lat: -23.5505, lon: -46.6333, nivel: 2, precisao: "rua", fonte: "nominatim" },
+          { cnpj: "11111111000191", uf: "SP", pn: false, lat: 48.8566, lon: 2.3522, nivel: 1, precisao: "rooftop", fonte: "nominatim" },
         ],
       },
       robo,
@@ -32,13 +32,13 @@ describe("geocodificação Nominatim (/api/robos/geo) e prévia enriquecida (/ap
     // Melhora para nível 1 (rooftop)
     await nav(
       "/api/robos/geo",
-      { itens: [{ cnpj: r1!.cnpj, uf: "SP", lat: -23.551, lon: -46.634, nivel: 1, precisao: "rooftop", fonte: "nominatim" }] },
+      { itens: [{ cnpj: r1!.cnpj, uf: "SP", pn: false, lat: -23.551, lon: -46.634, nivel: 1, precisao: "rooftop", fonte: "nominatim" }] },
       robo,
     );
     // Tentativa de piorar para nível 3 (cep) não sobrescreve
     await nav(
       "/api/robos/geo",
-      { itens: [{ cnpj: r1!.cnpj, uf: "SP", lat: -23.5, lon: -46.6, nivel: 3, precisao: "cep", fonte: "nominatim" }] },
+      { itens: [{ cnpj: r1!.cnpj, uf: "SP", pn: false, lat: -23.5, lon: -46.6, nivel: 3, precisao: "cep", fonte: "nominatim" }] },
       robo,
     );
 
@@ -52,13 +52,39 @@ describe("geocodificação Nominatim (/api/robos/geo) e prévia enriquecida (/ap
     expect(row.lat).toBe(-23.551);
   });
 
-  it("/api/previa devolve nota, fonte, precisão geo e mantém regra de privacidade para 2135 (pn)", async () => {
+  it("POST /api/robos/geo limita natureza 2135 (pn=true, natureza=2135 ou pn omitido) no máximo a bairro (nivel 4)", async () => {
     const m = montar({ ROBO_TOKEN });
-    // Linha 1 = PJ normal; Linha 4 = pessoa natural (2135)
+    const nav = m.navegador();
+
+    const res = await nav(
+      "/api/robos/geo",
+      {
+        itens: [
+          { cnpj: "10000000000101", uf: "SP", pn: true, lat: -23.55, lon: -46.63, nivel: 1, precisao: "rooftop", fonte: "nominatim" },
+          { cnpj: "20000000000102", uf: "SP", pn: false, natureza: "2135", lat: -23.55, lon: -46.63, nivel: 2, precisao: "rua", fonte: "nominatim" },
+          { cnpj: "30000000000103", uf: "SP", lat: -23.55, lon: -46.63, nivel: 1, precisao: "rooftop", fonte: "nominatim" },
+        ],
+      },
+      robo,
+    );
+    expect(res.status).toBe(200);
+    expect((res.json as { gravados: number }).gravados).toBe(3);
+
+    for (const cnpj of ["10000000000101", "20000000000102", "30000000000103"]) {
+      const row = m.banco.sql.prepare("SELECT nivel, precisao FROM geo_enriquecimento WHERE cnpj = ?").get(cnpj) as {
+        nivel: number;
+        precisao: string;
+      };
+      expect(row.nivel).toBe(4);
+      expect(row.precisao).toBe("bairro");
+    }
+  });
+
+  it("/api/previa devolve nota, fonte, precisão geo, respeita teto de 5 CNPJs e mantém regra de privacidade para 2135 (pn)", async () => {
+    const m = montar({ ROBO_TOKEN });
     const [pj, ei] = await lerRegistros(m.env, VERSAO, "SP", [1, 4]);
     const nav = m.navegador();
 
-    // Envia reputação e geo para PJ (e tenta enviar geo para EI — previa ainda assim restringe EI a bairro)
     await nav(
       "/api/robos/enriquecimento",
       {
@@ -84,12 +110,20 @@ describe("geocodificação Nominatim (/api/robos/geo) e prévia enriquecida (/ap
       "/api/robos/geo",
       {
         itens: [
-          { cnpj: pj!.cnpj, uf: "SP", lat: -23.551, lon: -46.634, nivel: 1, precisao: "rooftop", fonte: "nominatim" },
-          { cnpj: ei!.cnpj, uf: "SP", lat: -23.552, lon: -46.635, nivel: 1, precisao: "rooftop", fonte: "nominatim" },
+          { cnpj: pj!.cnpj, uf: "SP", pn: false, lat: -23.551, lon: -46.634, nivel: 1, precisao: "rooftop", fonte: "nominatim" },
+          { cnpj: ei!.cnpj, uf: "SP", pn: true, lat: -23.552, lon: -46.635, nivel: 1, precisao: "rooftop", fonte: "nominatim" },
         ],
       },
       robo,
     );
+
+    // Mesmo no D1, o EI já foi gravado no máximo em bairro
+    const eiGeo = m.banco.sql.prepare("SELECT nivel, precisao FROM geo_enriquecimento WHERE cnpj = ?").get(ei!.cnpj) as {
+      nivel: number;
+      precisao: string;
+    };
+    expect(eiGeo.nivel).toBe(4);
+    expect(eiGeo.precisao).toBe("bairro");
 
     const res = await nav(`/api/previa?uf=SP&l=${encodeURIComponent(compactar([1, 4]))}`);
     expect(res.status).toBe(200);
@@ -105,6 +139,11 @@ describe("geocodificação Nominatim (/api/robos/geo) e prévia enriquecida (/ap
     expect(p4.rua).toBeNull();
     expect((p4.geo as { nivel: number }).nivel).toBeGreaterThanOrEqual(4);
     expect((p4.geo as { precisao: string }).precisao).toBe("bairro");
+
+    // Teto de 5 CNPJs por chamada em /api/previa
+    const res8 = await nav(`/api/previa?uf=SP&l=${encodeURIComponent(compactar([1, 2, 3, 4, 5, 6, 7, 8]))}`);
+    expect(res8.status).toBe(200);
+    expect((res8.json as { empresas: unknown[] }).empresas.length).toBeLessThanOrEqual(5);
   });
 
   it("admin filtra empresas por CNAE e exibe dados de geo no detalhe", async () => {
@@ -132,7 +171,7 @@ describe("geocodificação Nominatim (/api/robos/geo) e prévia enriquecida (/ap
     );
     await nav(
       "/api/robos/geo",
-      { itens: [{ cnpj: pj!.cnpj, uf: "SP", lat: -23.551, lon: -46.634, nivel: 1, precisao: "rooftop", fonte: "nominatim" }] },
+      { itens: [{ cnpj: pj!.cnpj, uf: "SP", pn: false, lat: -23.551, lon: -46.634, nivel: 1, precisao: "rooftop", fonte: "nominatim" }] },
       robo,
     );
 

@@ -11,7 +11,7 @@ import {
 /** Mapa de fundo: azulejos vetoriais gratuitos do OpenFreeMap (dados do OpenStreetMap), desenhados com as nossas cores. */
 const TILEJSON = "https://tiles.openfreemap.org/planet";
 export const CREDITOS_DO_MAPA =
-  '<a href="https://openfreemap.org" target="_blank" rel="noreferrer">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a> · IBGE · Receita Federal';
+  '<a href="https://openfreemap.org" target="_blank" rel="noreferrer">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a> (<a href="https://opendatacommons.org/licenses/odbl/" target="_blank" rel="noreferrer">ODbL</a>) · IBGE · Receita Federal';
 
 /** O endereço dos azulejos muda a cada atualização do OpenFreeMap. Sem ele, o mapa segue só com as nossas camadas. */
 export async function enderecoDoFundo(): Promise<string | null> {
