@@ -24,6 +24,16 @@ type CamadaProtomaps = L.GridLayer & {
   queryTileFeaturesDebug: (lon: number, lat: number, folga?: number) => Map<string, Array<{ feature: Feature; layerName: string }>>;
 };
 
+/**
+ * O tippecanoe grava a linha da empresa (--use-attribute-for-id=l) como id da feição, não como atributo.
+ * Sem isto p.l fica vazio, nenhum ponto bate com a busca e todos são escondidos.
+ */
+export function propsDoPonto(f: Feature): PropsDoPonto {
+  const p = f.props as unknown as PropsDoPonto;
+  const id = (f as Feature & { id?: number }).id;
+  return typeof p.l === "number" || typeof id !== "number" ? p : { ...p, l: id };
+}
+
 type Caminho = Array<Array<{ x: number; y: number }>>;
 
 function tracar(ctx: CanvasRenderingContext2D, geom: Caminho) {
@@ -103,7 +113,7 @@ export function criarPontos(zoom: number): CamadaDeAzulejos {
         symbolizer: {
           draw(ctx: CanvasRenderingContext2D, geom: Caminho, z: number, f: Feature) {
             if (!estilo) return;
-            const p = f.props as unknown as PropsDoPonto;
+            const p = propsDoPonto(f);
             const s = estilo.situacao(p);
             if (s === "fora") return;
             const { x, y } = geom[0]![0]!;
@@ -126,7 +136,7 @@ export function criarPontos(zoom: number): CamadaDeAzulejos {
     devicePixelRatio: Math.min(2, window.devicePixelRatio),
     pane: "overlayPane",
   }) as unknown as CamadaProtomaps;
-  return completar(camada, "pontos", (novo) => (estilo = novo as EstiloDePonto), (f) => estilo?.situacao(f.props as unknown as PropsDoPonto) !== "fora");
+  return completar(camada, "pontos", (novo) => (estilo = novo as EstiloDePonto), (f) => estilo?.situacao(propsDoPonto(f)) !== "fora");
 }
 
 function completar(

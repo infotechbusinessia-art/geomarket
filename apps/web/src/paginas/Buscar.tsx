@@ -8,6 +8,8 @@ import {
   nomeDoLugar,
   nomeDoPublico,
   opcoesCategoria,
+  lerBairro,
+  opcoesDeBairro,
   opcoesLugar,
   opcoesPublico,
   tituloDaBusca,
@@ -137,7 +139,7 @@ export function Buscar() {
   );
   const achados = resultado.dados && "achados" in resultado.dados ? resultado.dados.achados : null;
 
-  const { dados: bairros } = useRecurso(c.cidade !== null && c.area.tipo === "bairros" ? `nomes:${c.cidade}` : null, async () => {
+  const { dados: bairros } = useRecurso(c.cidade !== null ? `nomes:${c.cidade}` : null, async () => {
     const e = await estado(c.uf);
     const i = e.ib.indexOf(c.cidade!);
     return i < 0 ? [] : (await municipio(e, i)).b.n;
@@ -148,6 +150,8 @@ export function Buscar() {
   const [filtros, setFiltros] = useState(false);
   const [editar, setEditar] = useState(false);
   const [destaque, setDestaque] = useState<Ponto | null>(null);
+  /** Sobe quando o bairro é escolhido no "Onde": o mapa vai até ele. */
+  const [pedidoDeEnquadrar, setPedidoDeEnquadrar] = useState(0);
   const comColuna = useMidia("(min-width: 1200px)");
   const ladoALado = useMidia("(min-width: 960px)");
   // No computador o mapa fica ao lado da lista; no celular só é baixado quando a pessoa abre.
@@ -156,6 +160,10 @@ export function Buscar() {
     if (vista === "mapa" || ladoALado) setMapaPronto(true);
   }, [vista, ladoALado]);
 
+  const lugaresComBairros = useMemo(
+    () => (dados && c.cidade !== null && bairros ? [...dados.lugares, ...opcoesDeBairro(c.uf, c.cidade, nomeDoLugar(c, dados.cidades).split(", ")[0] ?? "", bairros)] : dados?.lugares ?? []),
+    [dados, bairros, c.uf, c.cidade],
+  );
   if (base.erro) {
     return (
       <div className="pagina">
@@ -200,9 +208,14 @@ export function Buscar() {
       <Seletor
         rotulo="Onde"
         valor={c.cidade === null ? c.uf : String(c.cidade)}
-        opcoes={dados.lugares}
-        dica="Digite a cidade ou o estado"
+        opcoes={lugaresComBairros}
+        dica="Digite a cidade, o estado ou o bairro"
         aoEscolher={(v) => {
+          const bairro = lerBairro(v);
+          if (bairro) {
+            setPedidoDeEnquadrar((n) => n + 1);
+            return mudar({ uf: bairro.uf, cidade: bairro.cidade, area: { tipo: "bairros", bi: [bairro.bi] } });
+          }
           const i = dados.cidades.ib.indexOf(Number(v));
           mudar({ uf: i < 0 ? v : ufDaPosicao(dados.cidades.uf, i), cidade: i < 0 ? null : Number(v), area: { tipo: "tudo" } });
         }}
@@ -289,7 +302,7 @@ export function Buscar() {
         <section className="busca-mapa" aria-label="Mapa">
           {mapaPronto ? (
             <Suspense fallback={<div className="mapa osso" />}>
-              <Mapa consulta={c} achados={achados} clientes={clientes} mudar={mudar} aoVerPonto={abrir} destaque={destaque} />
+              <Mapa consulta={c} achados={achados} clientes={clientes} mudar={mudar} aoVerPonto={abrir} destaque={destaque} enquadrarEm={pedidoDeEnquadrar} />
             </Suspense>
           ) : (
             <div className="mapa osso" />

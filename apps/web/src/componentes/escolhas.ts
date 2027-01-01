@@ -76,3 +76,20 @@ export function nomeDaArea({ area }: Consulta, bairros?: readonly string[]): str
 
 export const tituloDaBusca = (publico: string, lugar: string, area: string | null) => [publico, lugar, area].filter(Boolean).join(" · ");
 export const resumoDaBusca = (n: number, titulo: string) => `${empresas(n)}: ${titulo}`;
+
+/** Valor de um bairro na lista do "Onde": bairro:UF:cidade:índice. */
+export const valorDoBairro = (uf: string, cidade: number, bi: number) => "bairro:" + uf + ":" + cidade + ":" + bi;
+
+export function lerBairro(v: string): { uf: string; cidade: number; bi: number } | null {
+  const m = /^bairro:([A-Z]{2}):(\d{7}):(\d+)$/.exec(v);
+  return m ? { uf: m[1]!, cidade: Number(m[2]), bi: Number(m[3]) } : null;
+}
+
+/** Bairros da cidade escolhida, para achar um bairro pelo nome no "Onde". */
+export function opcoesDeBairro(uf: string, cidade: number, nomeCidade: string, nomes: readonly string[]): Opcao[] {
+  return nomes.flatMap((nome, bi) =>
+    nome && nome.trim()
+      ? [{ valor: valorDoBairro(uf, cidade, bi), nome: capitalizar(nome) + ", " + nomeCidade + ", " + uf + " (bairro)", recuada: true }]
+      : [],
+  );
+}

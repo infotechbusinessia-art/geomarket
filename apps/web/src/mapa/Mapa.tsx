@@ -1,15 +1,14 @@
-import { B, UFS, ufDoCodigo, type Cnae } from "@infotech/core";
+import { B, NENHUM, UFS, ufDoCodigo, type Cnae } from "@infotech/core";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Feature } from "protomaps-leaflet";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icone } from "../componentes/Icone";
-import type { Ponto } from "../lib/area";
+import { coordenada, type Ponto } from "../lib/area";
 import { buscarNaArea, BuscaGrande, contarPorMunicipio, linhasDe, porBairro, type Achados } from "../lib/busca";
 import { alvoDe, compradoresDe, comTipos, MAX_VERTICES, type Consulta } from "../lib/consulta";
 import { curto, numero, reaisInteiros } from "../lib/formato";
 import { brasil, categorias, cnae, consumo, estado, municipio, subtipos } from "../lib/pacote";
-import { useMidia } from "../lib/midia";
 import { useRecurso } from "../lib/recurso";
 import { arredondar } from "@infotech/mercado";
 import { CREDITOS_DO_MAPA, enderecoDoFundo } from "./base";
@@ -25,7 +24,7 @@ import {
   type Pintura,
   type PropsDoPonto,
 } from "./camadas";
-import { criarAreas, criarPontos, type CamadaDeAzulejos, type EstiloDeArea, type EstiloDePonto } from "./desenho";
+import { criarAreas, criarPontos, propsDoPonto, type CamadaDeAzulejos, type EstiloDeArea, type EstiloDePonto } from "./desenho";
 
 /** De longe, estados e cidades em bolhas; a partir daqui, bairros; e então as empresas na rua. */
 const ZOOM_CIDADES = 6;
@@ -44,6 +43,7 @@ export function Mapa({
   mudar,
   aoVerPonto,
   destaque,
+  enquadrarEm = 0,
 }: {
   consulta: Consulta;
   /** Resultado da busca com a área escolhida: é o que fica em destaque. */
@@ -54,6 +54,8 @@ export function Mapa({
   aoVerPonto: (quem: { uf: string; cidade: number; linha: number }) => void;
   /** Empresa apontada na lista. */
   destaque: Ponto | null;
+  /** Muda quando o lugar é escolhido fora do mapa (bairro no "Onde"): enquadra de novo. */
+  enquadrarEm?: number;
 }) {
   const caixa = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
@@ -150,14 +152,66 @@ export function Mapa({
     };
   }, []);
 
+  // Pontos que marcam a área escolhida por bairro ou setor, para enquadrar só ela.
+  const pontosDaArea = useMemo((): Ponto[] => {
+    const { area } = c;
+    if (!foco || foco.ib !== c.cidade || (area.tipo !== "bairros" && area.tipo !== "setores")) return [];
+    const e = dados?.estado;
+    const i = e ? e.ib.indexOf(foco.ib) : -1;
+    if (!e || i < 0) return [];
+    const m = foco.m;
+    const pts: Ponto[] = [];
+    const setores = new Set<number>();
+    if (area.tipo === "setores") area.si.forEach((si) => setores.add(si));
+    else {
+      const bairros = new Set(area.bi);
+      m.s.b.forEach((b, si) => bairros.has(b) && setores.add(si));
+      // Bairro sem setor ligado (só o nome no cadastro): usa o centro do bairro.
+      for (const bi of area.bi) {
+        const y = m.b.y[bi];
+        const x = m.b.x[bi];
+        if (y != null && x != null) pts.push([y, x]);
+      }
+    }
+    const caixa = e.cx[i]!;
+    for (const si of setores) {
+      const y = m.s.y[si];
+      const x = m.s.x[si];
+      if (y == null || x == null || y === NENHUM || x === NENHUM) continue;
+      pts.push([coordenada(y, caixa[0], caixa[2]), coordenada(x, caixa[1], caixa[3])]);
+    }
+    return pts;
+  }, [c, foco, dados]);
+  const areaPorDivisao = c.area.tipo === "bairros" || c.area.tipo === "setores";
+  // O enquadramento lê sempre o estado mais novo, mas só roda quando o lugar muda ou no botão de centralizar.
+  const atual = useRef({ c, foco, pontosDaArea, areaPorDivisao });
+  atual.current = { c, foco, pontosDaArea, areaPorDivisao };
+  /** Lugar cujo enquadramento ainda espera os bairros ou setores escolhidos carregarem. */
+  const esperandoArea = useRef<string | null>(null);
+
   // Enquadra o lugar escolhido quando ele muda.
   const enquadrar = useCallback(() => {
     const m = mapa.current;
     if (!m || !dados) return;
     const e = dados.estado;
+    const { c, foco, pontosDaArea, areaPorDivisao } = atual.current;
     const { area } = c;
     if (area.tipo === "raio") return void m.fitBounds(L.latLng(area.centro).toBounds(area.km * 2000), { padding: [20, 20] });
     if (area.tipo === "poligono") return void m.fitBounds(L.latLngBounds(area.pontos), { padding: [20, 20] });
+    if (pontosDaArea.length) {
+      // Bairro ou setor escolhido: mostra a área, de perto o bastante para ver as empresas.
+      const limites = L.latLngBounds(pontosDaArea);
+      if (limites.getNorth() - limites.getSouth() < 0.002 && limites.getEast() - limites.getWest() < 0.002) m.setView(limites.getCenter(), ZOOM_PONTOS);
+      else m.fitBounds(limites.pad(0.15), { maxZoom: 16, padding: [20, 20] });
+      // As empresas só aparecem a partir do zoom dos pontos: abre já nesse nível, no meio da área.
+      if (m.getZoom() < ZOOM_PONTOS) m.setView(limites.getCenter(), ZOOM_PONTOS);
+      return;
+    }
+    // A área por bairro ou setor ainda está carregando: espera, para não abrir a cidade inteira antes.
+    if (areaPorDivisao && c.cidade !== null && (!foco || foco.ib !== c.cidade)) {
+      esperandoArea.current = `${c.uf}:${c.cidade}`;
+      return;
+    }
     const i = c.cidade === null ? -1 : e.ib.indexOf(c.cidade);
     if (i >= 0) {
       const [y0, x0, y1, x1] = e.cx[i]!;
@@ -174,8 +228,27 @@ export function Mapa({
     ]);
     // Só o lugar: mexer na área não pode tirar o mapa de onde a pessoa está.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dados, c.uf, c.cidade]);
-  useEffect(enquadrar, [enquadrar]);
+  }, [dados]);
+  useEffect(() => {
+    esperandoArea.current = null;
+    enquadrar();
+  }, [enquadrar, c.uf, c.cidade]);
+  // Bairro escolhido no "Onde": vai até ele quando os dados da área chegam.
+  const pedidoVisto = useRef(enquadrarEm);
+  useEffect(() => {
+    if (pedidoVisto.current === enquadrarEm) return;
+    if (areaPorDivisao && !pontosDaArea.length && (!foco || foco.ib !== c.cidade)) return;
+    pedidoVisto.current = enquadrarEm;
+    esperandoArea.current = null;
+    enquadrar();
+  }, [enquadrarEm, enquadrar, pontosDaArea, foco, areaPorDivisao, c.cidade]);
+  // Recarregar a página com bairros escolhidos: enquadra a área assim que os dados dela chegam, uma vez só.
+  useEffect(() => {
+    if (esperandoArea.current === null || esperandoArea.current !== `${c.uf}:${c.cidade}`) return;
+    if (!pontosDaArea.length && (!foco || foco.ib !== c.cidade)) return;
+    esperandoArea.current = null;
+    enquadrar();
+  }, [enquadrar, pontosDaArea, foco, c.uf, c.cidade]);
   useEffect(() => setSetor(null), [c.uf, c.cidade, ferramenta]);
 
   // Cores das áreas.
@@ -329,7 +402,7 @@ export function Mapa({
       const achado = pontos.current?.tocado(lng, lat, 14) as Feature | undefined;
       const cidade = f ? Number(f.props.m) : ib;
       if (achado && cidade) {
-        const p = achado.props as unknown as PropsDoPonto;
+        const p = propsDoPonto(achado);
         setSetor(null);
         return aoVerPonto({ uf: ufDoCodigo(p.u), cidade, linha: p.l });
       }
@@ -371,7 +444,6 @@ export function Mapa({
     }
   };
   const z = visao?.z ?? 4;
-  const estreito = useMidia("(max-width: 699px)");
   const legenda = pintura && (z >= ZOOM_SETORES ? pintura.cortesSetor : pintura.cortesMunicipio);
 
   return (
@@ -417,7 +489,7 @@ export function Mapa({
           </button>
         </div>
         {pintura && legenda && legenda.length > 0 && z >= 4 && (
-          <details className="mapa-legenda" open={!estreito}>
+          <details className="mapa-legenda">
             <summary>{pintura.titulo}</summary>
             <ol>
               {CORES.map((x, i) => (

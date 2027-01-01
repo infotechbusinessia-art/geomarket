@@ -1,7 +1,7 @@
 import { CREDIT_PACKAGES, CREDITOS_BONUS, LEVEL_CREDITS } from "@infotech/core";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { opcoesCategoria, opcoesLugar } from "../componentes/escolhas";
+import { lerBairro, opcoesCategoria, opcoesDeBairro, opcoesLugar } from "../componentes/escolhas";
 import { Icone } from "../componentes/Icone";
 import { Seletor } from "../componentes/Seletor";
 import { descobrirCategoria } from "../lib/categoria";
@@ -9,7 +9,7 @@ import { useExemplo } from "../lib/exemplo";
 import { empresas, numero, plural, reais } from "../lib/formato";
 import { mesPorExtenso } from "../lib/mercado";
 import { NIVEIS } from "../lib/lote";
-import { brasil, categorias, cidades } from "../lib/pacote";
+import { brasil, categorias, cidades, estado, municipio } from "../lib/pacote";
 import { useRecurso } from "../lib/recurso";
 
 export function Inicio() {
@@ -21,9 +21,38 @@ export function Inicio() {
   const navegar = useNavigate();
   const [vendo, setVendo] = useState("");
   const [lugar, setLugar] = useState("3550308");
+  // Bairros da cidade escolhida (São Paulo no começo), para achar um bairro pelo nome no "Onde".
+  const cidadeEscolhida = useMemo(() => {
+    const b = lerBairro(lugar);
+    const i = dados?.cidades.ib.indexOf(b ? b.cidade : Number(lugar)) ?? -1;
+    if (!dados || i < 0) return null;
+    let fim = 0;
+    const uf = dados.cidades.uf.find(([, n]) => i < (fim += n))![0];
+    return { uf, cidade: b ? b.cidade : Number(lugar), nome: dados.cidades.nome[i]! };
+  }, [dados, lugar]);
+  const { dados: bairrosDaCidade } = useRecurso(cidadeEscolhida ? "bairros:" + cidadeEscolhida.cidade : null, async () => {
+    const e = await estado(cidadeEscolhida!.uf);
+    const i = e.ib.indexOf(cidadeEscolhida!.cidade);
+    return i < 0 ? [] : (await municipio(e, i)).b.n;
+  });
+  const lugaresComBairros = useMemo(
+    () =>
+      cidadeEscolhida && bairrosDaCidade
+        ? [...(dados?.lugares ?? []), ...opcoesDeBairro(cidadeEscolhida.uf, cidadeEscolhida.cidade, cidadeEscolhida.nome, bairrosDaCidade)]
+        : (dados?.lugares ?? [{ valor: "3550308", nome: "São Paulo, SP" }]),
+    [dados, cidadeEscolhida, bairrosDaCidade],
+  );
 
   const ir = () => {
     const p = new URLSearchParams();
+    const bairro = lerBairro(lugar);
+    if (bairro) {
+      p.set("uf", bairro.uf);
+      p.set("cidade", String(bairro.cidade));
+      p.set("bairros", String(bairro.bi));
+      if (vendo) p.set("vendo", vendo);
+      return navegar("/buscar?" + p);
+    }
     const i = dados?.cidades.ib.indexOf(Number(lugar)) ?? -1;
     if (i >= 0) {
       let fim = 0;
@@ -56,8 +85,8 @@ export function Inicio() {
               <Seletor
                 rotulo="Onde"
                 valor={lugar}
-                opcoes={dados?.lugares ?? [{ valor: "3550308", nome: "São Paulo, SP" }]}
-                dica="Digite a cidade ou o estado"
+                opcoes={lugaresComBairros}
+                dica="Digite a cidade, o estado ou o bairro"
                 aoEscolher={setLugar}
               />
               <button type="button" className="botao botao-grande" onClick={ir}>
