@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import heapq
 import io
 import json
 import os
 import re
+import sys
+import tempfile
 import time
 import unicodedata
 from datetime import datetime, timezone
@@ -43,6 +46,7 @@ TIMEOUT = (5, 15)
 LIMITE_PADRAO = 250
 LIMITE_MAX = 400
 TETO_DIARIO = 1000
+_CNPJ_DIRETO = re.compile(r"[0-9A-Z]{12}[0-9]{2}")
 FALHAS_PARA_PARAR = 3
 CACHE_ARQUIVO = "nominatim-cache.parquet.aes"
 GEO_ATUAL_ARQUIVO = "geo-atual.parquet.aes"
@@ -363,6 +367,7 @@ def geocodificar_lote(
     agora_ts: int | None = None,
     estado: dict[str, Any] | None = None,
     teto_diario: int = TETO_DIARIO,
+    concluidas: set[str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
     """Executa geocodificação sequencial (<= 1 req/s) usando cache permanente.
 
@@ -446,6 +451,8 @@ def geocodificar_lote(
         if cached and _cache_valido(cached, ts):
             acertos_cache += 1
             processados += 1
+            if concluidas is not None:
+                concluidas.add(str(row["cnpj"]))
             if bool(cached.get("achou")):
                 achado = cached
         else:
@@ -477,6 +484,8 @@ def geocodificar_lote(
                     break
                 continue
             falhas_seguidas = 0
+            if concluidas is not None:
+                concluidas.add(str(row["cnpj"]))
             if achado:
                 cache_map[chave] = {
                     "chave": chave,
@@ -564,6 +573,7 @@ def mesclar_geo(antigo: pd.DataFrame | None, novo: pd.DataFrame) -> pd.DataFrame
     return df[COLUNAS_GEO].reset_index(drop=True)
 
 
+
 def _ler_parquet_cifrado(dep: Deposito, nome: str, contexto: str) -> pd.DataFrame | None:
     if nome not in dep.r.arquivos:
         return None
@@ -571,52 +581,132 @@ def _ler_parquet_cifrado(dep: Deposito, nome: str, contexto: str) -> pd.DataFram
     return pd.read_parquet(io.BytesIO(raw))
 
 
+def _gravar_seguro(dep: Deposito, nome: str, corpo: bytes) -> None:
+    """Sobe o arquivo novo antes de tirar o anterior: o cache permanente não pode se perder numa falha de envio."""
+    r = dep.r
+    novo = nome + ".novo"
+    if nome not in r.arquivos:
+        dep._gravar(nome, corpo)
+    else:
+        if novo in r.arquivos:
+            r.apagar(novo)
+        dep._gravar(novo, corpo)
+        if not r.abrir(criar=False):
+            raise SystemExit("A release de enriquecimento não existe.")
+        r.apagar(nome)
+        r.renomear(novo, nome)
+    if not r.abrir(criar=False):
+        raise SystemExit("A release de enriquecimento não existe.")
+
+
 def _gravar_parquet_cifrado(dep: Deposito, nome: str, contexto: str, df: pd.DataFrame) -> None:
     buf = io.BytesIO()
     df.to_parquet(buf, index=False)
-    dep._gravar(nome, de_privado.cifrar_bytes(buf.getvalue(), dep.chave, contexto))
+    _gravar_seguro(dep, nome, de_privado.cifrar_bytes(buf.getvalue(), dep.chave, contexto))
+
+
+def _recuperar_arquivos(dep: Deposito) -> None:
+    """Termina uma troca interrompida entre apagar o arquivo anterior e renomear o novo."""
+    r = dep.r
+    for nome, contexto in (
+        (CACHE_ARQUIVO, "nominatim/cache"),
+        (GEO_ATUAL_ARQUIVO, "nominatim/geo"),
+        (ESTADO_ARQUIVO, "nominatim/estado"),
+    ):
+        novo = nome + ".novo"
+        if nome not in r.arquivos and novo in r.arquivos:
+            dep._abrir(novo, contexto)
+            r.renomear(novo, nome)
 
 
 def _ler_estado(dep: Deposito | None) -> dict[str, Any]:
     if dep is None or ESTADO_ARQUIVO not in dep.r.arquivos:
         return estado_vazio()
+    # Um estado ilegível para tudo: recomeçar do zero apagaria o teto diário e a pausa por 429/403.
     try:
         raw = dep._abrir(ESTADO_ARQUIVO, "nominatim/estado")
         dados = json.loads(raw.decode("utf-8"))
         if isinstance(dados, dict):
             return dados
+    except SystemExit:
+        raise
+    except requests.RequestException:
+        raise
     except Exception:
         pass
-    return estado_vazio()
+    raise SystemExit(f"{ESTADO_ARQUIVO} existe, mas não é um estado válido. Nada foi substituído.")
 
 
 def _gravar_estado(dep: Deposito, estado: dict[str, Any]) -> None:
     raw = json.dumps(estado, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    dep._gravar(ESTADO_ARQUIVO, de_privado.cifrar_bytes(raw, dep.chave, "nominatim/estado"))
+    _gravar_seguro(dep, ESTADO_ARQUIVO, de_privado.cifrar_bytes(raw, dep.chave, "nominatim/estado"))
 
 
-def enviar_geo_api(novos: pd.DataFrame, resumo: dict[str, Any], uf: str) -> None:
-    """Envia coordenadas melhoradas ao D1 (admin) se API e ROBO_TOKEN estiverem configurados."""
+def _itens_api(novos: pd.DataFrame) -> list[dict[str, Any]]:
+    itens: list[dict[str, Any]] = []
+    for rec in novos.to_dict("records"):
+        it = {c: str(rec[c]) for c in ("cnpj", "uf", "precisao", "fonte")}
+        it.update({
+            "lat": float(rec["lat"]),
+            "lon": float(rec["lon"]),
+            "nivel": int(rec["nivel"]),
+            "atualizado_em": int(rec["atualizado_em"]),
+            # Sem indicação explícita, trata como pessoa natural (mais restritivo).
+            "pn": not (rec.get("pn") is not None and not bool(rec.get("pn"))),
+        })
+        itens.append(it)
+    return itens
+
+
+def enviar_geo_api(
+    novos: pd.DataFrame,
+    resumo: dict[str, Any],
+    uf: str,
+    *,
+    pendentes: list[dict[str, Any]] | None = None,
+    confirmar: Callable[[int], None] | None = None,
+) -> bool:
+    """Envia coordenadas melhoradas ao D1 (admin). Devolve False se alguma parte não foi gravada."""
     api_url = os.environ.get("GEOMARKET_API_URL", "").strip().rstrip("/")
     token = os.environ.get("ROBO_TOKEN", "").strip()
+    itens = [*(pendentes or []), *(_itens_api(novos) if not novos.empty else [])]
+    # Uma empresa por envio: fica a última versão.
+    itens = list({it["cnpj"]: it for it in itens}.values())
     if not api_url or not token:
-        return
+        return False
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    if not novos.empty:
-        itens = novos.to_dict("records")
-        for it in itens:
-            if "pn" not in it:
-                it["pn"] = False
-        for i in range(0, len(itens), 200):
-            try:
-                requests.post(
-                    f"{api_url}/api/robos/geo",
-                    headers=headers,
-                    json={"itens": itens[i : i + 200]},
-                    timeout=30,
-                )
-            except requests.RequestException:
+    ok = True
+    enviados = 0
+    for i in range(0, len(itens), 200):
+        lote = itens[i : i + 200]
+        try:
+            resp = requests.post(
+                f"{api_url}/api/robos/geo",
+                headers=headers,
+                json={"itens": lote},
+                timeout=60,
+                allow_redirects=False,
+            )
+            if not 200 <= resp.status_code < 300:
+                print(json.dumps({"erro_api_geo": resp.status_code}), flush=True)
+                ok = False
                 break
+            corpo = resp.json()
+            if not isinstance(corpo, dict) or not corpo.get("ok"):
+                print(json.dumps({"erro_api_geo": "resposta_invalida"}), flush=True)
+                ok = False
+                break
+            enviados += len(lote)
+            if confirmar:
+                confirmar(len(lote))
+            ignorados = len(lote) - int(corpo.get("gravados", len(lote)))
+            if ignorados > 0:
+                print(json.dumps({"api_ignorados": ignorados}), flush=True)
+        except (requests.RequestException, ValueError, TypeError) as e:
+            print(json.dumps({"erro_api_geo": type(e).__name__}), flush=True)
+            ok = False
+            break
+    resumo["enviados_api"] = enviados
     try:
         requests.post(
             f"{api_url}/api/robos/progresso",
@@ -624,7 +714,9 @@ def enviar_geo_api(novos: pd.DataFrame, resumo: dict[str, Any], uf: str) -> None
             json={
                 "frente": "G",
                 "uf": uf,
-                "estado": "bloqueada" if (resumo.get("parou_por") or "").startswith(("rate_limit", "parado_ate")) else "ok",
+                "estado": "erro" if not ok else (
+                    "bloqueada" if (resumo.get("parou_por") or "").startswith(("rate_limit", "parado_ate")) else "ok"
+                ),
                 "fila": resumo.get("fila", 0),
                 "feitos": resumo.get("processados", 0),
                 "achados": resumo.get("melhorados", 0),
@@ -632,84 +724,242 @@ def enviar_geo_api(novos: pd.DataFrame, resumo: dict[str, Any], uf: str) -> None
                 "detalhe": f"Nominatim {uf}: {resumo.get('melhorados', 0)} melhorados, {resumo.get('acertos_cache', 0)} cache",
             },
             timeout=15,
+            allow_redirects=False,
         )
     except requests.RequestException:
         pass
+    return ok
+
+
+def _municipios() -> dict[int, str]:
+    ref_path = Path(__file__).resolve().parents[3] / "data" / "ref" / "municipios.json"
+    if not ref_path.exists():
+        return {}
+    bruto = json.loads(ref_path.read_text(encoding="utf-8"))
+    nomes = {int(x["tom"]): x["nome"] for x in bruto if x.get("tom") is not None}
+    for x in bruto:
+        if x.get("ibge") is not None and x.get("nome"):
+            nomes[int(x["ibge"])] = x["nome"]
+    return nomes
+
+
+class _Candidato:
+    """Entrada do heap: o pior candidato selecionado fica no topo."""
+
+    __slots__ = ("ordem", "dados")
+
+    def __init__(self, ordem: tuple[int, int, str], dados: tuple):
+        self.ordem = ordem
+        self.dados = dados
+
+    def __lt__(self, outro: "_Candidato") -> bool:
+        return self.ordem > outro.ordem
+
+
+def ler_fila_cifrada(
+    binario: Path,
+    indice: Path,
+    *,
+    versao: str,
+    uf: str,
+    chave: bytes,
+    limite: int,
+    enriquecidos: set[str],
+    feitos: set[str],
+) -> pd.DataFrame:
+    """Lê privado-UF bloco a bloco e guarda só as melhores empresas da fila.
+
+    SP tem quase 5 milhões de empresas: carregar tudo em memória de uma vez derruba o runner.
+    As colunas e a chave são as mesmas de de_privado.ler_uf.
+    """
+    import numpy as np
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    lim = max(1, min(LIMITE_MAX, int(limite)))
+    aes = AESGCM(chave)
+    off = np.frombuffer(de_privado._abrir(aes, indice.read_bytes(), f"{versao}/{uf}/indice"), dtype="<u4")
+    if not len(off) or int(off[-1]) != binario.stat().st_size:
+        raise SystemExit(f"{uf}: tamanho do bin difere do índice.")
+    municipios = _municipios()
+    heap: list[_Candidato] = []
+    with binario.open("rb") as f:
+        for b in range(len(off) - 1):
+            f.seek(int(off[b]))
+            bloco = f.read(int(off[b + 1]) - int(off[b]))
+            texto = de_privado._abrir(aes, bloco, f"{versao}/{uf}/{b}").decode()
+            for n, line in enumerate(texto.split("\n")):
+                if not line:
+                    continue
+                c = line.split("\t")
+                if len(c) != 29:
+                    raise SystemExit(f"{uf} bloco {b} linha {n}: {len(c)} colunas")
+                # Mesma regra de selecionar_fila: pessoa natural (2135) fica fora desta fila.
+                if c[10] == "1":
+                    continue
+                nivel = int(c[25] or 0)
+                if nivel == 1 or (not c[13] and not _cep_limpo(c[15])):
+                    continue
+                bruto = c[0]
+                empresa = bruto if _CNPJ_DIRETO.fullmatch(bruto) else _cnpj.limpar(bruto)
+                if not empresa or empresa in feitos:
+                    continue
+                score = int(c[26] or 0)
+                tier = 1 if empresa in enriquecidos else (2 if nivel == 0 or nivel >= 3 else 3)
+                ordem = (tier, -score, empresa)
+                if len(heap) < lim:
+                    heapq.heappush(heap, _Candidato(ordem, tuple(c)))
+                elif ordem < heap[0].ordem:
+                    heapq.heapreplace(heap, _Candidato(ordem, tuple(c)))
+    rows = []
+    for cand in sorted(heap, key=lambda x: x.ordem):
+        c = cand.dados
+        mun = int(c[11] or 0)
+        rows.append({
+            "cnpj": cand.ordem[2],
+            "uf": uf,
+            "pn": c[10] == "1",
+            "municipio": mun,
+            "municipio_nome": municipios.get(mun, ""),
+            "bairro": c[12] or None,
+            "logradouro": c[13] or None,
+            "numero": c[14] or None,
+            "cep": c[15] or None,
+            "nivel": int(c[25] or 0),
+            "score": int(c[26] or 0),
+        })
+    return pd.DataFrame(rows, columns=[
+        "cnpj", "uf", "pn", "municipio", "municipio_nome", "bairro", "logradouro", "numero", "cep", "nivel", "score",
+    ])
+
+
+def _publicar_na_api(dep: Deposito, estado: dict[str, Any], resumo: dict[str, Any], uf: str) -> bool:
+    pendentes = list(estado.get("pendentes_api") or [])
+    total = 0
+
+    def confirmar(n: int) -> None:
+        nonlocal total
+        total += n
+
+    ok = enviar_geo_api(geo_vazio(), resumo, uf, pendentes=pendentes, confirmar=confirmar)
+    if pendentes and total:
+        estado["pendentes_api"] = pendentes[total:]
+        _gravar_estado(dep, estado)
+    return ok
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Geocodificação lenta via OSM Nominatim (<= 1 req/s)")
     ap.add_argument("--uf", default="", help="UF de 2 letras; vazio usa rodízio diário")
     ap.add_argument("--limite", type=int, default=int(os.environ.get("NOMINATIM_LIMITE", LIMITE_PADRAO)))
-    ap.add_argument("--versao", default=os.environ.get("GEOMARKET_VERSAO", "2026-11"))
-    ap.add_argument("--privado-dir", default="", help="Pasta local com privado-UF.bin/indice (pula download)")
+    ap.add_argument(
+        "--versao",
+        default=os.environ.get("GEOMARKET_VERSAO") or os.environ.get("GEOMARKET_MES") or "2026-11",
+    )
+    ap.add_argument("--privado-dir", default="", help="Pasta local com privado-UF.bin/indice (só leitura, sem enviar)")
     args = ap.parse_args(argv)
 
     uf = args.uf.strip().upper() or ufs_rodizio_geo(1)[0]
     if uf not in UFS:
-        raise SystemExit(f"UF inválida: {uf}")
+        raise SystemExit("UF inválida.")
 
-    from geomarket.publicar import Release
+    from geomarket.publicar import MANIFESTO, Release
 
     repo_dados = os.environ.get("GEOMARKET_REPO_DADOS", "").strip()
-    token_dados = os.environ.get("DADOS_TOKEN", "").strip()
+    # Os workflows de enriquecimento passam DADOS_TOKEN como GITHUB_DATA_TOKEN.
+    token_dados = (os.environ.get("DADOS_TOKEN", "") or os.environ.get("GITHUB_DATA_TOKEN", "")).strip()
     chave = de_privado.chave_de_env()
 
+    dep: Deposito | None = None
+    enriq_cnpjs: set[str] = set()
     if args.privado_dir:
         pdir = Path(args.privado_dir)
-        df_uf = de_privado.ler_uf(
-            pdir / f"privado-{uf}.bin", pdir / f"privado-{uf}.indice", versao=args.versao, uf=uf, chave=chave
-        )
-        dep = None
         estado = estado_vazio()
         cache_df = cache_vazio()
         geo_antigo = geo_vazio()
-        enriq_cnpjs: set[str] = set()
+        fila = ler_fila_cifrada(
+            pdir / f"privado-{uf}.bin", pdir / f"privado-{uf}.indice",
+            versao=args.versao, uf=uf, chave=chave, limite=args.limite, enriquecidos=set(), feitos=set(),
+        )
     else:
         if not repo_dados or not token_dados:
             raise SystemExit("GEOMARKET_REPO_DADOS e DADOS_TOKEN são obrigatórios sem --privado-dir.")
-        rel = Release(repo_dados, token_dados, f"dados-{args.versao}")
-        dep = Deposito(rel, chave)
+        if not os.environ.get("GEOMARKET_API_URL", "").strip() or not os.environ.get("ROBO_TOKEN", "").strip():
+            raise SystemExit("GEOMARKET_API_URL e ROBO_TOKEN são obrigatórios sem --privado-dir.")
+
+        # Cache, coordenadas e estado ficam na release privada "enriquecimento".
+        rel_geo = Release(repo_dados, token_dados, ETIQUETA)
+        rel_geo.exigir_privado()
+        if not rel_geo.abrir(criar=True):
+            raise SystemExit(f"A release {ETIQUETA} não existe.")
+        dep = Deposito(rel_geo, chave)
+        _recuperar_arquivos(dep)
         estado = _ler_estado(dep)
         hoje = _hoje_utc()
+        parou = None
         if estado.get("parado_ate") and str(estado["parado_ate"]) >= hoje:
-            print(json.dumps({"uf": uf, "processados": 0, "melhorados": 0, "erros": 0, "erro_429": 0, "parou_por": f"parado_ate:{estado['parado_ate']}"}, ensure_ascii=False), flush=True)
-            return 0
-        if estado.get("dia") == hoje and int(estado.get("consultas") or 0) >= TETO_DIARIO:
-            print(json.dumps({"uf": uf, "processados": 0, "melhorados": 0, "erros": 0, "erro_429": 0, "parou_por": "teto_diario"}, ensure_ascii=False), flush=True)
-            return 0
-        df_uf = dep.privado_uf(uf)
+            parou = f"parado_ate:{estado['parado_ate']}"
+        elif estado.get("dia") == hoje and int(estado.get("consultas") or 0) >= TETO_DIARIO:
+            parou = "teto_diario"
+        if parou:
+            # Sem consultar o Nominatim; só reenvia o que ficou pendente na API.
+            api_ok = True
+            if estado.get("pendentes_api"):
+                api_ok = _publicar_na_api(
+                    dep, estado,
+                    {"fila": 0, "processados": 0, "melhorados": 0, "acertos_cache": 0, "erros": 0, "parou_por": parou},
+                    uf,
+                )
+            print(json.dumps({"uf": uf, "processados": 0, "melhorados": 0, "erros": 0, "erro_429": 0,
+                              "acertos_cache": 0, "parou_por": parou}, ensure_ascii=False), flush=True)
+            return 0 if api_ok else 1
+
         cache_df = _ler_parquet_cifrado(dep, CACHE_ARQUIVO, "nominatim/cache")
         geo_antigo = _ler_parquet_cifrado(dep, GEO_ATUAL_ARQUIVO, "nominatim/geo")
         atual_df = dep.atual()
-        enriq_cnpjs = set(atual_df["cnpj"].astype(str)) if atual_df is not None and not atual_df.empty else set()
+        if atual_df is not None and not atual_df.empty:
+            enriq_cnpjs = set(atual_df["cnpj"].astype(str))
+        del atual_df
 
-    # Anexa nome do município a partir da tabela de referência local
-    ref_path = Path(__file__).resolve().parents[3] / "data" / "ref" / "municipios.json"
-    if ref_path.exists() and not df_uf.empty:
-        bruto = json.loads(ref_path.read_text(encoding="utf-8"))
-        por_tom = {int(x["tom"]): x["nome"] for x in bruto if x.get("tom") is not None}
-        por_ibge = {int(x["ibge"]): x["nome"] for x in bruto if x.get("ibge") is not None}
-        df_uf["municipio_nome"] = df_uf["municipio"].map(
-            lambda x: (por_ibge.get(int(x)) or por_tom.get(int(x), "")) if pd.notna(x) else ""
-        )
+        feitos = set(map(str, estado.get("empresas_feitas") or []))
+        if geo_antigo is not None and not geo_antigo.empty:
+            feitos.update(geo_antigo["cnpj"].astype(str))
 
-    ja_melhorados = (
-        set(geo_antigo.loc[geo_antigo["nivel"] <= 1, "cnpj"].astype(str))
-        if geo_antigo is not None and not geo_antigo.empty
-        else set()
-    )
-    fila = selecionar_fila(df_uf, enriquecidos_cnpjs=enriq_cnpjs, ja_melhorados=ja_melhorados, limite=args.limite)
-    novos_df, cache_out, resumo = geocodificar_lote(fila, cache_df, estado=estado)
+        # A base vendável vem da release dados-<versao>, só em arquivos temporários cifrados.
+        rel = Release(repo_dados, token_dados, f"dados-{args.versao}")
+        if not rel.abrir(criar=False):
+            raise SystemExit(f"A release dados-{args.versao} não existe.")
+        if MANIFESTO not in rel.arquivos:
+            raise SystemExit(f"A release dados-{args.versao} está incompleta (sem manifesto).")
+        with tempfile.TemporaryDirectory() as t:
+            binario = Path(t) / f"privado-{uf}.bin"
+            indice = Path(t) / f"privado-{uf}.indice"
+            for p in (binario, indice):
+                if p.name not in rel.arquivos:
+                    raise SystemExit(f"Falta {p.name} na release dados-{args.versao}.")
+                rel.trazer(p.name, p)
+            fila = ler_fila_cifrada(
+                binario, indice, versao=args.versao, uf=uf, chave=chave, limite=args.limite,
+                enriquecidos=enriq_cnpjs, feitos=feitos,
+            )
 
+    concluidas: set[str] = set()
+    novos_df, cache_out, resumo = geocodificar_lote(fila, cache_df, estado=estado, concluidas=concluidas)
+
+    api_ok = True
     if dep is not None:
+        # Primeiro grava tudo cifrado. Se a API falhar, o que ficou pendente vai na próxima execução.
         if not cache_out.empty:
             _gravar_parquet_cifrado(dep, CACHE_ARQUIVO, "nominatim/cache", cache_out)
         geo_final = mesclar_geo(geo_antigo, novos_df)
         if not geo_final.empty:
             _gravar_parquet_cifrado(dep, GEO_ATUAL_ARQUIVO, "nominatim/geo", geo_final)
+        estado["empresas_feitas"] = sorted(set(map(str, estado.get("empresas_feitas") or [])) | concluidas)
+        pendentes = {it["cnpj"]: it for it in (estado.get("pendentes_api") or [])}
+        for it in _itens_api(novos_df):
+            pendentes[it["cnpj"]] = it
+        estado["pendentes_api"] = list(pendentes.values())
         _gravar_estado(dep, estado)
-        enviar_geo_api(novos_df, resumo, uf)
+        api_ok = _publicar_na_api(dep, estado, resumo, uf)
 
     # Logs públicos: apenas contadores agregados (sem endereços, CNPJs, coordenadas ou respostas do Nominatim).
     print(json.dumps({
@@ -719,10 +969,36 @@ def main(argv: list[str] | None = None) -> int:
         "erros": resumo["erros"],
         "erro_429": resumo["erro_429"],
         "acertos_cache": resumo["acertos_cache"],
+        "enviados_api": resumo.get("enviados_api", 0),
         "parou_por": resumo["parou_por"],
     }, ensure_ascii=False), flush=True)
-    return 0
+    return 0 if api_ok else 1
+
+
+def executar() -> int:
+    """Entrada do Actions: em caso de erro, mostra só o tipo e onde ocorreu, nunca a mensagem com dados."""
+    try:
+        return main()
+    except SystemExit as e:
+        # Release._pedir inclui um trecho da resposta do GitHub; corta para não publicar conteúdo.
+        if isinstance(e.code, str):
+            msg = e.code
+            m = re.match(r"GitHub respondeu (\d+)", msg)
+            print(json.dumps({"erro": "SystemExit", **({"github_status": int(m.group(1))} if m else {})}), file=sys.stderr, flush=True)
+            if not m:
+                print(msg, file=sys.stderr, flush=True)
+            return 1
+        raise
+    except Exception as e:
+        import traceback
+
+        quadros = [
+            f"{Path(fr.filename).name}:{fr.lineno}:{fr.name}"
+            for fr in traceback.extract_tb(e.__traceback__)
+        ]
+        print(json.dumps({"erro": type(e).__name__, "onde": quadros}), file=sys.stderr, flush=True)
+        return 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(executar())
