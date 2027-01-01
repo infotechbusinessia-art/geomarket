@@ -1,12 +1,14 @@
 import { lerRegistros } from "../dados/registros.js";
 import { compactar, deBase64, descompactar, paraBase64 } from "@infotech/core";
 import { Hono } from "hono";
+import { adminDaSessao } from "../admin/auth.js";
+import { linhaDeAuditoria } from "../admin/auditoria.js";
 import { ErroDeUso, type Contexto, type Ctx } from "../ambiente.js";
 import { cotar, type Cotacao } from "../compra/cotacao.js";
 import { entregarParte, type ItemGuardado } from "../compra/entrega.js";
 import { retirados } from "../compra/optout.js";
 import { atual, conferirLinhas } from "../dados/pacote.js";
-import { agora, contaExistente, garantirConta, sha256Hex } from "../visitante.js";
+import { agora, contaExistente, garantirConta, garantirContaDoAdmin, sha256Hex } from "../visitante.js";
 import { debito, saldoDaConta } from "../wallet.js";
 import { exigirVersao } from "./previa.js";
 
@@ -78,12 +80,15 @@ export const compras = new Hono<Ctx>()
     const { versao, itens } = await c.req.json<{ versao?: unknown; itens?: unknown }>();
     await conferirVersao(c, versao);
     const conta = await contaExistente(c, db);
+    const admin = Boolean(await adminDaSessao(c));
     const q = await cotar(c.env, db, conta, itens);
     const porNivel = [0, 0, 0];
     q.novas.forEach((n) => porNivel[n.nivel]!++);
     return c.json({
       empresas: q.novas.length,
-      creditos: q.creditos,
+      // Admin não gasta crédito: o carrinho mostra 0 e nunca pede para comprar créditos.
+      creditos: admin ? 0 : q.creditos,
+      admin,
       por_nivel: porNivel,
       ja_compradas: q.jaCompradas,
       retiradas: q.retiradas,
@@ -94,7 +99,8 @@ export const compras = new Hono<Ctx>()
     const db = c.get("db");
     const corpo = await c.req.json<{ versao?: unknown; itens?: unknown; descricao?: unknown; idem?: string }>();
     if (!/^[\w-]{8,64}$/.test(corpo.idem ?? "")) throw new ErroDeUso(400, "Identificador da compra inválido.");
-    const conta = await garantirConta(c, db);
+    const admin = await adminDaSessao(c);
+    const conta = admin ? await garantirContaDoAdmin(c, db) : await garantirConta(c, db);
     const id = (await sha256Hex(`${conta}:${corpo.idem}`)).slice(0, 32);
     const jaFeita = async () => {
       const p = await db.prepare("SELECT * FROM pedido WHERE id = ?").bind(id).first<Pedido>();
@@ -112,8 +118,9 @@ export const compras = new Hono<Ctx>()
     if (!cotacao.novas.length) {
       throw new ErroDeUso(409, "Você já comprou estas empresas. O arquivo está em Compras.");
     }
-    const { creditos } = cotacao;
-    const instrucoes = await debito(db, { contaId: conta, creditos, produto: "lead", referencia: id, idem: id });
+    // Admin: sem débito e sem conferir saldo. Os limites técnicos (tamanho da compra, limites por minuto) continuam.
+    const creditos = admin ? 0 : cotacao.creditos;
+    const instrucoes = admin ? [] : await debito(db, { contaId: conta, creditos, produto: "lead", referencia: id, idem: id });
     if (!instrucoes) {
       throw new ErroDeUso(402, "Créditos insuficientes.", { saldo: await saldoDaConta(db, conta), necessario: creditos });
     }
@@ -132,6 +139,9 @@ export const compras = new Hono<Ctx>()
     };
     try {
       await db.batch([
+        ...(admin
+          ? [linhaDeAuditoria(db, admin, "compra.admin", null, { compra: id, empresas: cotacao.novas.length, creditos_nao_cobrados: cotacao.creditos })]
+          : []),
         ...instrucoes,
         db
           .prepare(

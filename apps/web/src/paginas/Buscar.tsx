@@ -475,7 +475,18 @@ function Resultados({
     // Nome do bairro só em busca por cidade: no estado seria um arquivo por município à vista.
     return { ctx, nomes: i < 0 ? null : { mun: i, bairros: (await municipio(ctx.estado, i)).b.n } };
   });
-  const parciais = useNomes(c, achados, titulo);
+  const [faixa, setFaixa] = useState<[number, number]>([0, 12]);
+  const aoFaixa = useCallback((de: number, ate: number) => setFaixa((f) => (f[0] === de && f[1] === ate ? f : [de, ate])), []);
+  // Empresas à vista, na ordem da lista: o admin e quem já comprou veem o nome delas sem máscara.
+  const aVista = useMemo(() => {
+    const linhas: number[] = [];
+    for (let k = faixa[0]; k < Math.min(faixa[1], achados.total); k++) {
+      const p = posicoes ? posicoes[k]! : k;
+      linhas.push(achados.grupos[achados.g[p]!]!.seg.linha + achados.i[p]!);
+    }
+    return linhas;
+  }, [faixa, achados, posicoes]);
+  const parciais = useNomes(c, achados, titulo, aVista, compradas.size > 0);
 
   const mostrarNoMapa = useRef(aoApontar);
   mostrarNoMapa.current = aoApontar;
@@ -587,6 +598,7 @@ function Resultados({
             total={total}
             altura={ALTURA}
             rotulo={titulo}
+            aoFaixa={aoFaixa}
             desenhar={(k, topo, altura, de) => {
               const p = posicoes ? posicoes[k]! : k;
               const g = achados.grupos[achados.g[p]!]!;
@@ -678,12 +690,21 @@ function textosDe(apoio: { ctx: Contexto; nomes: { mun: number; bairros: string[
 }
 
 /** Parte do nome das cinco melhores, para conferir se a busca é a que a pessoa quer. O pedido também registra a busca. */
-function useNomes(c: Consulta, achados: Achados, titulo: string): ReadonlyMap<number, Previa> {
+function useNomes(
+  c: Consulta,
+  achados: Achados,
+  titulo: string,
+  aVista: number[],
+  temCompradas: boolean,
+): ReadonlyMap<number, Previa> {
+  const [admin, setAdmin] = useState(false);
   const linhas = useMemo(() => {
     const cinco: number[] = [];
     for (let k = 0; k < Math.min(5, achados.total); k++) cinco.push(achados.grupos[achados.g[k]!]!.seg.linha + achados.i[k]!);
-    return cinco.sort((a, b) => a - b);
-  }, [achados]);
+    // Só o admin e quem tem compras pedem as empresas à vista; o servidor limita a 60 por pedido.
+    const todas = admin || temCompradas ? [...cinco, ...aVista.slice(0, 60)] : cinco;
+    return [...new Set(todas)].sort((a, b) => a - b);
+  }, [achados, aVista, admin, temCompradas]);
   const pedido = useAssentado(
     `/api/previa?${new URLSearchParams({
       uf: c.uf,
@@ -695,8 +716,22 @@ function useNomes(c: Consulta, achados: Achados, titulo: string): ReadonlyMap<nu
     700,
   );
   // Busca vazia também é registrada: mostra ao admin o que os clientes procuram e a base não tem.
-  const { dados } = useRecurso(pedido, () => api<{ empresas: Previa[] }>(pedido));
-  return useMemo(() => new Map(dados?.empresas.map((p) => [p.linha, p])), [dados]);
+  const { dados } = useRecurso(pedido, () => api<{ empresas: Previa[]; admin?: boolean }>(pedido));
+  useEffect(() => {
+    if (dados?.admin) setAdmin(true);
+  }, [dados]);
+  // Guarda os nomes já recebidos: ao rolar, as empresas que saíram da tela não voltam ao título genérico.
+  const guardados = useRef(new Map<number, Previa>());
+  const ufGuardada = useRef(c.uf);
+  return useMemo(() => {
+    // O número da linha só vale dentro da UF.
+    if (ufGuardada.current !== c.uf) {
+      guardados.current = new Map();
+      ufGuardada.current = c.uf;
+    }
+    for (const p of dados?.empresas ?? []) guardados.current.set(p.linha, p);
+    return new Map(guardados.current);
+  }, [dados, c.uf]);
 }
 
 function SalvarLista({ busca, titulo, total }: { busca: string; titulo: string; total: number }) {

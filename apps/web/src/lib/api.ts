@@ -49,6 +49,10 @@ export type Previa = {
   unidades?: number;
   simples?: boolean;
   sinais?: SinaisPrevia | null;
+  /** Só vem quando o servidor liberou o nome: admin logado, ou empresa já comprada pela conta. */
+  aberto?: "admin" | "compra";
+  razao?: string | null;
+  fantasia?: string | null;
 };
 
 export type Compra = {

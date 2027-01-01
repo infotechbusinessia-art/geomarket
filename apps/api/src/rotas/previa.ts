@@ -1,14 +1,19 @@
 import { descompactar, SUBTIPO_MINIMO_FILTRO } from "@infotech/core";
 import { Hono } from "hono";
+import { adminDaSessao } from "../admin/auth.js";
+import { registrarAuditoria } from "../admin/auditoria.js";
 import { ErroDeUso, type Ctx } from "../ambiente.js";
+import { jaCompradas } from "../compra/cotacao.js";
 import { retirados } from "../compra/optout.js";
-import { atual, conferirLinhas } from "../dados/pacote.js";
+import { atual, conferirLinhas, etiquetasDe } from "../dados/pacote.js";
 import { chaveDosDados, lerRegistros } from "../dados/registros.js";
 import { hojeUtc } from "../quotas/counters.js";
 import { subtipoPublico } from "../subtipos.js";
-import { agora } from "../visitante.js";
+import { agora, contaExistente } from "../visitante.js";
 
 const MAXIMO = 5;
+/** Admin e clientes com compras podem pedir os nomes das empresas à vista na lista (rolagem). */
+const MAXIMO_LISTA = 60;
 
 const PRECISAO_POR_NIVEL: Record<number, string> = {
   1: "rooftop",
@@ -72,12 +77,27 @@ function sinaisDeExtra(ex: Record<string, unknown>) {
 const rotulo = (texto: string | undefined) =>
   (texto ?? "").replace(/[^\p{L}\p{N} ·,.()/-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 90);
 
+/**
+ * Quem pode ver nome sem máscara, decidido só no servidor:
+ * - admin com sessão válida: todas as empresas (menos empresário individual);
+ * - cliente logado: só as empresas que a conta dele já comprou.
+ * Os demais continuam com o nome parcial.
+ */
+async function quemVeNomes(c: Parameters<typeof adminDaSessao>[0]) {
+  const admin = await adminDaSessao(c);
+  const conta = await contaExistente(c, c.get("db"));
+  const compradas = admin || !conta ? new Map<number, number>() : await jaCompradas(c.get("db"), conta);
+  return { admin, conta, compradas };
+}
+
 /** Até cinco nomes com parte escondida, para o cliente conferir se a busca é a que ele quer. Também registra a busca. */
 export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
   const db = c.get("db");
   const q = c.req.query();
   const uf = q.uf ?? "";
-  const linhas = descompactar(q.l ?? "").slice(0, MAXIMO);
+  const quem = await quemVeNomes(c);
+  const listaAmpliada = Boolean(quem.admin) || quem.compradas.size > 0;
+  const linhas = descompactar(q.l ?? "").slice(0, listaAmpliada ? MAXIMO_LISTA : MAXIMO);
   await conferirLinhas(c.env, uf, linhas);
 
   const fora = await retirados(c.env, db);
@@ -89,6 +109,11 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
 
   const visiveis = registros.filter((r) => !fora.has(etiqueta(r.cnpj)));
   const cnpjs = visiveis.map((r) => r.cnpj);
+  // Etiqueta de cada linha, para saber se a conta já comprou a empresa (vale entre versões da base).
+  const etiquetas =
+    !quem.admin && quem.compradas.size > 0 && visiveis.length
+      ? await etiquetasDe(c.env, uf, visiveis.map((r) => r.linha))
+      : null;
 
   // Busca nota/avaliações e precisão geo atualizadas no D1 (até 5 CNPJs, consulta por PK).
   const repMap = new Map<string, { nota: number; avaliacoes: number | null; fonte: string; url: string | null }>();
@@ -131,8 +156,24 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
       .bind(crypto.randomUUID(), hojeUtc(), nome, uf, /^\d{2}$/.test(q.dv ?? "") ? q.dv : null, total, agora())
       .all();
   }
-  return c.json({
-    empresas: visiveis.map((r) => {
+  let abertos = 0;
+  const nomeAberto = (r: (typeof visiveis)[number], i: number) => {
+    // Empresário individual (2135): o nome é o da pessoa. Continua "Empresário individual" para todos.
+    if (r.pn) return {};
+    const comprada = etiquetas !== null && quem.compradas.has(etiquetas[i]!);
+    if (!quem.admin && !comprada) return {};
+    abertos++;
+    return {
+      nome: r.fantasia || r.razao || mascarar(r.fantasia || r.razao),
+      razao: r.razao || null,
+      fantasia: r.fantasia || null,
+      aberto: quem.admin ? ("admin" as const) : ("compra" as const),
+    };
+  };
+
+  const resposta = {
+    admin: Boolean(quem.admin),
+    empresas: visiveis.map((r, i) => {
       const ex = parseExtra(r.extra);
       const geoD1 = geoMap.get(r.cnpj);
       // Regra de privacidade: empresário individual (2135 / pn) fica no máximo no nível de bairro/setor.
@@ -143,6 +184,7 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
       return {
         linha: r.linha,
         nome: r.pn ? "Empresário individual" : mascarar(r.fantasia || r.razao),
+        ...nomeAberto(r, i),
         cnpj: `${r.cnpj.slice(0, 2)}.•••.•••/${r.cnpj.slice(8, 12)}-••`,
         tipo: tipoDe(ex),
         rua: r.pn || !r.logradouro ? null : mascarar(r.logradouro),
@@ -154,7 +196,12 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
         sinais: sinaisDeExtra(ex),
       };
     }),
-  });
+  };
+  if (quem.admin && abertos > 0) {
+    // Só contagens: nenhum nome nem CNPJ vai para a auditoria.
+    await registrarAuditoria(db, quem.admin, "nomes.ver", null, { uf, empresas: visiveis.length, abertos });
+  }
+  return c.json(resposta);
 });
 
 export function exigirVersao(versao: unknown, noAr: string): void {

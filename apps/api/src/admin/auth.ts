@@ -68,6 +68,26 @@ export async function entrar(c: Contexto, email: string, codigo: string): Promis
 /** Identifica a sessão para o limite por minuto, sem consultar o banco. */
 export const cookieDeAdmin = (c: Contexto) => getCookie(c, COOKIE) ?? "";
 
+/**
+ * E-mail do admin logado, ou null. Não lança erro: serve às rotas públicas (/api/previa, /v1/compras,
+ * /v1/carteira), que continuam atendendo quem não é admin. A decisão é sempre do servidor, pela sessão
+ * gravada no banco; nenhum campo enviado pelo navegador conta.
+ */
+export async function adminDaSessao(c: Contexto): Promise<string | null> {
+  const conferido = c.get("admin");
+  if (conferido) return conferido;
+  const token = getCookie(c, COOKIE);
+  if (!token) return null;
+  const sessao = await c
+    .get("db")
+    .prepare("SELECT email FROM admin_sessao WHERE token_hash = ? AND expira_em > ?")
+    .bind(await sha256Hex(token), agora())
+    .first<{ email: string }>();
+  if (!sessao || !emailsAutorizados(c.env.ADMIN_EMAILS).has(sessao.email)) return null;
+  c.set("admin", sessao.email);
+  return sessao.email;
+}
+
 /** E-mail do admin logado. Sem sessão, 401; com sessão só de comprador, 403. */
 export async function exigirAdmin(c: Contexto): Promise<string> {
   const conferido = c.get("admin");
@@ -98,11 +118,17 @@ export async function sair(c: Contexto): Promise<void> {
       .all();
   }
   gravarCookie(c, "", 0);
+  // Sessões abertas antes desta versão têm o cookie restrito a /api/admin: apaga esse também.
+  gravarCookie(c, "", 0, "/api/admin");
 }
 
-function gravarCookie(c: Contexto, valor: string, maxAge: number): void {
+/**
+ * Caminho "/": o site público (/api/previa) e as compras (/v1) também precisam saber se quem pede é o admin.
+ * Continua httpOnly, SameSite=Strict e Secure em https.
+ */
+function gravarCookie(c: Contexto, valor: string, maxAge: number, path = "/"): void {
   setCookie(c, COOKIE, valor, {
-    path: "/api/admin",
+    path,
     httpOnly: true,
     sameSite: "Strict",
     secure: new URL(c.req.url).protocol === "https:",

@@ -19,7 +19,7 @@ type Orcamento = { empresas: number; creditos: number; por_nivel: number[]; ja_c
 
 export function Carrinho() {
   const lotes = carrinho.usar();
-  const { saldo, definirSaldo, atualizar } = useConta();
+  const { saldo, admin, definirSaldo, atualizar } = useConta();
   const acesso = useAcesso().dados;
   const navegar = useNavigate();
   const [enviando, setEnviando] = useState(false);
@@ -72,9 +72,10 @@ export function Carrinho() {
     return i && qtd ? [{ i, qtd }] : [];
   });
   const semDado = o && maiores.length === 1 && !o.ja_compradas && !o.retiradas ? maiores[0]!.qtd - o.por_nivel[maiores[0]!.i]! : 0;
-  const falta = saldo === null || custo === null ? 0 : Math.max(0, custo - saldo);
+  // Admin não gasta crédito: nunca aparece "faltam créditos". Quem decide de fato é o servidor.
+  const falta = admin || saldo === null || custo === null ? 0 : Math.max(0, custo - saldo);
   const sugestao = Object.values(CREDIT_PACKAGES).find((p) => p.credits >= falta) ?? Object.values(CREDIT_PACKAGES).at(-1)!;
-  const precisaEntrar = acesso?.login === "email" && !acesso.email;
+  const precisaEntrar = !admin && acesso?.login === "email" && !acesso.email;
 
   const comprar = async () => {
     setEnviando(true);
@@ -166,7 +167,7 @@ export function Carrinho() {
           </>
         ) : (
           <>
-            <button type="button" className="botao botao-grande" disabled={enviando || saldo === null || !o?.empresas} onClick={comprar}>
+            <button type="button" className="botao botao-grande" disabled={enviando || (saldo === null && !admin) || !o?.empresas} onClick={comprar}>
               {enviando ? "Comprando…" : o && !o.empresas ? "Você já tem todas" : `Comprar por ${custo === null ? "…" : creditos(custo)}`}
             </button>
             <p className="apagado">O arquivo sai na hora, em Excel e CSV.</p>

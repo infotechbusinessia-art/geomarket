@@ -1,5 +1,6 @@
 import { CREDIT_PACKAGES, CREDITOS_BONUS, type PacoteId } from "@infotech/core";
 import { Hono } from "hono";
+import { adminDaSessao } from "../admin/auth.js";
 import { emProducao, ErroDeUso, type Contexto, type Ctx, type Env } from "../ambiente.js";
 import { aprovarPagamento, type Pagamento } from "../payments/aprovar.js";
 import {
@@ -57,8 +58,9 @@ export const carteira = new Hono<Ctx>()
   .get("/v1/carteira", async (c) => {
     const db = c.get("db");
     const conta = await contaExistente(c, db);
+    const admin = Boolean(await adminDaSessao(c));
     // Quem ainda não tem conta vê o bônus que receberá na primeira ação.
-    if (!conta) return c.json({ saldo: CREDITOS_BONUS, extrato: [] });
+    if (!conta) return c.json({ saldo: CREDITOS_BONUS, extrato: [], admin });
     const { results } = await db
       .prepare(
         `SELECT tipo, produto, SUM(delta) AS delta, MIN(criado_em) AS criado_em
@@ -67,7 +69,7 @@ export const carteira = new Hono<Ctx>()
       )
       .bind(conta)
       .all();
-    return c.json({ saldo: await saldoDaConta(db, conta), extrato: results });
+    return c.json({ saldo: await saldoDaConta(db, conta), extrato: results, admin });
   })
 
   .post("/v1/pagamentos/pix", async (c) => {
