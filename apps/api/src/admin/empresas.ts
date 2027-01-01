@@ -539,7 +539,13 @@ export const empresas = new Hono<Ctx>()
       .all<{ id: number; de: string | null; para: string | null }>();
     await exigirAuditoria(db, await exigirAdmin(c), "auditoria.ver", { acao, quantidade: results.length });
     return c.json({
-      registros: results.map((r) => ({ ...r, de: r.de && JSON.parse(r.de), para: r.para && JSON.parse(r.para) })),
+      registros: results.map((r) => {
+        const ler = (v: string | null) => {
+          if (!v) return v;
+          try { return JSON.parse(v); } catch { return v; }
+        };
+        return { ...r, de: ler(r.de), para: ler(r.para) };
+      }),
       cursor: results.length === 100 ? String(results.at(-1)!.id) : null,
     });
   });
