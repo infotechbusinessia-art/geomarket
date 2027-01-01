@@ -147,6 +147,7 @@ def sql_do_lote(
     uf = uf.upper()
     validado = conferir_validacao(validacao)
     conferir_execucao(uf, len(lote), total_diff, agora=agora, escritas_hoje=escritas_hoje)
+    conferir_execucao(uf, len(lote), total_diff, agora=agora, escritas_hoje=escritas_hoje + 1)
     if len(lote) > LOTE_SQL:
         raise ImportacaoRecusada(f"Lote com {len(lote)} linhas; o máximo por lote é {LOTE_SQL}.")
     linhas: list[str] = []
