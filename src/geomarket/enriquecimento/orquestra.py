@@ -17,7 +17,7 @@ import requests
 from geomarket import cnpj as _cnpj
 from geomarket import subtipo
 
-from . import a_lote, b_sites, c_ia, d_reputacao, envio, estado
+from . import a_lote, b_sites, c_ia, d_reputacao, envio, estado, fontes_externas
 from .deposito import execucao_atual, limpar_sancoes
 from .esquema import mesclar_linhas, normalizar, vazio
 from .estado import prioridade  # noqa: F401  (usada por quem importa daqui)
@@ -227,7 +227,7 @@ def _frente_b(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
     fila = c.fila("B", cand[proprio | cand["site"].notna()])
     f.fila = len(fila)
     avisar(f)
-    df = b_sites.enriquecer_por_email(fila, limite=len(fila), rede=c.rede, htmls=c.htmls, marcas=c.marcas)
+    df = b_sites.enriquecer_por_email(fila, limite=len(fila), rede=c.rede, htmls=c.htmls, marcas=c.marcas, plano_b=fontes_externas.sessao())
     f.feitos, f.achados = len(fila), len(df)
     f.detalhe = f"{len(df)} sites no ar; html={len(c.htmls)}"
     sites = dict(zip(df["cnpj"], df["site"]))
@@ -241,7 +241,7 @@ def _frente_c(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
     fila = c.fila("C", cand.assign(_t=~cand["cnpj"].isin(c.htmls)).sort_values("_t", kind="stable").drop(columns="_t"))
     f.fila = len(fila)
     avisar(f)
-    df, st = c_ia.enriquecer_sites(fila, c.htmls, limite=len(fila), marcas=c.marcas, ia=c_ia.nova_ia(partes=c.partes), rede=c.rede)
+    df, st = c_ia.enriquecer_sites(fila, c.htmls, limite=len(fila), marcas=c.marcas, ia=c_ia.nova_ia(partes=c.partes), rede=c.rede, plano_b=fontes_externas.sessao())
     f.feitos, f.achados, f.erros = st.get("vistos", 0), len(df), st.get("erros_ia", 0)
     f.detalhe = (
         f"{st.get('com_cardapio', 0)} cardápios em {len(df)} sites; ia={st.get('provedor_usado') or st.get('provedor')} chamadas={st.get('chamadas_ia', 0)}"
@@ -361,6 +361,12 @@ def rodar(
     final.to_parquet(atual, index=False)
     estado.juntar(c.estado, parte.marcas).to_parquet(arq_estado, index=False)
     ruim = any(resumo[n]["estado"] in ("erro", "quebrada") for n in pedidas)
+    if {"B", "C"} & set(pedidas):
+        cc = fontes_externas.contadores()
+        parte.uso = {**parte.uso, "cc": cc["cc_tentativas"]}
+        parte.gravar()
+        print(fontes_externas.linha_contadores(), flush=True)
+        resumo["cc"] = cc
     envio.execucao(exec_id, uf, "parcial" if ruim else "ok", inicio, {"uso": parte.uso, **{n: {k: v for k, v in resumo[n].items() if k != "autoteste"} for n in pedidas}})
     resumo.update(linhas=len(final), arquivo=str(atual), parte=str(parte.pasta), uso=parte.uso)
     return resumo

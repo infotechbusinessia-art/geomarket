@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import re
 import time
+from typing import Any
 
 import pandas as pd
 
 from geomarket import cnpj as _limpo
 
-from . import cardapio, estado, pagina
+from . import cardapio, estado, fontes_externas, pagina
 from .esquema import normalizar
 from .ia import numero
 from .rede import Pagina, Recusa, Rede, dominio
@@ -72,11 +73,13 @@ def enriquecer_por_email(
     rede: Rede | None = None,
     htmls: dict[str, str] | None = None,
     marcas: list[dict] | None = None,
+    plano_b: Any = None,
 ) -> pd.DataFrame:
     """empresas: colunas cnpj, email (e opcionalmente site já conhecido).
 
     Se `htmls` for passado, guarda o HTML baixado (cnpj → texto) para a frente C reusar.
     `marcas` recebe a situação de cada empresa vista, inclusive das que não têm site.
+    `plano_b` (Common Crawl): entra só quando o site do domínio conhecido não abre ou abre quase sem texto.
     """
     r = rede or Rede()
     marcas = marcas if marcas is not None else []
@@ -98,12 +101,30 @@ def enriquecer_por_email(
                 motivo = str(e)
         else:
             p, motivo = achar_site(dom, r)
-        if p is None and "robots" not in motivo:
+        falhou = p is None and "robots" not in motivo
+        vivo = p.texto if p is not None else None
+        fino = p is not None and fontes_externas.pouco_texto(vivo)
+        cap = None
+        if plano_b is not None and (falhou or fino):
+            try:
+                cap = plano_b.buscar(dom)
+            except Exception:  # noqa: BLE001  (o plano B nunca derruba a frente)
+                cap = None
+            if cap is not None and fino and fontes_externas.tamanho_texto(cap.html) <= fontes_externas.tamanho_texto(vivo):
+                cap = None  # o arquivado não diz mais que o site atual
+        if falhou and cap is None:
             some = motivo == "domínio não existe" or "política" in motivo or "interna" in motivo or motivo in ("HTTP 404", "HTTP 410")
             marcas.append(estado.marca(cnpj, "B", "nao_achou" if some else "erro", motivo))
             continue
         extra: dict = {}
-        if p is None:  # o site existe, mas pede para robôs não entrarem: fica só o endereço
+        if cap is not None:
+            site = (site or f"https://{dom}") if p is None else p.url.split("#")[0].split("?")[0]
+            if htmls is not None:
+                htmls[cnpj] = cap.html
+            fontes_externas.anotar_origem(cnpj, cap)
+            extra = {k: v for k, v in ler_schema(cap.html, site).items() if k not in ("cardapio", "preco", "cozinha")}
+            extra.update(fonte_pagina="common_crawl", captura_em=cap.data)
+        elif p is None:  # o site existe, mas pede para robôs não entrarem: fica só o endereço
             site = site or f"https://{dom}"
         else:
             site, html = p.url.split("#")[0].split("?")[0], p.texto
@@ -123,5 +144,5 @@ def enriquecer_por_email(
                 "extra": json.dumps(extra, ensure_ascii=False) if extra else None,
             }
         )
-        marcas.append(estado.marca(cnpj, "B", "achou", motivo, "site"))
+        marcas.append(estado.marca(cnpj, "B", "achou", motivo if cap is None else f"plano B: {motivo or 'pouco texto'}", "common_crawl" if cap is not None else "site"))
     return normalizar(pd.DataFrame(linhas))

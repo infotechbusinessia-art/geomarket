@@ -5,6 +5,7 @@
   estado.parquet.aes           o que cada frente já fez
   parte-<execução>-<UF>.zip.aes   resultado de uma UF, apagado depois de juntado
   tavily_mes.json              contador de buscas (só números)
+  cc_mes.json.aes              contador de domínios do Common Crawl (só números, cifrado)
   admin-fila.parquet.aes       empresas que ainda não foram mandadas ao admin (envio.py)
 
 Só o job `juntar` grava `atual` e `estado`. As UFs, que rodam em paralelo, só criam a parte delas.
@@ -23,13 +24,14 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from . import cardapio, cota_busca, envio, estado, ia
+from . import cardapio, cota_busca, cota_cc, envio, estado, ia
 from .de_privado import chave_de_env, cifrar_bytes, decifrar_bytes
 from .esquema import mesclar_linhas, normalizar, vazio
 
 ETIQUETA = "enriquecimento"
 ATUAL, NOVA, ANTERIOR = "atual.parquet.aes", "atual-nova.parquet.aes", "atual-anterior.parquet.aes"
 ESTADO, TAVILY, FILA = "estado.parquet.aes", "tavily_mes.json", "admin-fila.parquet.aes"
+CC = "cc_mes.json.aes"
 _PARTE = re.compile(r"parte-([\w.]+)-([A-Z]{2})\.zip\.aes")
 
 
@@ -93,6 +95,14 @@ class Deposito:
             return cota_busca.abrir(None)
         return cota_busca.abrir(json.loads(self._ler(TAVILY)))
 
+    def cota_cc(self) -> dict:
+        if CC not in self.r.arquivos:
+            return cota_cc.abrir(None)
+        return cota_cc.abrir(json.loads(self._abrir(CC, "enriquecimento/cc_mes.json")))
+
+    def gravar_cota_cc(self, c: dict) -> None:
+        self._gravar(CC, cifrar_bytes(json.dumps(c, ensure_ascii=False).encode(), self.chave, "enriquecimento/cc_mes.json"))
+
     def gravar_cota(self, c: dict) -> None:
         self._gravar(TAVILY, json.dumps(c, ensure_ascii=False).encode())
 
@@ -134,6 +144,11 @@ class Deposito:
     def juntar(self, execucao: str) -> dict:
         partes = sorted((m[1], m[2], n) for n in self.r.arquivos if (m := _PARTE.fullmatch(n)))
         cota = self.cota()
+        try:
+            cc = self.cota_cc()
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            print(f"AVISO: contador do Common Crawl indisponível ({type(e).__name__}).")
+            cc = None
         base, est = self.atual(), self.estado()
         base = vazio() if base is None else base
         lidas, ruins = [], []
@@ -158,19 +173,29 @@ class Deposito:
             empresas.append(vistas)
             usos[f"{ex}-{uf}"] = uso
             cota_busca.acertar(cota, ex, uf, int(uso.get("tavily") or 0), esgotada=bool(uso.get("tavily_esgotada")), autoteste=bool(uso.get("autoteste")))
+            if cc is not None:
+                cota_cc.acertar(cc, ex, uf, int(uso.get("cc") or 0))
             lidas.append(nome)
         perdidas = cota_busca.fechar(cota, execucao)
+        if cc is not None:
+            cota_cc.fechar(cc, execucao)
         base, corrigidas = envio.aplicar_correcoes(base, envio.pendencias())
         if lidas or corrigidas:
             base["extra"] = _com_faixas(base["extra"])
             self._trocar_atual(base)
             self._gravar(ESTADO, cifrar_bytes(_parquet(est), self.chave, "enriquecimento/estado.parquet"))
         self.gravar_cota(cota)
+        if cc is not None:
+            try:
+                self.gravar_cota_cc(cc)
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                print(f"AVISO: contador do Common Crawl não foi gravado ({type(e).__name__}).")
         for nome in lidas:
             self.r.apagar(nome)
         painel = self._mandar_ao_admin(empresas, base, est)
         return {"partes": len(lidas), "corrigidas": corrigidas, "admin": painel, "partes_ruins": ruins, "linhas": len(base), "estado": len(est), "novas": sum(map(len, novos)),
-                "tavily_usadas_mes": cota["usadas"], "tavily_perdidas": perdidas, "usos": usos}  # fmt: skip
+                "tavily_usadas_mes": cota["usadas"], "tavily_perdidas": perdidas, "usos": usos,
+                "cc_usadas_mes": cc["usadas"] if cc is not None else None}  # fmt: skip
 
 
     def _mandar_ao_admin(self, novas: list[pd.DataFrame], base: pd.DataFrame, est: pd.DataFrame) -> dict:
@@ -240,5 +265,12 @@ def planejar(deposito: Deposito, execucao: str, ufs: list[str]) -> list[dict]:
     except (Exception, SystemExit) as e:  # sem saber o gasto, ninguém busca
         print(f"AVISO: cota de busca indisponível ({type(e).__name__}); execução sem Tavily.")
         buscas, testar = {}, None
+    try:
+        cc = deposito.cota_cc()
+        dominios = cota_cc.reservar(cc, execucao, ufs)
+        deposito.gravar_cota_cc(cc)
+    except (Exception, SystemExit) as e:  # sem saber o gasto, ninguém consulta o Common Crawl
+        print(f"AVISO: cota do Common Crawl indisponível ({type(e).__name__}); execução sem plano B.")
+        dominios = {}
     partes = ia.repartir(len(ufs))
-    return [{"uf": u, "tavily": buscas.get(u, 0), "autoteste": u == testar, **partes[i]} for i, u in enumerate(ufs)]
+    return [{"uf": u, "tavily": buscas.get(u, 0), "cc": dominios.get(u, 0), "autoteste": u == testar, **partes[i]} for i, u in enumerate(ufs)]

@@ -18,7 +18,7 @@ import requests
 from geomarket import cnpj as _limpo
 from geomarket import subtipo as _subtipo
 
-from . import cardapio, estado
+from . import cardapio, estado, fontes_externas
 from .esquema import normalizar
 from .ia import IA, ORDEM, numero, primeiro_objeto_json, provedores
 from .ia import registrar as _log_ia
@@ -261,8 +261,12 @@ def enriquecer_sites(
     marcas: list[dict] | None = None,
     ia: IA | None = None,
     rede: Rede | None = None,
+    plano_b: Any = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """df com cnpj e, se houver, site, cnae, fantasia e razao; htmls (de B) mapeia cnpj → html. Sem HTML, baixa `site`."""
+    """df com cnpj e, se houver, site, cnae, fantasia e razao; htmls (de B) mapeia cnpj → html. Sem HTML, baixa `site`.
+
+    `plano_b` (Common Crawl): só quando a página do site conhecido não abre ou vem quase sem texto.
+    """
     ia, r = ia or nova_ia(sessao), rede or Rede()
     marcas = marcas if marcas is not None else []
     stats: dict[str, Any] = {
@@ -299,16 +303,33 @@ def enriquecer_sites(
             except Recusa as e:
                 motivo = str(e)
                 stats["erros_http_html"] = stats.get("erros_http_html", 0) + 1
+        origem = fontes_externas.origem(cnpj) if html else None
+        dom = dominio(site) if site.startswith("http") else ""
+        if plano_b is not None and dom and origem is None and "robots" not in motivo and "política" not in motivo and (not html or fontes_externas.pouco_texto(html)):
+            try:
+                cap = plano_b.buscar(dom)
+            except Exception:  # noqa: BLE001  (o plano B nunca derruba a frente)
+                cap = None
+            if cap is not None and html and fontes_externas.tamanho_texto(cap.html) <= fontes_externas.tamanho_texto(html):
+                cap = None
+            if cap is not None:
+                html, origem = cap.html, {"fonte_pagina": "common_crawl", "captura_em": cap.data}
+                site = site or cap.url
+                stats["cc_usado"] = stats.get("cc_usado", 0) + 1
         if not html:
             stats["sem_html"] += 1
             marcas.append(estado.marca(cnpj, "C", "nao_achou", motivo))
             continue
-        extra = ler_pagina(html, site or "https://site.invalid/", empresa=row, rede=r if site else None, ia=ia, stats=stats)
+        extra = ler_pagina(html, site or "https://site.invalid/", empresa=row, rede=r if site and origem is None else None, ia=ia, stats=stats)
+        if origem:
+            extra.update(origem)
         # Pulada: ninguém respondeu porque nem foi chamado, então volta já. Falhou: volta em 3 dias.
         sem_ia = {"pulada": "pendente", "falhou": "erro"}.get(stats["ia_estado"]) if ia.provs else None
         tem = bool(extra["ficha"]["cardapio"]["tem"])
         util = tem or len(extra) > 1 or len(extra["ficha"]) > 2 or bool(extra["ficha"]["cardapio"]["url"])
         fonte = stats.get("provedor_usado") if stats["ia_estado"] == "ok" else "site"
+        if origem:
+            fonte = "common_crawl"
         marcas.append(estado.marca(cnpj, "C", sem_ia or ("achou" if util else "nao_achou"), f"ia_pendente: {stats['ia_motivo']}"[:180] if sem_ia else "", str(fonte or "")))
         stats["com_extra"] += util
         stats["com_cardapio"] += tem
