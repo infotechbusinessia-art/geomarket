@@ -11,7 +11,7 @@ import pandas as pd
 
 from geomarket import cnpj as _limpo
 
-from . import cardapio, estado, fontes_externas, pagina
+from . import cardapio, estado, fontes_externas, pagina, privacidade_cc
 from .esquema import normalizar
 from .ia import numero
 from .rede import Pagina, Recusa, Rede, dominio
@@ -106,7 +106,7 @@ def enriquecer_por_email(
         vivo = p.texto if p is not None else None
         fino = p is not None and fontes_externas.pouco_texto(vivo)
         cap = None
-        if plano_b is not None and (falhou or fino):
+        if plano_b is not None and (falhou or fino) and not privacidade_cc.pessoa_natural(row):
             try:
                 cap = plano_b.buscar(dom)
             except Exception:  # noqa: BLE001  (o plano B nunca derruba a frente)
@@ -120,10 +120,12 @@ def enriquecer_por_email(
         extra: dict = {}
         if cap is not None:
             site = (site or f"https://{dom}") if p is None else p.url.split("#")[0].split("?")[0]
+            limpo, nomes = privacidade_cc.preparar(cap.html, site, row)
             if htmls is not None:
-                htmls[cnpj] = cap.html
+                htmls[cnpj] = limpo
             fontes_externas.anotar_origem(cnpj, cap)
-            extra = {k: v for k, v in ler_schema(cap.html, site).items() if k not in ("cardapio", "preco", "cozinha")}
+            extra = {k: v for k, v in ler_schema(limpo, site).items() if k not in ("cardapio", "preco", "cozinha")}
+            extra = privacidade_cc.resultado(extra, nomes, base=site)
             extra.update(fonte_pagina="common_crawl", captura_em=cap.data)
         elif p is None:  # o site existe, mas pede para robôs não entrarem: fica só o endereço
             site = site or f"https://{dom}"

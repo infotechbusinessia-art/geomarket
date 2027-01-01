@@ -97,7 +97,8 @@ def carregar_amostra(vendaveis: Path, uf: str, cnaes: Iterable[str], limite: int
     lista = ", ".join(f"'{c}'" for c in cnaes)
     # `tom` = código do município como veio no pacote (IBGE ou Receita). `linha` só existe quando a base veio do privado.
     df = con.execute(f"""
-        SELECT cnpj, razao, fantasia, email, email_tipo, tom AS municipio, cnae, {"site" if "site" in tem else "NULL::VARCHAR"} AS site,
+        SELECT cnpj, razao, fantasia, email, email_tipo, pn,
+               {"natureza" if "natureza" in tem else "NULL::VARCHAR"} AS natureza, tom AS municipio, cnae, {"site" if "site" in tem else "NULL::VARCHAR"} AS site,
                {"linha" if "linha" in tem else "-1"} AS linha, {"coalesce(email_contador, false)" if "email_contador" in tem else "false"} AS email_contador
         FROM read_parquet('{vendaveis}')
         WHERE uf = '{uf}' AND cnae IN ({lista}) AND NOT pn

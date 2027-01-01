@@ -273,4 +273,7 @@ def planejar(deposito: Deposito, execucao: str, ufs: list[str]) -> list[dict]:
         print(f"AVISO: cota do Common Crawl indisponível ({type(e).__name__}); execução sem plano B.")
         dominios = {}
     partes = ia.repartir(len(ufs))
-    return [{"uf": u, "tavily": buscas.get(u, 0), "cc": dominios.get(u, 0), "autoteste": u == testar, **partes[i]} for i, u in enumerate(ufs)]
+    com_cc = [u for u in ufs if dominios.get(u, 0)]
+    slots = {u: f"{i}/{len(com_cc)}" for i, u in enumerate(com_cc)}
+    return [{"uf": u, "tavily": buscas.get(u, 0), "cc": dominios.get(u, 0), "cc_slot": slots.get(u, ""),
+             "autoteste": u == testar, **partes[i]} for i, u in enumerate(ufs)]

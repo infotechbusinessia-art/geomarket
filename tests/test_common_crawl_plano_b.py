@@ -59,7 +59,8 @@ class SessaoCC:
         self.bloco = gzip.compress(f"br,com,exemplo)/ 20261210120000 {json.dumps(reg)}\n".encode())
         self.cluster = b"br,com,aaa)/ 20260101000000\tcdx-00000.gz\t0\t10\t1\nbr,com,exemplo)/ 20261210120000\tcdx-00000.gz\t0\t" + str(len(self.bloco)).encode() + b"\t1\n"
 
-    def get(self, url, headers=None, timeout=None, stream=False):
+    def get(self, url, headers=None, timeout=None, stream=False, allow_redirects=True):
+        assert allow_redirects is False
         self.pedidos.append((url, dict(headers or {})))
         if url == fx.CC_COLLINFO:
             return Resp(texto=json.dumps([{"id": "CC-MAIN-2026-51"}, {"id": "CC-MAIN-2026-47"}]))
@@ -102,7 +103,7 @@ class RedeFalsa:
 
 
 def empresas(site=None, email="contato@exemplo.com.br"):
-    return pd.DataFrame([{"cnpj": "12345678000195", "email": email, "site": site}])
+    return pd.DataFrame([{"cnpj": "12345678000195", "email": email, "site": site, "pn": False}])
 
 
 # ------------------------------------------------------------------ WARC e índice
@@ -119,7 +120,7 @@ def test_warc_e_escolha_de_paginas():
     assert fx.surt("www.Exemplo.com.br") == "br,com,exemplo"
 
 
-def test_busca_no_indice_publico_e_ritmo_de_uma_por_segundo():
+def test_busca_no_indice_publico_e_ritmo_de_uma_a_cada_dois_segundos():
     s = SessaoCC()
     p, esperas = plano(s)
     cap = p.buscar("exemplo.com.br")
@@ -127,7 +128,7 @@ def test_busca_no_indice_publico_e_ritmo_de_uma_por_segundo():
     assert cap.data == "2026-12-10" and cap.colecao == "CC-MAIN-2026-51"
     assert all("index.commoncrawl.org" not in u or u == fx.CC_COLLINFO for u, _ in s.pedidos)
     assert any("/cc-index/collections/CC-MAIN-2026-51/indexes/cluster.idx" in u for u, _ in s.pedidos)
-    assert esperas and all(e >= 0.99 for e in esperas)
+    assert esperas and all(e >= 2.0 for e in esperas)
     assert all("infotech.business.ia@gmail.com" in h.get("User-Agent", "") for _, h in s.pedidos)
     assert p.cont.cc_tentativas == 1 and p.cont.cc_resgatados == 1 and p.cont.cc_erros == 0
     # mesmo domínio de novo: sai do cache, sem gastar cota
@@ -179,7 +180,7 @@ def test_robots_nao_e_contornado_e_sem_dominio_nao_consulta():
 def test_frente_c_usa_common_crawl_quando_nao_ha_html(monkeypatch):
     s = SessaoCC()
     p, _ = plano(s)
-    df = pd.DataFrame([{"cnpj": "12345678000195", "site": "https://exemplo.com.br/", "cnae": "5611201", "fantasia": "Pizzaria", "razao": "PIZZARIA X"}])
+    df = pd.DataFrame([{"cnpj": "12345678000195", "site": "https://exemplo.com.br/", "cnae": "5611201", "fantasia": "Pizzaria", "razao": "PIZZARIA X", "pn": False}])
     ia = c_ia.nova_ia()
     monkeypatch.setattr(ia, "pedir_json", lambda *a, **k: (_ for _ in ()).throw(AssertionError("sem IA no teste")) if False else None, raising=False)
     out, st = c_ia.enriquecer_sites(df, {}, limite=1, marcas=(m := []), rede=RedeFalsa(Recusa("HTTP 403")), ia=_IAMuda(), plano_b=p)
@@ -219,7 +220,7 @@ def test_429_desliga_plano_b_sem_lancar():
     assert len(s.pedidos) == n
 
 
-def test_erro_de_rede_pula_e_segue():
+def test_erro_de_rede_desliga_plano_b():
     class Quebrada(SessaoCC):
         def get(self, url, **k):
             if url == fx.CC_COLLINFO:
@@ -228,7 +229,7 @@ def test_erro_de_rede_pula_e_segue():
 
     p, _ = plano(Quebrada())
     assert p.buscar("exemplo.com.br") is None
-    assert p.cont.cc_erros == 1 and p.cont.cc_tentativas == 1 and not p.parado
+    assert p.cont.cc_erros == 1 and p.cont.cc_tentativas == 1 and p.parado
 
 
 def test_cota_mensal_reserva_por_uf_e_nunca_passa_de_1500():

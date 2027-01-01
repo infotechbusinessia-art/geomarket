@@ -76,6 +76,7 @@ jobs:
       UF: ${{ matrix.uf }}
       TAVILY_LIMITE_JOB: ${{ matrix.tavily }}
       CC_LIMITE_JOB: ${{ matrix.cc }}
+      CC_SLOT_JOB: ${{ matrix.cc_slot }}
       D_AUTOTESTE: ${{ matrix.autoteste }}
       IA_MAX_GEMINI: ${{ matrix.gemini }}
       IA_MAX_GROQ: ${{ matrix.groq }}

@@ -18,7 +18,7 @@ import requests
 from geomarket import cnpj as _limpo
 from geomarket import subtipo as _subtipo
 
-from . import cardapio, estado, fontes_externas
+from . import cardapio, estado, fontes_externas, privacidade_cc
 from .esquema import normalizar
 from .ia import IA, ORDEM, numero, primeiro_objeto_json, provedores
 from .ia import registrar as _log_ia
@@ -305,7 +305,12 @@ def enriquecer_sites(
                 stats["erros_http_html"] = stats.get("erros_http_html", 0) + 1
         origem = fontes_externas.origem(cnpj) if html else None
         dom = dominio(site) if site.startswith("http") else ""
-        if plano_b is not None and dom and origem is None and "robots" not in motivo and "política" not in motivo and (not html or fontes_externas.pouco_texto(html)):
+        bloqueada = privacidade_cc.pessoa_natural(row)
+        if origem is not None and bloqueada:
+            # Conteúdo do Common Crawl nunca é usado para empresário individual.
+            html, origem = None, None
+            motivo = "política de privacidade"
+        if plano_b is not None and not bloqueada and dom and origem is None and "robots" not in motivo and "política" not in motivo and (not html or fontes_externas.pouco_texto(html)):
             try:
                 cap = plano_b.buscar(dom)
             except Exception:  # noqa: BLE001  (o plano B nunca derruba a frente)
@@ -320,9 +325,13 @@ def enriquecer_sites(
             stats["sem_html"] += 1
             marcas.append(estado.marca(cnpj, "C", "nao_achou", motivo))
             continue
-        extra = ler_pagina(html, site or "https://site.invalid/", empresa=row, rede=r if site and origem is None else None, ia=ia, stats=stats)
         if origem:
+            limpo, nomes = privacidade_cc.preparar(html, site or "https://site.invalid/", row)
+            extra = ler_pagina(limpo, site or "https://site.invalid/", empresa=row, rede=None, ia=ia, stats=stats)
+            extra = privacidade_cc.resultado(extra, nomes, base=site or "https://site.invalid/")
             extra.update(origem)
+        else:
+            extra = ler_pagina(html, site or "https://site.invalid/", empresa=row, rede=r if site else None, ia=ia, stats=stats)
         # Pulada: ninguém respondeu porque nem foi chamado, então volta já. Falhou: volta em 3 dias.
         sem_ia = {"pulada": "pendente", "falhou": "erro"}.get(stats["ia_estado"]) if ia.provs else None
         tem = bool(extra["ficha"]["cardapio"]["tem"])

@@ -7,17 +7,19 @@ Usa os arquivos públicos do índice (data.commoncrawl.org: cluster.idx + blocos
 API do índice, que na avaliação levou ~138 s por empresa e deu erros. O HTML vem do WARC, também por faixa de bytes,
 sem acessar o site da empresa. Grátis e sem chave.
 
-Cortesia: uma requisição por vez, no mínimo ~1 s entre elas, User-Agent identificado com contato.
-Erro, 429, 403 ou 503: pula e segue; 429/403/503 desligam o plano B pelo resto do job. Nada aqui derruba a UF.
+Cortesia: uma requisição por vez, no mínimo 2 s entre elas, User-Agent identificado com contato.
+Erro 429, 403 ou 503, timeout ou falha de conexão desligam o plano B pelo resto do job, sem repetir. Nada aqui derruba a UF.
 Teto: 1.500 domínios por mês (cota_cc.py), repartido entre as UFs do job.
 Log público: só os contadores cc_tentativas, cc_resgatados e cc_erros.
 """
 
 from __future__ import annotations
 
+import atexit
 import bisect
 import gzip
 import json
+import math
 import os
 import re
 import tempfile
@@ -27,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
@@ -36,7 +38,9 @@ from . import cota_cc, pagina
 UA = "InfoTechBI-GeoMarketBot/0.1 (+https://geomarket-api.infotech-business-ia.workers.dev; contato: infotech.business.ia@gmail.com)"
 CC_COLLINFO = "https://index.commoncrawl.org/collinfo.json"
 CC_DATA = "https://data.commoncrawl.org/"
-PAUSA_S = 1.0
+PAUSA_S = 2.0
+JANELA_S = 2.25  # distância entre as janelas de UFs diferentes
+TOLERANCIA_S = 0.25
 COLECOES = 3  # a mais recente e as duas anteriores, como na avaliação
 MAX_PAGINAS_CC = 3
 MAX_HTML = 2_000_000
@@ -51,7 +55,7 @@ _INTERESSE = (
 
 
 class Parou(Exception):
-    """O Common Crawl pediu para parar (429/403/503) ou o tempo do plano B acabou."""
+    """O Common Crawl pediu para parar (429/403/503), houve falha de rede ou o tempo do plano B acabou."""
 
 
 class ErroCC(Exception):
@@ -77,33 +81,72 @@ class Contadores:
 
 
 class Cliente:
-    """GET sequencial e educado. `sessao` pode ser trocada nos testes."""
+    """GET sequencial e educado. Pode receber outra sessao nos testes."""
 
     def __init__(self, sessao: Any = None, *, pausa: float = PAUSA_S, dormir: Callable[[float], None] = time.sleep,
-                 relogio: Callable[[], float] = time.monotonic):
+                 relogio: Callable[[], float] = time.monotonic, slot: tuple[int, int] | None = None,
+                 parede: Callable[[], float] = time.time):
         self.s = sessao or requests.Session()
-        self.pausa = pausa
+        self.pausa = max(PAUSA_S, pausa)
         self.dormir = dormir
         self.relogio = relogio
         self.ultimo: float | None = None
         self.requisicoes = 0
+        self.parado = False
+        self.slot = slot if slot and slot[1] > 1 else None
+        self.parede = parede
 
     def _esperar(self) -> None:
         if self.ultimo is not None:
             espera = self.pausa - (self.relogio() - self.ultimo)
             if espera > 0:
                 self.dormir(espera)
+        if self.slot:
+            # Cada UF com Common Crawl tem sua própria janela: entre jobs paralelos também ficam 2 s.
+            i, n = self.slot
+            ciclo = JANELA_S * n
+            agora = self.parede()
+            inicio = math.floor(agora / ciclo) * ciclo + i * JANELA_S
+            if not inicio <= agora <= inicio + TOLERANCIA_S:
+                alvo = inicio if agora < inicio else inicio + ciclo
+                self.dormir(alvo - agora)
+
+    def _fazer(self, url: str, headers: dict[str, str], timeout: tuple[int, int], *, stream: bool = False) -> Any:
+        for _ in range(4):
+            if self.parado:
+                raise Parou("Common Crawl desligado neste job")
+            if not _url_permitida(url):
+                raise ErroCC("endereço fora dos arquivos públicos do Common Crawl")
+            self._esperar()
+            self.requisicoes += 1
+            extra = {"stream": True} if stream else {}
+            r = self.s.get(url, headers=headers, timeout=timeout, allow_redirects=False, **extra)
+            status = _status(r)
+            if status in (429, 403, 503):
+                if hasattr(r, "close"):
+                    r.close()
+                self.parado = True
+                raise Parou(f"HTTP {status}")
+            if status not in (301, 302, 303, 307, 308):
+                return r
+            cab = getattr(r, "headers", {}) or {}
+            local = cab.get("Location") or cab.get("location")
+            if hasattr(r, "close"):
+                r.close()
+            self.ultimo = self.relogio()
+            if not local:
+                raise ErroCC("redirecionamento sem destino")
+            url = urljoin(url, str(local))
+        raise ErroCC("redirecionamentos demais")
 
     def get(self, url: str, *, headers: dict[str, str] | None = None, timeout: tuple[int, int] = (10, 60),
             destino: Path | None = None) -> Any:
-        """Sem `destino`, devolve a resposta. Com `destino`, grava o corpo em disco (arquivos grandes) e devolve o status."""
-        self._esperar()
+        """Sem destino, devolve a resposta. Com destino, grava o índice público em disco e devolve o status."""
         h = {"User-Agent": UA, **(headers or {})}
-        self.requisicoes += 1
         try:
             if destino is None:
-                return self.s.get(url, headers=h, timeout=timeout)
-            with self.s.get(url, headers=h, timeout=timeout, stream=True) as r:
+                return self._fazer(url, h, timeout)
+            with self._fazer(url, h, timeout, stream=True) as r:
                 if r.status_code == 200:
                     n = 0
                     with open(destino, "wb") as f:
@@ -113,10 +156,32 @@ class Cliente:
                                 raise ErroCC("índice grande demais")
                             f.write(pedaco)
                 return r.status_code
-        except requests.RequestException as e:
-            raise ErroCC(type(e).__name__) from None
+        except (requests.RequestException, TimeoutError, ConnectionError) as e:
+            self.parado = True
+            raise Parou(type(e).__name__) from None
         finally:
             self.ultimo = self.relogio()
+
+
+def _url_permitida(url: str) -> bool:
+    """Só arquivos públicos; a API de busca CDX nunca é usada. collinfo.json apenas lista as coleções."""
+    if url == CC_COLLINFO:
+        return True
+    try:
+        p = urlsplit(url)
+    except ValueError:
+        return False
+    return p.scheme == "https" and p.netloc.lower() in ("data.commoncrawl.org", "commoncrawl.s3.amazonaws.com")
+
+
+def slot_do_job() -> tuple[int, int] | None:
+    v = os.environ.get("CC_SLOT_JOB", "").strip()
+    partes = v.split("/")
+    if len(partes) == 2 and all(x.isdigit() for x in partes):
+        i, n = int(partes[0]), int(partes[1])
+        if 0 <= i < n:
+            return i, n
+    return None
 
 
 def _status(r: Any) -> int:
@@ -143,22 +208,27 @@ class Indice:
         self.cli, self.colecao = cli, colecao
         self.base = f"{CC_DATA}cc-index/collections/{colecao}/indexes/"
         alvo = pasta / f"{colecao}.cluster.idx"
-        status = cli.get(self.base + "cluster.idx", timeout=(10, 180), destino=alvo)
-        _conferir(int(status))
-        if status != 200:
-            raise ErroCC(f"cluster HTTP {status}")
         self.keys: list[bytes] = []
         self.blocos: list[tuple[str, int, int]] = []
-        with open(alvo, "rb") as f:
-            for linha in f:
-                chave, _, resto = linha.partition(b"\t")
-                p = resto.decode("latin-1").split("\t")
-                if len(p) < 3:
-                    continue
-                self.keys.append(chave.split(b" ", 1)[0])
-                self.blocos.append((p[0], int(p[1]), int(p[2])))
-        alvo.unlink(missing_ok=True)
+        try:
+            status = cli.get(self.base + "cluster.idx", timeout=(10, 180), destino=alvo)
+            _conferir(int(status))
+            if status != 200:
+                raise ErroCC(f"cluster HTTP {status}")
+            with open(alvo, "rb") as f:
+                self._ler_cluster(f)
+        finally:
+            alvo.unlink(missing_ok=True)
         self.cache: dict[int, list[bytes]] = {}
+
+    def _ler_cluster(self, f: Any) -> None:
+        for linha in f:
+            chave, _, resto = linha.partition(b"\t")
+            p = resto.decode("latin-1").split("\t")
+            if len(p) < 3:
+                continue
+            self.keys.append(chave.split(b" ", 1)[0])
+            self.blocos.append((p[0], int(p[1]), int(p[2])))
 
     def _bloco(self, i: int) -> list[bytes]:
         if i not in self.cache:
@@ -409,7 +479,7 @@ class PlanoB:
         return max(0, self.orcamento - self.cont.cc_tentativas)
 
     def disponivel(self) -> bool:
-        return not self.parado and self.restante > 0
+        return not self.parado and not self.cli.parado and self.restante > 0
 
     def _pasta(self) -> Path:
         if self.pasta is None:
@@ -471,6 +541,8 @@ class PlanoB:
             self.cont.cc_erros += 1
         except Exception:  # noqa: BLE001  (o plano B nunca derruba a UF)
             self.cont.cc_erros += 1
+        if getattr(self.cli, "parado", False):
+            self.parado = True
         if achado is not None and not pouco_texto(achado.html):
             self.cont.cc_resgatados += 1
         else:
@@ -497,7 +569,8 @@ def sessao() -> PlanoB | None:
         orc = orcamento_do_job()
         if orc <= 0:
             return None
-        _SESSAO = PlanoB(orc)
+        _SESSAO = PlanoB(orc, cli=Cliente(slot=slot_do_job()))
+        atexit.register(_SESSAO.fechar)
     return _SESSAO
 
 
