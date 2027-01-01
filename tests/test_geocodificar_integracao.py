@@ -485,7 +485,7 @@ FICHA_VAZIA = {"ficha": {"v": 2, "cardapio": {"tem": False, "url": None, "tipo":
 def cenario_qualidade():
     # Entrada propositalmente fora da ordem esperada.
     empresas = [
-        empresa(10, score="100", nivel="2"),  # qualidade 0 -> grupo 3
+        empresa(10, score="100", nivel="2"),  # já na rua (nível 2) -> fora da fila
         empresa(9, score="20"),               # qualidade 0 -> grupo 2
         empresa(8, score="20"),               # qualidade 2, empate com a 5 e a 6
         empresa(7, score="0", pn="1"),        # 2135 -> fora
@@ -509,7 +509,7 @@ def cenario_qualidade():
         enriquecimento(2, redes=True),
         enriquecimento(1, {**FICHA_COMPLETA, "nota": 4.7}, site=SITE, cardapio=True, nota_faixa=7),
     ]
-    esperado = [empresa(i)["cnpj"] for i in (1, 4, 5, 6, 8, 2, 3, 9, 10)]
+    esperado = [empresa(i)["cnpj"] for i in (1, 4, 5, 6, 8, 2, 3, 9)]  # 10 está no nível 2 e não entra
     return empresas, esquema.normalizar(pd.DataFrame(linhas)), esperado
 
 
@@ -541,7 +541,7 @@ def test_filas_priorizam_qualidade_depois_score_e_cnpj(amb, tmp_path, limite):
     completo = de_privado.ler_uf(tmp_path / "privado-AC.bin", tmp_path / "privado-AC.indice",
                                  versao="2026-11", uf="AC", chave=CHAVE)
     # A empresa 11, sem prioridade, fica no fim do grupo 2.
-    completo_esperado = esperado[:-1] + [empresa(11)["cnpj"], esperado[-1]]
+    completo_esperado = esperado + [empresa(11)["cnpj"]]
 
     fluxo = g.ler_fila_cifrada(tmp_path / "privado-AC.bin", tmp_path / "privado-AC.indice", versao="2026-11",
                                uf="AC", chave=CHAVE, limite=limite, enriquecidos=qualidade, feitos=set())
@@ -561,7 +561,7 @@ def test_main_consulta_na_ordem_de_qualidade_e_score(amb, capsys):
     amb.armazem.releases["enriquecimento"]["atual.parquet.aes"] = parquet(dados, "enriquecimento/atual.parquet")
     assert g.main(["--uf", "AC", "--limite", "20"]) == 0
     ordem = [int(q["street"].split()[-1]) for q in amb.consultas]
-    assert ordem == [1, 4, 5, 6, 8, 2, 3, 9, 11, 10]
+    assert ordem == [1, 4, 5, 6, 8, 2, 3, 9, 11]  # 10 (nível 2) fica fora
     saida = capsys.readouterr()
     for cnpj in esperado:
         assert cnpj not in saida.out + saida.err

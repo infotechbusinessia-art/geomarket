@@ -2,8 +2,8 @@
 
 Níveis de precisão gravados em `nivel`:
   1  rua e número encontrados
-  2  mesma rua, número vizinho (diferença de até 200)
-  3  centro da rua no CEP, ou centro de um CEP pequeno
+  2  mesma rua, número vizinho (diferença de até 200), grafia aproximada da rua, ou centro da rua
+  3  centro de um CEP pequeno
   4  centro do bairro
   5  só o município (não vira ponto no mapa)
 """
@@ -114,68 +114,142 @@ def cnefe(con: duckdb.DuckDBPyConnection, zip_: Path, destino: Path, trabalho: P
     return n
 
 
+def _dispersao(nome: str, chaves: str, onde: str) -> str:
+    """Centro (mediana) e abertura (p90 - p10 de lat + lon) por grupo.
+
+    A abertura sai numa agregação separada: no DuckDB 2.0, median junto com quantile_cont no mesmo
+    GROUP BY estoura disco e memória em UFs grandes (SP passou de 60 GB de spill).
+    """
+    junta = " AND ".join(f"g.{k.strip()} IS NOT DISTINCT FROM q.{k.strip()}" for k in chaves.split(","))
+    return (
+        f"CREATE OR REPLACE TEMP TABLE {nome} AS SELECT g.*, q.abertura FROM "
+        f"(SELECT {chaves}, arg_max(setor, n) AS setor, median(lat) AS lat, median(lon) AS lon FROM e WHERE {onde} GROUP BY ALL) g "
+        f"JOIN (SELECT {chaves}, quantile_cont(lat, 0.9) - quantile_cont(lat, 0.1) + quantile_cont(lon, 0.9) - quantile_cont(lon, 0.1) AS abertura "
+        f"FROM e WHERE {onde} GROUP BY ALL) q ON {junta};"
+    )
+
+
+DIST_VIZINHO_MAX = 200
+FUZZY_MIN = 0.95
+
+
 def localizar(con: duckdb.DuckDBPyConnection, uf: str, classificados: str, cnefe_: Path, municipios: Path, destino: Path) -> int:
-    """cnpj -> setor, lat, lon e nível de precisão, para todos os ativos da UF (inclusive MEI, só para contagens)."""
+    """cnpj -> setor, lat, lon e nível de precisão, para todos os ativos da UF (inclusive MEI, só para contagens).
+
+    Cascata, do mais preciso para o menos:
+      1  rua e número (CEP igual; ou município, quando o endereço é compacto)
+      2  número vizinho (até 200) na mesma rua: mesmo CEP; município com rua compacta; mesmo bairro com rua compacta
+      2  grafia aproximada da rua (Jaro-Winkler >= 0,95, candidato único) dentro do CEP
+      2  centro da rua no CEP, ou no município quando a rua é compacta
+      3  centro de um CEP pequeno
+      4  centro do bairro
+      5  só o município
+    Natureza 2135 fora do MEI e demais pessoas naturais (tipo 'pn') nunca ficam melhor que bairro (nível >= 4).
+    MEI continua como antes e segue fora da base vendável.
+    """
+    cols = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{classificados}')").fetchall()}
+    pn = "c.tipo = 'pn'" if "tipo" in cols else "false"
+    if "tipo" not in cols and "natureza" in cols:
+        # MEI também tem natureza 2135, mas é 'mei' e fica fora da base vendável: não muda.
+        pn = "c.natureza = '2135'"
     con.execute(f"""
-        CREATE OR REPLACE TEMP TABLE e AS SELECT * FROM read_parquet('{cnefe_}');
+        CREATE OR REPLACE TEMP TABLE e AS SELECT *, sem_titulo(rua) AS rua2 FROM read_parquet('{cnefe_}');
         CREATE OR REPLACE TEMP TABLE l AS
           SELECT c.cnpj, m.ibge::INTEGER AS mun, try_cast(c.cep AS INTEGER) AS cep, chave_rua(c.logradouro) AS rua,
-            sem_titulo(chave_rua(c.logradouro)) AS rua2, num(c.numero) AS numero, chave_bairro(c.bairro) AS bairro
+            sem_titulo(chave_rua(c.logradouro)) AS rua2, num(c.numero) AS numero, chave_bairro(c.bairro) AS bairro,
+            {pn} AS pn
           FROM read_parquet('{classificados}') c JOIN read_json('{municipios}') m ON m.tom = c.tom WHERE c.uf = '{uf}';
         -- Rua e número. Com CEP igual vale direto; sem CEP, só quando o par é único no município.
         CREATE OR REPLACE TEMP TABLE a AS SELECT mun, cep, rua, numero, arg_max(setor, n) AS setor, arg_max(lat, n) AS lat, arg_max(lon, n) AS lon,
             sum(n) AS n FROM e WHERE rua IS NOT NULL AND numero IS NOT NULL GROUP BY ALL;
-        CREATE OR REPLACE TEMP TABLE a2 AS SELECT mun, cep, sem_titulo(rua) AS rua, numero, arg_max(setor, n) AS setor, avg(lat) AS lat,
-            avg(lon) AS lon FROM a GROUP BY ALL HAVING max(lat) - min(lat) + max(lon) - min(lon) < 0.004;
-        CREATE OR REPLACE TEMP TABLE a3 AS SELECT mun, sem_titulo(rua) AS rua, numero, arg_max(setor, n) AS setor, avg(lat) AS lat,
-            avg(lon) AS lon FROM a GROUP BY ALL HAVING max(lat) - min(lat) + max(lon) - min(lon) < 0.004;
-        CREATE OR REPLACE TEMP TABLE r AS SELECT mun, cep, sem_titulo(rua) AS rua, mode(setor) AS setor, median(lat) AS lat,
-            median(lon) AS lon, quantile_cont(lat, 0.9) - quantile_cont(lat, 0.1) + quantile_cont(lon, 0.9) - quantile_cont(lon, 0.1) AS abertura
-            FROM e WHERE rua IS NOT NULL GROUP BY ALL;
-        CREATE OR REPLACE TEMP TABLE r3 AS SELECT mun, sem_titulo(rua) AS rua, mode(setor) AS setor, median(lat) AS lat, median(lon) AS lon,
-            quantile_cont(lat, 0.9) - quantile_cont(lat, 0.1) + quantile_cont(lon, 0.9) - quantile_cont(lon, 0.1) AS abertura
-            FROM e WHERE rua IS NOT NULL GROUP BY ALL;
-        CREATE OR REPLACE TEMP TABLE z AS SELECT mun, cep, mode(setor) AS setor, median(lat) AS lat, median(lon) AS lon,
-            quantile_cont(lat, 0.9) - quantile_cont(lat, 0.1) + quantile_cont(lon, 0.9) - quantile_cont(lon, 0.1) AS abertura
-            FROM e GROUP BY ALL;
-        CREATE OR REPLACE TEMP TABLE b AS SELECT mun, bairro, mode(setor) AS setor, median(lat) AS lat, median(lon) AS lon
+        CREATE OR REPLACE TEMP TABLE a2 AS SELECT mun, cep, rua2, numero, arg_max(setor, n) AS setor, avg(lat) AS lat,
+            avg(lon) AS lon FROM e WHERE rua2 IS NOT NULL AND numero IS NOT NULL GROUP BY ALL HAVING max(lat) - min(lat) + max(lon) - min(lon) < 0.004;
+        CREATE OR REPLACE TEMP TABLE a3 AS SELECT mun, rua2, numero, arg_max(setor, n) AS setor, avg(lat) AS lat,
+            avg(lon) AS lon FROM e WHERE rua2 IS NOT NULL AND numero IS NOT NULL GROUP BY ALL HAVING max(lat) - min(lat) + max(lon) - min(lon) < 0.004;
+        CREATE OR REPLACE TEMP TABLE ab AS SELECT mun, bairro, rua2, numero, arg_max(setor, n) AS setor, avg(lat) AS lat,
+            avg(lon) AS lon FROM e WHERE rua2 IS NOT NULL AND numero IS NOT NULL AND bairro IS NOT NULL GROUP BY ALL
+            HAVING max(lat) - min(lat) + max(lon) - min(lon) < 0.004;
+        {_dispersao("r", "mun, cep, rua2", "rua2 IS NOT NULL")}
+        {_dispersao("r3", "mun, rua2", "rua2 IS NOT NULL")}
+        {_dispersao("rb", "mun, bairro, rua2", "rua2 IS NOT NULL AND bairro IS NOT NULL")}
+        {_dispersao("z", "mun, cep", "cep IS NOT NULL")}
+        CREATE OR REPLACE TEMP TABLE b AS SELECT mun, bairro, arg_max(setor, n) AS setor, median(lat) AS lat, median(lon) AS lon
             FROM e WHERE bairro IS NOT NULL GROUP BY ALL;
         CREATE OR REPLACE TEMP TABLE p1 AS SELECT cnpj, setor, lat, lon, 1 AS nivel FROM l JOIN a USING (mun, cep, rua, numero);
         CREATE OR REPLACE TEMP TABLE f AS SELECT * FROM l ANTI JOIN p1 USING (cnpj);
-        INSERT INTO p1 SELECT cnpj, setor, lat, lon, 1 FROM f JOIN a2 ON f.mun = a2.mun AND f.cep = a2.cep AND f.rua2 = a2.rua AND f.numero = a2.numero;
+        INSERT INTO p1 SELECT DISTINCT ON (f.cnpj) f.cnpj, a2.setor, a2.lat, a2.lon, 1 FROM f JOIN a2
+          ON f.mun = a2.mun AND f.cep = a2.cep AND f.rua2 = a2.rua2 AND f.numero = a2.numero;
         CREATE OR REPLACE TEMP TABLE f AS SELECT * FROM l ANTI JOIN p1 USING (cnpj);
-        INSERT INTO p1 SELECT cnpj, setor, lat, lon, 1 FROM f JOIN a3 ON f.mun = a3.mun AND f.rua2 = a3.rua AND f.numero = a3.numero;
-        -- Número vizinho na mesma rua: primeiro no mesmo CEP, depois em qualquer CEP do município.
-        CREATE OR REPLACE TEMP TABLE f AS SELECT * FROM l ANTI JOIN p1 USING (cnpj);
-        CREATE OR REPLACE TEMP TABLE v AS
-          SELECT f.cnpj, abs(x.numero - f.numero) AS d, x.setor, x.lat, x.lon FROM (SELECT * FROM f WHERE numero IS NOT NULL) f
-            ASOF JOIN a2 x ON f.mun = x.mun AND f.cep = x.cep AND f.rua2 = x.rua AND f.numero >= x.numero
-          UNION ALL SELECT f.cnpj, abs(x.numero - f.numero), x.setor, x.lat, x.lon FROM (SELECT * FROM f WHERE numero IS NOT NULL) f
-            ASOF JOIN a2 x ON f.mun = x.mun AND f.cep = x.cep AND f.rua2 = x.rua AND f.numero <= x.numero;
-        INSERT INTO p1 SELECT cnpj, arg_min(setor, d), arg_min(lat, d), arg_min(lon, d), 2 FROM v WHERE d <= 200 GROUP BY cnpj;
-        CREATE OR REPLACE TEMP TABLE f AS SELECT * FROM l ANTI JOIN p1 USING (cnpj);
-        CREATE OR REPLACE TEMP TABLE v AS
-          SELECT f.cnpj, abs(x.numero - f.numero) AS d, x.setor, x.lat, x.lon FROM (SELECT * FROM f WHERE numero IS NOT NULL) f
-            ASOF JOIN a3 x ON f.mun = x.mun AND f.rua2 = x.rua AND f.numero >= x.numero
-          UNION ALL SELECT f.cnpj, abs(x.numero - f.numero), x.setor, x.lat, x.lon FROM (SELECT * FROM f WHERE numero IS NOT NULL) f
-            ASOF JOIN a3 x ON f.mun = x.mun AND f.rua2 = x.rua AND f.numero <= x.numero;
-        -- Ruas com o mesmo nome em bairros distantes ficam de fora: a abertura da rua no município precisa ser pequena.
-        INSERT INTO p1 SELECT v.cnpj, arg_min(v.setor, d), arg_min(v.lat, d), arg_min(v.lon, d), 2 FROM v JOIN f USING (cnpj)
-          JOIN r3 ON r3.mun = f.mun AND r3.rua = f.rua2 WHERE d <= 200 AND r3.abertura < 0.05 GROUP BY v.cnpj;
-        CREATE OR REPLACE TEMP TABLE f AS SELECT * FROM l ANTI JOIN p1 USING (cnpj);
-        INSERT INTO p1 SELECT cnpj, r.setor, r.lat, r.lon, 3 FROM f JOIN r ON f.mun = r.mun AND f.cep = r.cep AND f.rua2 = r.rua WHERE r.abertura < 0.02;
-        CREATE OR REPLACE TEMP TABLE f AS SELECT * FROM l ANTI JOIN p1 USING (cnpj);
-        INSERT INTO p1 SELECT cnpj, z.setor, z.lat, z.lon, 3 FROM f JOIN z USING (mun, cep) WHERE z.abertura < 0.01;
-        CREATE OR REPLACE TEMP TABLE f AS SELECT * FROM l ANTI JOIN p1 USING (cnpj);
-        INSERT INTO p1 SELECT cnpj, r3.setor, r3.lat, r3.lon, 3 FROM f JOIN r3 ON f.mun = r3.mun AND f.rua2 = r3.rua WHERE r3.abertura < 0.01;
-        CREATE OR REPLACE TEMP TABLE f AS SELECT * FROM l ANTI JOIN p1 USING (cnpj);
-        INSERT INTO p1 SELECT cnpj, b.setor, b.lat, b.lon, 4 FROM f JOIN b USING (mun, bairro);
+        INSERT INTO p1 SELECT DISTINCT ON (f.cnpj) f.cnpj, a3.setor, a3.lat, a3.lon, 1 FROM f JOIN a3
+          ON f.mun = a3.mun AND f.rua2 = a3.rua2 AND f.numero = a3.numero;
     """)  # fmt: skip
+
+    def falta() -> str:
+        return "SELECT * FROM l ANTI JOIN p1 USING (cnpj)"
+
+    def vizinho(tab: str, chaves: list[str], extra_join: str = "", extra_where: str = "") -> None:
+        on = " AND ".join(f"f.{k} = x.{k}" for k in chaves)
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE f AS {falta()};
+            CREATE OR REPLACE TEMP TABLE v AS
+              SELECT f.cnpj, abs(x.numero - f.numero) AS d, x.setor, x.lat, x.lon FROM (SELECT * FROM f WHERE numero IS NOT NULL) f
+                ASOF JOIN {tab} x ON {on} AND f.numero >= x.numero
+              UNION ALL
+              SELECT f.cnpj, abs(x.numero - f.numero), x.setor, x.lat, x.lon FROM (SELECT * FROM f WHERE numero IS NOT NULL) f
+                ASOF JOIN {tab} x ON {on} AND f.numero <= x.numero;
+            INSERT INTO p1 SELECT v.cnpj, arg_min(v.setor, d), arg_min(v.lat, d), arg_min(v.lon, d), 2 FROM v
+              JOIN f USING (cnpj) {extra_join} WHERE d <= {DIST_VIZINHO_MAX} {extra_where} GROUP BY v.cnpj;
+        """)
+
+    # Número vizinho na mesma rua: mesmo CEP; município com rua compacta; mesmo bairro com rua compacta.
+    vizinho("a2", ["mun", "cep", "rua2"])
+    vizinho("a3", ["mun", "rua2"], "JOIN r3 ON r3.mun = f.mun AND r3.rua2 = f.rua2", "AND r3.abertura < 0.05")
+    vizinho("ab", ["mun", "bairro", "rua2"], "JOIN rb ON rb.mun = f.mun AND rb.bairro = f.bairro AND rb.rua2 = f.rua2", "AND rb.abertura < 0.02")
+
+    # Grafia aproximada da rua dentro do CEP, só quando o melhor candidato é uma única rua.
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE f AS {falta()};
+        CREATE OR REPLACE TEMP TABLE fz AS
+          SELECT f.cnpj, f.numero, x.rua2, x.numero AS xn, x.setor, x.lat, x.lon, jaro_winkler_similarity(f.rua2, x.rua2) AS s
+          FROM (SELECT * FROM f WHERE rua2 IS NOT NULL AND length(rua2) >= 5) f
+          JOIN (SELECT DISTINCT mun, cep, rua2 FROM r WHERE rua2 IS NOT NULL) xr ON xr.mun = f.mun AND xr.cep = f.cep
+          JOIN a2 x ON x.mun = xr.mun AND x.cep = xr.cep AND x.rua2 = xr.rua2
+          WHERE x.rua2 <> f.rua2 AND jaro_winkler_similarity(f.rua2, x.rua2) >= {FUZZY_MIN};
+        CREATE OR REPLACE TEMP TABLE fzb AS
+          SELECT cnpj, rua2 FROM (SELECT cnpj, rua2 FROM fz GROUP BY ALL) QUALIFY count(*) OVER (PARTITION BY cnpj) = 1;
+        CREATE OR REPLACE TEMP TABLE fzc AS SELECT fz.* FROM fz JOIN fzb USING (cnpj, rua2);
+        INSERT INTO p1 SELECT cnpj, arg_max(setor, s), arg_max(lat, s), arg_max(lon, s), 1 FROM fzc WHERE numero IS NOT NULL AND xn = numero GROUP BY cnpj;
+        INSERT INTO p1 SELECT cnpj, arg_min(setor, abs(xn - numero)), arg_min(lat, abs(xn - numero)), arg_min(lon, abs(xn - numero)), 2
+          FROM fzc WHERE numero IS NOT NULL AND cnpj NOT IN (SELECT cnpj FROM p1) AND abs(xn - numero) <= {DIST_VIZINHO_MAX} GROUP BY cnpj;
+        INSERT INTO p1 SELECT cnpj, mode(setor), median(lat), median(lon), 2 FROM fzc WHERE cnpj NOT IN (SELECT cnpj FROM p1) GROUP BY cnpj
+          HAVING max(lat) - min(lat) + max(lon) - min(lon) < 0.02;
+    """)
+
+    # Centro da rua (nível 2, como a rua no Nominatim); centro do CEP pequeno (3); centro do bairro (4).
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE f AS {falta()};
+        INSERT INTO p1 SELECT DISTINCT ON (f.cnpj) f.cnpj, r.setor, r.lat, r.lon, 2 FROM f JOIN r
+          ON f.mun = r.mun AND f.cep = r.cep AND f.rua2 = r.rua2 WHERE r.abertura < 0.02;
+        CREATE OR REPLACE TEMP TABLE f AS {falta()};
+        INSERT INTO p1 SELECT DISTINCT ON (f.cnpj) f.cnpj, r3.setor, r3.lat, r3.lon, 2 FROM f JOIN r3
+          ON f.mun = r3.mun AND f.rua2 = r3.rua2 WHERE r3.abertura < 0.01;
+        CREATE OR REPLACE TEMP TABLE f AS {falta()};
+        INSERT INTO p1 SELECT f.cnpj, z.setor, z.lat, z.lon, 3 FROM f JOIN z USING (mun, cep) WHERE z.abertura < 0.01;
+        CREATE OR REPLACE TEMP TABLE f AS {falta()};
+        INSERT INTO p1 SELECT DISTINCT ON (f.cnpj) f.cnpj, b.setor, b.lat, b.lon, 4 FROM f JOIN b ON f.mun = b.mun AND f.bairro = b.bairro;
+    """)
     n = receita._gravar(con, """
-        SELECT l.cnpj, l.mun, CASE WHEN p.nivel <= 3 THEN p.setor END AS setor, CASE WHEN p.nivel <= 4 THEN round(p.lat, 6) END AS lat,
-          CASE WHEN p.nivel <= 4 THEN round(p.lon, 6) END AS lon, coalesce(p.nivel, 5)::TINYINT AS nivel
-        FROM l LEFT JOIN (SELECT DISTINCT ON (cnpj) * FROM p1 ORDER BY cnpj, nivel) p USING (cnpj)""", destino)
-    con.execute("; ".join(f"DROP TABLE IF EXISTS {t}" for t in ("e", "l", "a", "a2", "a3", "r", "r3", "z", "b", "p1", "f", "v")))
+        WITH p AS (SELECT DISTINCT ON (cnpj) * FROM p1 ORDER BY cnpj, nivel),
+        q AS (SELECT l.cnpj, l.mun, l.pn, CASE WHEN l.pn THEN greatest(coalesce(p.nivel, 5), 4) ELSE coalesce(p.nivel, 5) END AS nivel,
+                     coalesce(p.nivel, 5) AS nivel_casado, p.setor, p.lat, p.lon FROM l LEFT JOIN p USING (cnpj))
+        SELECT cnpj, mun,
+          CASE WHEN nivel_casado <= 3 THEN setor END AS setor,
+          CASE WHEN nivel <= 4 THEN round(lat, 6) END AS lat,
+          CASE WHEN nivel <= 4 THEN round(lon, 6) END AS lon,
+          nivel::TINYINT AS nivel
+        FROM q""", destino)
+    con.execute("; ".join(f"DROP TABLE IF EXISTS {t}" for t in (
+        "e", "l", "a", "a2", "a3", "ab", "r", "r3", "rb", "z", "b", "p1", "f", "v", "fz", "fzb", "fzc")))
     return n
 
 

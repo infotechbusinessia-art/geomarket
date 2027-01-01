@@ -427,7 +427,8 @@ def selecionar_fila(
         else pd.Series(False, index=work.index)
     )
     nivel_col = pd.to_numeric(work.get("nivel", 0), errors="coerce").fillna(0).astype(int)
-    mask = (~(pn_col | nat_col)) & ((nivel_col == 0) | (nivel_col >= 2)) & (~work["cnpj"].isin(feitos))
+    # Só o que continua no CEP, bairro ou município (níveis 3 a 5) ou sem nível; nível 1 e 2 (rua) já bastam.
+    mask = (~(pn_col | nat_col)) & ((nivel_col == 0) | (nivel_col >= 3)) & (~work["cnpj"].isin(feitos))
     work = work.loc[mask].copy()
     if work.empty:
         return work
@@ -652,14 +653,17 @@ def geocodificar_lote(
 
 
 def mesclar_geo(antigo: pd.DataFrame | None, novo: pd.DataFrame) -> pd.DataFrame:
-    """Mescla resultados mantendo sempre a melhor precisão (menor nivel > 0) por CNPJ."""
+    """Mescla resultados mantendo sempre a melhor precisão (menor nivel > 0) por CNPJ; empate fica com o antigo."""
     partes = [d[COLUNAS_GEO] for d in (antigo, novo) if d is not None and not d.empty]
     if not partes:
         return geo_vazio()
+    n_antigo = len(antigo) if antigo is not None and not antigo.empty else 0
     df = pd.concat(partes, ignore_index=True)
     df["nivel"] = pd.to_numeric(df["nivel"], errors="coerce").fillna(9).astype(int)
     df["atualizado_em"] = pd.to_numeric(df["atualizado_em"], errors="coerce").fillna(0).astype(int)
-    df = df.sort_values(["cnpj", "nivel", "atualizado_em"], ascending=[True, True, False])
+    # Empate de nível: fica o ponto que já estava gravado (antigo vem primeiro).
+    df["_ordem"] = [0] * n_antigo + [1] * (len(df) - n_antigo)
+    df = df.sort_values(["cnpj", "nivel", "_ordem"], ascending=[True, True, True], kind="stable")
     df = df.drop_duplicates(subset=["cnpj"], keep="first")
     return df[COLUNAS_GEO].reset_index(drop=True)
 
@@ -890,7 +894,7 @@ def ler_fila_cifrada(
                 if c[10] == "1":
                     continue
                 nivel = int(c[25] or 0)
-                if nivel == 1 or (not c[13] and not _cep_limpo(c[15])):
+                if nivel in (1, 2) or (not c[13] and not _cep_limpo(c[15])):
                     continue
                 bruto = c[0]
                 empresa = bruto if _CNPJ_DIRETO.fullmatch(bruto) else _cnpj.limpar(bruto)

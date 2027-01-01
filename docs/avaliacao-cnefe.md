@@ -110,3 +110,35 @@ Conferência manual de 10 casos (amostra fixa; endereços ficaram só no ambient
    privado cifrado. Custo estimado: menos de 5 minutos por UF, cerca de 1 hora para as 27 UFs, dentro da franquia grátis.
 4. Nominatim fica só para o que continuar nos níveis 3 a 5, mantendo o limite de ~1.000 por dia e a prioridade atual.
 5. Natureza 2135 continua limitada a bairro; nada de CNPJ + coordenada fora do fluxo privado cifrado.
+
+## Integração no pipeline mensal (branch geo-cnefe-integrado)
+
+As regras extras entraram em src/geomarket/geo.py, localizar:
+- número vizinho (até 200) na mesma rua: mesmo CEP; município com rua compacta; mesmo bairro com rua compacta;
+- grafia aproximada da rua (Jaro-Winkler >= 0,95, candidato único) dentro do CEP;
+- centro da rua no CEP ou no município, agora gravado como nível 2 (antes 3), igual ao "rua" do Nominatim;
+- dispersão (abertura) calculada em agregação separada da mediana, para não estourar memória em SP;
+- pessoa natural (tipo pn, natureza 2135 fora do MEI) nunca fica melhor que bairro (nível >= 4); o setor continua
+  gravado quando o casamento foi de rua ou CEP, como antes. MEI não é limitado e segue fora da base vendável.
+
+Fila do Nominatim (geocodificar.py): só entram empresas nos níveis 3 a 5 (ou sem nível). Antes o nível 2 também entrava,
+com prioridade menor. mesclar_geo: melhor nível vence; em empate fica o ponto que já estava gravado.
+
+Validação no AC pelo caminho real (Receita 2026-11 -> classificados -> localizar), antes = código da main:
+
+| grupo | nível | antes | depois |
+|---|---|---|---|
+| PJ | 1 | 10.580 | 10.758 |
+| PJ | 2 | 5.581 | 7.401 |
+| PJ | 3 | 2.222 | 731 |
+| PJ | 4 | 2.921 | 2.457 |
+| PJ | 5 | 1.963 | 1.920 |
+| pessoa natural (2135 e outras) | 1 | 4.950 | 0 |
+| pessoa natural | 2 | 2.239 | 0 |
+| pessoa natural | 3 | 738 | 0 |
+| pessoa natural | 4 | 1.168 | 9.125 |
+| pessoa natural | 5 | 432 | 402 |
+
+PJ: 22 empresas que estavam no nível 1 passaram para um nível pior (a grafia aproximada ou a ordem de casamento mudou o ponto).
+localizar no AC: 1,8 s antes, 9,6 s depois; pico de memória 676 MB.
+SP: preparar o CNEFE 30 s, localizar 221 s, pico 8,2 GB com memory_limit 8GB.

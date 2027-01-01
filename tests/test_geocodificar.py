@@ -197,3 +197,34 @@ def test_lgpd_natureza_2135_nunca_envia_rua_e_limita_a_bairro():
     assert "99999999000199" not in txt
     assert "RESIDENCIAL" not in txt.upper()
     assert "-23.48" not in txt
+
+
+def test_mesclar_geo_empate_fica_com_o_ponto_atual():
+    from geomarket.enriquecimento import geocodificar as g
+
+    antigo = pd.DataFrame([
+        {"cnpj": "A", "uf": "AC", "lat": -9.1, "lon": -67.1, "nivel": 2, "precisao": "rua", "fonte": "nominatim", "atualizado_em": 10},
+        {"cnpj": "B", "uf": "AC", "lat": -9.2, "lon": -67.2, "nivel": 3, "precisao": "cep", "fonte": "nominatim", "atualizado_em": 10},
+        {"cnpj": "C", "uf": "AC", "lat": -9.3, "lon": -67.3, "nivel": 2, "precisao": "rua", "fonte": "nominatim", "atualizado_em": 10},
+    ])
+    novo = pd.DataFrame([
+        {"cnpj": "A", "uf": "AC", "lat": -8.1, "lon": -66.1, "nivel": 2, "precisao": "rua", "fonte": "nominatim", "atualizado_em": 99},
+        {"cnpj": "B", "uf": "AC", "lat": -8.2, "lon": -66.2, "nivel": 1, "precisao": "rooftop", "fonte": "nominatim", "atualizado_em": 99},
+        {"cnpj": "C", "uf": "AC", "lat": -8.3, "lon": -66.3, "nivel": 3, "precisao": "cep", "fonte": "nominatim", "atualizado_em": 99},
+    ])
+    m = g.mesclar_geo(antigo, novo).set_index("cnpj")
+    assert m.loc["A", "lat"] == -9.1  # empate: fica o atual
+    assert m.loc["B", "lat"] == -8.2 and m.loc["B", "nivel"] == 1  # novo melhor
+    assert m.loc["C", "lat"] == -9.3 and m.loc["C", "nivel"] == 2  # novo pior não sobrescreve
+
+
+def test_fila_pega_so_niveis_3_a_5():
+    from geomarket.enriquecimento import geocodificar as g
+
+    df = pd.DataFrame([
+        {"cnpj": "00000000000191", "uf": "AC", "pn": False, "nivel": 1, "score": 1},
+        {"cnpj": "00000000000272", "uf": "AC", "pn": False, "nivel": 2, "score": 1},
+        {"cnpj": "00000000000353", "uf": "AC", "pn": False, "nivel": 3, "score": 1},
+        {"cnpj": "00000000000434", "uf": "AC", "pn": False, "nivel": 5, "score": 1},
+    ])
+    assert list(g.selecionar_fila(df, limite=10)["cnpj"]) == ["00000000000353", "00000000000434"]
