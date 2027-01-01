@@ -1,0 +1,6 @@
+/* Tudo o que as páginas sem JavaScript usam. O resto vem junto com a tela que precisa. */
+@import "./tokens.css";
+@import "./base.css";
+@import "./componentes.css";
+@import "./moldura.css";
+@import "./inicio.css";

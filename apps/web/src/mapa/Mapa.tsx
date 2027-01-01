@@ -9,6 +9,7 @@ import { buscarNaArea, BuscaGrande, contarPorMunicipio, linhasDe, porBairro, typ
 import { alvoDe, compradoresDe, comTipos, MAX_VERTICES, type Consulta } from "../lib/consulta";
 import { curto, empresas, numero, reaisInteiros } from "../lib/formato";
 import { brasil, categorias, cnae, consumo, estado, municipio, subtipos } from "../lib/pacote";
+import { useMidia } from "../lib/midia";
 import { useRecurso } from "../lib/recurso";
 import { arredondar } from "@infotech/mercado";
 import { CREDITOS_DO_MAPA, enderecoDoFundo } from "./base";
@@ -34,7 +35,6 @@ const BRASIL = L.latLngBounds([-33.8, -73.9], [5.3, -34.8]);
 
 type Ferramenta = "" | "bairros" | "setores" | "raio" | "poligono";
 type Bolha = { y: number; x: number; n: number | null; nome: string; escolhida?: boolean; tocar: () => void };
-export type FichaDoPonto = { tipo: "ponto"; uf: string; p: PropsDoPonto };
 type FichaDoSetor = { tipo: "setor"; m: number; i: number; pop: number; renda: number; consumo: number | null };
 
 export function Mapa({
@@ -43,6 +43,7 @@ export function Mapa({
   clientes,
   mudar,
   aoVerPonto,
+  destaque,
 }: {
   consulta: Consulta;
   /** Resultado da busca com a área escolhida: é o que fica em destaque. */
@@ -50,7 +51,9 @@ export function Mapa({
   /** Linhas da UF que já são clientes de quem está usando. */
   clientes: ReadonlySet<number> | null;
   mudar: (novo: Partial<Consulta>) => void;
-  aoVerPonto: (ficha: FichaDoPonto | null) => void;
+  aoVerPonto: (quem: { uf: string; cidade: number; linha: number }) => void;
+  /** Empresa apontada na lista. */
+  destaque: Ponto | null;
 }) {
   const caixa = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
@@ -96,7 +99,7 @@ export function Mapa({
   const { dados: porCidade } = useRecurso(dados ? `cidades:${c.uf}:${chaveCodigos}:${c.sub}` : null, () => contarPorMunicipio(c.uf, codigos, c.sub));
 
   // Contagem por bairro com os filtros ligados, sem o recorte da área: escolher um bairro não zera os vizinhos.
-  const chaveFiltros = JSON.stringify([c.uf, foco?.ib, chaveCodigos, c.sub, c.contato, c.porte, c.idade, c.site, c.reputacao, c.semSancao, c.ei]);
+  const chaveFiltros = JSON.stringify([c.uf, foco?.ib, chaveCodigos, c.sub, c.contato, c.porte, c.idade, c.site, c.reputacao, c.semSancao, c.cardapio, c.semContador, c.ei]);
   const { dados: daCidade } = useRecurso(foco && visao && visao.z >= ZOOM_SETORES ? `bairros:${chaveFiltros}` : null, () =>
     buscarNaArea({ ...c, cidade: foco!.ib, area: { tipo: "tudo" } }).catch((erro) => {
       if (erro instanceof BuscaGrande) return null;
@@ -300,6 +303,14 @@ export function Mapa({
     return () => void grupo.remove();
   }, [c.area, vertices]);
 
+  // Empresa apontada na lista: um anel no ponto dela, sem mexer no enquadramento.
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !destaque) return;
+    const anel = L.circleMarker(destaque, { radius: 11, color: "#c2410c", weight: 4, fillColor: "#fff", fillOpacity: 0.6, interactive: false }).addTo(m);
+    return () => void anel.remove();
+  }, [destaque]);
+
   // Toque no mapa.
   const tocar = useRef<(e: L.LeafletMouseEvent) => void>(() => {});
   tocar.current = ({ latlng: { lat, lng } }) => {
@@ -313,16 +324,16 @@ export function Mapa({
       if (vertices.length >= MAX_VERTICES) return;
       return setVertices((v) => [...v, [lat, lng]]);
     }
+    const f = areas.current?.tocado(lng, lat, 1) as Feature | undefined;
     if (z >= ZOOM_PONTOS) {
       const achado = pontos.current?.tocado(lng, lat, 14) as Feature | undefined;
-      if (achado) {
+      const cidade = f ? Number(f.props.m) : ib;
+      if (achado && cidade) {
         const p = achado.props as unknown as PropsDoPonto;
         setSetor(null);
-        return aoVerPonto({ tipo: "ponto", uf: ufDoCodigo(p.u), p });
+        return aoVerPonto({ uf: ufDoCodigo(p.u), cidade, linha: p.l });
       }
     }
-    aoVerPonto(null);
-    const f = areas.current?.tocado(lng, lat, 1) as Feature | undefined;
     if (!f) return;
     const m7 = Number(f.props.m);
     if (z < ZOOM_SETORES) return mudar({ uf: ufDoCodigo(m7), cidade: m7, area: { tipo: "tudo" } });
@@ -360,6 +371,7 @@ export function Mapa({
     }
   };
   const z = visao?.z ?? 4;
+  const estreito = useMidia("(max-width: 699px)");
   const legenda = pintura && (z >= ZOOM_SETORES ? pintura.cortesSetor : pintura.cortesMunicipio);
 
   return (
@@ -405,8 +417,8 @@ export function Mapa({
           </button>
         </div>
         {pintura && legenda && legenda.length > 0 && z >= 4 && (
-          <div className="mapa-legenda">
-            <strong>{pintura.titulo}</strong>
+          <details className="mapa-legenda" open={!estreito}>
+            <summary>{pintura.titulo}</summary>
             <ol>
               {CORES.map((x, i) => (
                 <li key={x}>
@@ -416,7 +428,7 @@ export function Mapa({
               ))}
             </ol>
             {z >= ZOOM_SETORES && pintura.aviso && <small>{pintura.aviso}</small>}
-          </div>
+          </details>
         )}
       </div>
 

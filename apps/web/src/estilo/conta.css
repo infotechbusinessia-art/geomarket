@@ -1,0 +1,327 @@
+.contador {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--azul);
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+.menu-base .contador {
+  position: absolute;
+  top: 5px;
+  left: calc(50% + 6px);
+}
+/* Carrinho, compras e créditos */
+.conta div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+}
+.conta dd {
+  color: var(--tinta);
+  font-weight: 600;
+  text-align: right;
+}
+.conta .conta-total {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--linha);
+  color: var(--tinta);
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+.conta .conta-total dd {
+  font-weight: 700;
+}
+.resumo-compra {
+  display: grid;
+  gap: 12px;
+}
+.itens li,
+.extrato li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--linha);
+}
+.itens li > div {
+  display: grid;
+  min-width: 0;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+.itens a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.itens + .acoes {
+  margin-top: 16px;
+}
+.saldo-grande {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.saldo-grande strong {
+  font-size: 1.5rem;
+}
+.saldo-grande .botao {
+  margin-left: auto;
+}
+.extrato small {
+  display: block;
+  color: var(--apagado);
+}
+.positivo {
+  color: var(--verde);
+}
+.compras {
+  display: grid;
+  gap: 12px;
+}
+.compras li {
+  display: grid;
+  gap: 6px;
+}
+.compras h2 a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.baixar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+.compra-pronta {
+  display: grid;
+  gap: 8px;
+  padding: 20px 16px;
+  border: 1px solid #a9d9c1;
+  border-radius: var(--raio);
+  background: var(--papel);
+}
+.compra-pronta .estado-icone {
+  background: var(--verde-claro);
+  color: var(--verde);
+}
+.entregues {
+  display: grid;
+  gap: 10px;
+}
+.entregues li {
+  padding: 14px;
+  border: 1px solid var(--linha);
+  border-radius: var(--raio);
+  background: var(--papel);
+}
+.contatos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  margin-top: 4px;
+  color: var(--apagado);
+}
+.contatos a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.contatos span {
+  padding-block: 8px;
+}
+/* Minha base */
+.soltar {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 28px 16px;
+  border: 2px dashed var(--linha-forte);
+  border-radius: var(--raio);
+  background: var(--papel);
+  color: var(--texto);
+  text-align: center;
+  cursor: pointer;
+}
+.soltar:hover,
+.soltar:focus-within {
+  border-color: var(--azul);
+  background: var(--azul-claro);
+}
+.soltar input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.soltar .icone {
+  color: var(--azul);
+}
+.soltar strong {
+  color: var(--azul);
+  font-size: 1.0625rem;
+}
+.soltar-lendo {
+  opacity: 0.7;
+}
+.colar,
+.remover {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.colar label,
+.remover label {
+  color: var(--tinta);
+  font-weight: 600;
+}
+.resultado-base {
+  display: grid;
+  gap: 12px;
+}
+.comparar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.comparar .botao {
+  min-height: 48px;
+}
+.completar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+/* Conta e ajuda */
+.formulario {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+.formulario label {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  max-width: 420px;
+  color: var(--tinta);
+  font-weight: 600;
+}
+.formulario .campo {
+  font-weight: 400;
+}
+.conta-email {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  overflow-wrap: anywhere;
+}
+.codigo {
+  padding: 10px 14px;
+  border-radius: var(--raio-p);
+  background: var(--fundo);
+  color: var(--tinta);
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+/* Consultor */
+.falas {
+  display: grid;
+  gap: 12px;
+}
+.fala {
+  max-width: 85%;
+  padding: 12px 14px;
+  border-radius: 14px;
+}
+.fala-voce {
+  justify-self: end;
+  border-bottom-right-radius: 4px;
+  background: var(--azul);
+  color: #fff;
+}
+.fala-consultor {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  justify-self: start;
+  border: 1px solid var(--linha);
+  border-bottom-left-radius: 4px;
+  background: var(--papel);
+}
+.fala-consultor small,
+.pensando {
+  color: var(--apagado);
+}
+.sugestoes {
+  display: grid;
+  gap: 8px;
+}
+.sugestoes .botao {
+  justify-content: flex-start;
+  width: 100%;
+  font-weight: 500;
+  text-align: left;
+}
+.pergunta {
+  position: sticky;
+  bottom: var(--barra-base);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px;
+  gap: 8px;
+  padding: 10px 0;
+  background: var(--fundo);
+}
+.pergunta .botao {
+  padding: 0;
+}
+.fala {
+  scroll-margin-bottom: 140px;
+}
+@media (min-width: 700px) {
+  .resultado-base .numeros {
+    grid-template-columns: repeat(2, minmax(0, 240px));
+  }
+  .baixar {
+    justify-content: start;
+    grid-template-columns: auto auto;
+  }
+}
+@media (min-width: 960px) {
+  .pagina-dupla {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    align-items: start;
+  }
+  .pagina-dupla > h1 {
+    grid-column: 1 / -1;
+  }
+  .pagina-dupla > .estado {
+    grid-column: 1 / -1;
+  }
+  .resumo-compra {
+    position: sticky;
+    top: 88px;
+    grid-row: 2;
+    grid-column: 2;
+  }
+}

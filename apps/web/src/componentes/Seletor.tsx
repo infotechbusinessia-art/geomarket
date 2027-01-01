@@ -23,6 +23,7 @@ export function Seletor({
   dica,
   aoEscolher,
   descobrir,
+  vazio = "Escolher",
 }: {
   rotulo: string;
   valor: string;
@@ -31,6 +32,8 @@ export function Seletor({
   aoEscolher: (valor: string) => void;
   /** Para o texto que não está na lista: devolve o valor mais próximo. */
   descobrir?: (texto: string) => Promise<string | null>;
+  /** O que aparece quando o valor não está na lista. */
+  vazio?: string;
 }) {
   const [procurando, setProcurando] = useState(false);
   const [aberto, setAberto] = useState(false);
@@ -55,7 +58,7 @@ export function Seletor({
     <>
       <button type="button" className="seletor" aria-haspopup="dialog" onClick={() => setAberto(true)}>
         <span className="seletor-rotulo">{rotulo}</span>
-        <span className="seletor-valor">{atual?.nome ?? "Escolher"}</span>
+        <span className="seletor-valor">{atual?.nome ?? vazio}</span>
         <Icone nome="baixo" />
       </button>
       <Dialogo aberto={aberto} titulo={rotulo} aoFechar={fechar}>

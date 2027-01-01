@@ -8,6 +8,7 @@ import { api, mensagemDe, type Compra } from "../lib/api";
 import { entregar, primeiraParte, salvar } from "../lib/baixar";
 import { creditos, dataHora, empresas, numero } from "../lib/formato";
 import { useRecurso } from "../lib/recurso";
+import "../estilo/conta.css";
 
 export function Compras() {
   const [params] = useSearchParams();

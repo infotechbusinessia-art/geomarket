@@ -9,6 +9,7 @@ import { empresas, numero } from "../lib/formato";
 import { mesPorExtenso } from "../lib/mercado";
 import { brasil } from "../lib/pacote";
 import { useRecurso } from "../lib/recurso";
+import "../estilo/conta.css";
 
 type Lista = { id: string; nome: string; consulta: string; total: number; versao: string; criada_em: number };
 

@@ -11,6 +11,7 @@ import { carrinho, linhasDaMinhaBase, linhasNoCarrinho, minhaBase } from "../lib
 import { montarLote } from "../lib/lote";
 import { atual } from "../lib/pacote";
 import { useRecurso } from "../lib/recurso";
+import "../estilo/conta.css";
 
 const POR_ENVIO = 5000;
 const MAX_CNPJS = 50_000;

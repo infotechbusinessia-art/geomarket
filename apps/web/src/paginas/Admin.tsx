@@ -6,6 +6,8 @@ import { dataHora, numero, reais } from "../lib/formato";
 import { useRecurso } from "../lib/recurso";
 // Só o formato: nada do servidor entra no pacote do navegador.
 import type { Painel } from "../../../api/src/admin/painel";
+import "../estilo/conta.css";
+import "../estilo/admin.css";
 
 type Contadores = Record<string, number>;
 const RECURSOS: Record<string, string> = {

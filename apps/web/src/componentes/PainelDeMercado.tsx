@@ -2,7 +2,7 @@ import { REPORT_CREDITS } from "@infotech/core";
 import { useState } from "react";
 import type { Achados } from "../lib/busca";
 import { analisar, BuscaGrande, noEstadoInteiro } from "../lib/busca";
-import { escreverConsulta, type Consulta } from "../lib/consulta";
+import { escreverConsulta, SEM_FILTROS, type Consulta } from "../lib/consulta";
 import { creditos, empresas, numero } from "../lib/formato";
 import { descreverMercado } from "../lib/mercado";
 import { useRecurso } from "../lib/recurso";
@@ -26,7 +26,7 @@ export function PainelDeMercado({
   vendas: Opcao[];
   aoEscolherProduto: (id: string | null) => void;
 }) {
-  const chave = escreverConsulta({ ...c, setores: [], todos: false, sub: [], contato: "", porte: [], idade: "", site: false, reputacao: false, semSancao: false, ei: false });
+  const chave = escreverConsulta({ ...c, ...SEM_FILTROS, setores: [], todos: false });
   const { dados, erro, tentarDeNovo } = useRecurso(`mercado:${chave}`, () =>
     analisar(c).catch((e) => {
       if (e instanceof BuscaGrande) return "grande" as const;

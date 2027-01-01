@@ -15,6 +15,7 @@ export const ROTAS: Rota[] = [
     titulo: "Buscar empresas",
     descricao: "Busque empresas de qualquer cidade do Brasil por produto, setor, bairro, raio ou área desenhada no mapa.",
   },
+  { caminho: "/empresa", titulo: "Empresa", descricao: "Perfil de uma empresa.", privada: true },
   {
     caminho: "/minha-base",
     titulo: "Minha base",
@@ -23,7 +24,7 @@ export const ROTAS: Rota[] = [
   { caminho: "/carrinho", titulo: "Carrinho", descricao: "Empresas escolhidas.", privada: true },
   { caminho: "/creditos", titulo: "Créditos", descricao: "Pacotes de créditos e preço por empresa." },
   { caminho: "/compras", titulo: "Compras", descricao: "Arquivos comprados.", privada: true },
-  { caminho: "/listas", titulo: "Buscas salvas", descricao: "Buscas salvas e empresas novas do mês.", privada: true },
+  { caminho: "/listas", titulo: "Listas", descricao: "Buscas salvas e empresas novas do mês.", privada: true },
   { caminho: "/conta", titulo: "Conta", descricao: "Entrar e usar em outro aparelho.", privada: true },
   {
     caminho: "/consultor",

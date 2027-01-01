@@ -6,6 +6,7 @@ import { avisar, Carregando, Falha } from "../componentes/ui";
 import { useAcesso, type Acesso } from "../lib/acesso";
 import { api, mensagemDe } from "../lib/api";
 import { useConta } from "../lib/conta";
+import "../estilo/conta.css";
 
 export function Conta() {
   const [params] = useSearchParams();

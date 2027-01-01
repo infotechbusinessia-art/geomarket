@@ -7,7 +7,8 @@
     "build": "tsc && vite build && vite build --ssr src/estatico.tsx --outDir .ssr && node scripts/gerar-paginas.mjs",
     "test": "vitest run",
     "typecheck": "tsc",
-    "e2e": "node e2e/fluxo.mjs"
+    "e2e": "node e2e/fluxo.mjs",
+    "telas": "node e2e/telas.mjs"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^6.0.1",

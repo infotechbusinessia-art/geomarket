@@ -7,6 +7,7 @@ import { api, mensagemDe } from "../lib/api";
 import { useConta } from "../lib/conta";
 import { creditos, dataHora, numero, reais } from "../lib/formato";
 import { carrinho } from "../lib/guardado";
+import "../estilo/conta.css";
 
 type Movimento = { tipo: string; produto: string | null; delta: number; criado_em: number };
 

@@ -1,0 +1,95 @@
+.perfil {
+  display: grid;
+  gap: 24px;
+}
+.perfil section {
+  display: grid;
+  gap: 12px;
+}
+.pagina section.perfil > h2,
+.perfil h2 {
+  margin: 0;
+}
+.perfil-topo {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.perfil-topo > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.perfil-topo h2 {
+  font-size: var(--t24);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.pagina-perfil {
+  max-width: 760px;
+}
+.frentes {
+  display: grid;
+  gap: 8px;
+}
+.frentes li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--linha);
+  border-radius: var(--raio-p);
+}
+.perfil-niveis {
+  display: grid;
+  gap: 8px;
+}
+.perfil-niveis li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--linha-forte);
+  border-radius: var(--raio-p);
+}
+.perfil-niveis [data-tem="false"] {
+  border-style: dashed;
+  border-color: var(--linha);
+  background: var(--superficie-2);
+}
+.perfil-niveis p {
+  font-size: var(--t14);
+  line-height: 1.4;
+}
+.perfil-niveis .botao {
+  flex: none;
+  padding-inline: 14px;
+}
+.contatos-lista {
+  display: grid;
+  gap: 4px;
+}
+.contatos-lista li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+.contatos-lista a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.contatos-lista .botao-icone {
+  margin-left: auto;
+}
+@media (min-width: 700px) {
+  .frentes {
+    grid-template-columns: 1fr 1fr;
+  }
+}

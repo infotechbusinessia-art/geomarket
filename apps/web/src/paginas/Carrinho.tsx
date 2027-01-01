@@ -12,6 +12,7 @@ import { carrinho } from "../lib/guardado";
 import { NIVEIS } from "../lib/lote";
 import { atual } from "../lib/pacote";
 import { useRecurso } from "../lib/recurso";
+import "../estilo/conta.css";
 
 type Orcamento = { empresas: number; creditos: number; por_nivel: number[]; ja_compradas: number; retiradas: number };
 

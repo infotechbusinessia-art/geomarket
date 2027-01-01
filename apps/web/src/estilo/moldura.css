@@ -1,0 +1,315 @@
+.pular {
+  position: absolute;
+  top: -100px;
+  left: 12px;
+  z-index: 50;
+  padding: 12px 16px;
+  background: var(--papel);
+  border-radius: 0 0 var(--raio-p) var(--raio-p);
+}
+.pular:focus {
+  top: 0;
+}
+.faixa-teste {
+  padding: 6px 12px;
+  background: var(--tinta);
+  color: #dfe7f7;
+  font-size: var(--t12);
+  line-height: 1.35;
+  text-align: center;
+}
+.faixa-teste strong {
+  color: #fff;
+}
+
+.topo {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid var(--linha);
+  background: var(--papel);
+}
+.topo-dentro,
+.rodape-dentro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 1200px;
+  min-height: 56px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+.marca {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--tinta);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+.marca small {
+  display: block;
+  color: var(--apagado);
+  font-size: var(--t12);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.saldo {
+  display: grid;
+  align-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--raio-p);
+  background: var(--azul-claro);
+  color: var(--azul-forte);
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: right;
+  text-decoration: none;
+}
+.saldo small {
+  color: var(--texto);
+  font-size: var(--t12);
+  font-weight: 500;
+}
+.menu-topo,
+.lateral {
+  display: none;
+}
+
+.menu-base {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--linha);
+  background: var(--papel);
+}
+.menu-base :is(a, button) {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 2px;
+  min-height: 60px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--apagado);
+  font-size: var(--t12);
+  font-weight: 600;
+  text-decoration: none;
+}
+.menu-base :is(.active, [data-ativo="true"]) {
+  color: var(--azul);
+}
+.menu-base :is(.active, [data-ativo="true"])::before {
+  position: absolute;
+  top: -1px;
+  width: 40px;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: var(--azul);
+  content: "";
+}
+.menu-base .contador {
+  position: absolute;
+  top: 5px;
+  left: calc(50% + 6px);
+}
+.mais-links {
+  display: grid;
+  gap: 4px;
+}
+.mais-links a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 8px;
+  border-radius: var(--raio-p);
+  color: var(--tinta);
+  font-weight: 600;
+  text-decoration: none;
+}
+.mais-links a:hover {
+  background: var(--azul-claro);
+}
+.mais-links small {
+  margin-left: auto;
+  font-weight: 500;
+}
+
+.rodape {
+  margin-top: 40px;
+  border-top: 1px solid var(--linha);
+  background: var(--papel);
+  color: var(--apagado);
+  font-size: var(--t14);
+}
+.rodape-dentro {
+  flex-wrap: wrap;
+  padding-block: 20px;
+}
+.rodape nav {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: -10px;
+}
+.rodape a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 10px;
+  color: var(--texto);
+}
+.app .rodape {
+  margin-top: 24px;
+  background: none;
+}
+.app .rodape-dentro {
+  max-width: none;
+  padding-block: 8px;
+}
+
+@media (min-width: 960px) {
+  .menu-base {
+    display: none;
+  }
+  .topo-dentro,
+  .rodape-dentro {
+    padding-inline: 24px;
+  }
+  .topo-dentro {
+    min-height: 68px;
+  }
+  .menu-topo {
+    display: flex;
+    gap: 2px;
+    margin-inline: auto;
+  }
+  .menu-topo a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: var(--raio-p);
+    color: var(--texto);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .menu-topo a:hover {
+    background: var(--fundo);
+  }
+
+  .app {
+    --lateral: 232px;
+    display: grid;
+    grid-template-columns: var(--lateral) minmax(0, 1fr);
+    background: linear-gradient(var(--tinta), var(--tinta)) 0 0 / var(--lateral) 100% no-repeat;
+  }
+  .app[data-lateral="recolhida"] {
+    --lateral: 72px;
+  }
+  .app .topo {
+    display: none;
+  }
+  .lateral {
+    position: sticky;
+    top: 0;
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    /* A faixa de teste ocupa a primeira linha da página. */
+    height: calc(100dvh - 28px);
+    padding: 12px;
+    overflow: hidden auto;
+    background: var(--tinta);
+    color: #c9d4ea;
+  }
+  .lateral .marca {
+    margin-bottom: 12px;
+    padding-left: 8px;
+    color: #fff;
+  }
+  .lateral .marca small {
+    color: #a9b7d3;
+  }
+  .lateral nav {
+    display: grid;
+    gap: 4px;
+  }
+  .lateral :is(nav a, button) {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 13px;
+    border: 0;
+    border-radius: var(--raio-p);
+    background: none;
+    color: inherit;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    text-align: left;
+    text-decoration: none;
+    transition: background var(--rapido);
+  }
+  .lateral :is(nav a, button):hover {
+    background: rgb(255 255 255 / 9%);
+    color: #fff;
+  }
+  .lateral nav a.active {
+    background: var(--azul);
+    color: #fff;
+  }
+  .lateral :focus-visible {
+    outline-color: #9dbcff;
+  }
+  .lateral .contador {
+    margin-left: auto;
+    background: #fff;
+    color: var(--azul-forte);
+  }
+  .lateral-fim {
+    display: grid;
+    gap: 4px;
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid rgb(255 255 255 / 16%);
+  }
+  .lateral .valor {
+    margin-left: auto;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+  }
+  [data-lateral="recolhida"] .lateral :is(.marca > span, nav a > span, button > span, .valor) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  [data-lateral="recolhida"] .lateral .contador {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    font-size: 0.6875rem;
+  }
+  [data-lateral="recolhida"] .lateral .recolher .icone {
+    transform: rotate(180deg);
+  }
+}

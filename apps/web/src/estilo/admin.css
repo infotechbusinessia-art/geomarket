@@ -1,0 +1,73 @@
+.admin .numeros div {
+  border: 1px solid var(--linha);
+  background: var(--papel);
+}
+/* Administração */
+.admin-topo,
+.bloco > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-filtros {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.admin-filtros label,
+.entrada label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--tinta);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.admin-filtros label:last-child {
+  grid-column: 1 / -1;
+}
+.admin-filtros .campo,
+.entrada .campo {
+  font-size: 1rem;
+  font-weight: 400;
+}
+.admin-abas button {
+  font-size: 0.9375rem;
+}
+.colunas {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 120px;
+  border-bottom: 1px solid var(--linha-forte);
+}
+.colunas i {
+  flex: 1;
+  border-radius: 2px 2px 0 0;
+  background: var(--azul);
+}
+.resumo-dia {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+}
+.eixo {
+  display: flex;
+  justify-content: space-between;
+  color: var(--apagado);
+  font-size: 0.8125rem;
+}
+.entrada form {
+  display: grid;
+  gap: 14px;
+  max-width: 440px;
+}
+@media (min-width: 700px) {
+  .admin-filtros {
+    grid-template-columns: 160px 120px minmax(0, 1fr);
+  }
+  .admin-filtros label:last-child {
+    grid-column: auto;
+  }
+}

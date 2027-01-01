@@ -1,0 +1,59 @@
+/* Cores da marca e os papéis que a interface usa. Um tema escuro só precisa trocar os papéis. */
+:root {
+  --tinta: #0f1b33;
+  --azul: #1d4ed8;
+  --azul-forte: #1a3fae;
+  --azul-claro: #e8effe;
+  --verde: #0a6b43;
+  --verde-claro: #e3f5ec;
+  --ambar: #6a4700;
+  --ambar-claro: #fff4d6;
+  --vermelho: #a3201a;
+  --vermelho-claro: #fdeceb;
+
+  --superficie: #ffffff;
+  --superficie-2: #f5f7fb;
+  --superficie-3: #e9edf4;
+  --borda: #d9e0eb;
+  --borda-forte: #8693ab;
+  --texto: #26334d;
+  --texto-2: #53617b;
+  --acao: var(--azul);
+
+  --papel: var(--superficie);
+  --fundo: var(--superficie-2);
+  --linha: var(--borda);
+  --linha-forte: var(--borda-forte);
+  --apagado: var(--texto-2);
+
+  /* 12, 14, 16, 20, 24 e 32 px */
+  --t12: 0.75rem;
+  --t14: 0.875rem;
+  --t16: 1rem;
+  --t20: 1.25rem;
+  --t24: 1.5rem;
+  --t32: 2rem;
+
+  --raio: 12px;
+  --raio-p: 8px;
+  --sombra: 0 1px 2px rgb(15 27 51 / 6%), 0 4px 16px rgb(15 27 51 / 6%);
+  --sombra-alta: 0 8px 32px rgb(15 27 51 / 18%);
+  --toque: 48px;
+  --rapido: 160ms ease-out;
+  --barra-base: calc(60px + env(safe-area-inset-bottom));
+
+  color-scheme: light;
+  font-family: "Figtree Variable", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--texto);
+  background: var(--superficie-2);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (min-width: 960px) {
+  :root {
+    --barra-base: 0px;
+    --toque: 44px;
+  }
+}

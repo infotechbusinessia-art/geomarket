@@ -1,23 +1,11 @@
-import { lazy, Suspense } from "react";
+import { Component, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./componentes/Layout";
-import { Carregando } from "./componentes/ui";
+import { Carregando, Falha } from "./componentes/ui";
 import { ProvedorConta } from "./lib/conta";
-import { Ajuda } from "./paginas/Ajuda";
-import { Buscar } from "./paginas/Buscar";
-import { Carrinho } from "./paginas/Carrinho";
-import { Compras } from "./paginas/Compras";
-import { Consultor } from "./paginas/Consultor";
-import { Conta } from "./paginas/Conta";
-import { Creditos } from "./paginas/Creditos";
+import { PAGINAS } from "./paginas";
 import { Inicio } from "./paginas/Inicio";
-import { Listas } from "./paginas/Listas";
-import { MinhaBase } from "./paginas/MinhaBase";
 import { NaoEncontrada } from "./paginas/NaoEncontrada";
-import { Privacidade } from "./paginas/Privacidade";
-import { Termos } from "./paginas/Termos";
-
-const Admin = lazy(() => import("./paginas/Admin").then((m) => ({ default: m.Admin })));
 
 export const espera = (
   <div className="pagina">
@@ -25,29 +13,37 @@ export const espera = (
   </div>
 );
 
+/** Uma versão nova no ar apaga os arquivos da antiga: quem está com a página aberta precisa recarregar. */
+class SeFalhar extends Component<{ children: ReactNode }, { falhou: boolean }> {
+  state = { falhou: false };
+  static getDerivedStateFromError = () => ({ falhou: true });
+  render() {
+    if (!this.state.falhou) return this.props.children;
+    return (
+      <div className="pagina">
+        <h1>Não foi possível abrir esta tela</h1>
+        <Falha mensagem="Pode ser a conexão, ou uma versão nova do site que acabou de entrar no ar." aoTentar={() => window.location.reload()} />
+      </div>
+    );
+  }
+}
+
 export function App() {
   return (
     <ProvedorConta>
       <Layout>
-        <Suspense fallback={espera}>
-          <Routes>
-            <Route path="/" element={<Inicio />} />
-            <Route path="/buscar" element={<Buscar />} />
-            <Route path="/minha-base" element={<MinhaBase />} />
-            <Route path="/carrinho" element={<Carrinho />} />
-            <Route path="/creditos" element={<Creditos />} />
-            <Route path="/compras" element={<Compras />} />
-            <Route path="/consultor" element={<Consultor />} />
-            <Route path="/privacidade" element={<Privacidade />} />
-            <Route path="/conta" element={<Conta />} />
-            <Route path="/listas" element={<Listas />} />
-            <Route path="/ajuda" element={<Ajuda />} />
-            <Route path="/termos" element={<Termos />} />
-            <Route path="/admin" element={<Admin />} />
-            <Route path="/index.html" element={<Navigate to="/" replace />} />
-            <Route path="*" element={<NaoEncontrada />} />
-          </Routes>
-        </Suspense>
+        <SeFalhar>
+          <Suspense fallback={espera}>
+            <Routes>
+              <Route path="/" element={<Inicio />} />
+              {Object.entries(PAGINAS).map(([caminho, Pagina]) => (
+                <Route key={caminho} path={caminho} element={<Pagina />} />
+              ))}
+              <Route path="/index.html" element={<Navigate to="/" replace />} />
+              <Route path="*" element={<NaoEncontrada />} />
+            </Routes>
+          </Suspense>
+        </SeFalhar>
       </Layout>
     </ProvedorConta>
   );

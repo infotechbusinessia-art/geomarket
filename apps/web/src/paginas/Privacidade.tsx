@@ -4,6 +4,7 @@ import { Pessoa } from "../componentes/Pessoa";
 import { Falha } from "../componentes/ui";
 import { useAcesso } from "../lib/acesso";
 import { api, mensagemDe } from "../lib/api";
+import "../estilo/conta.css";
 
 export function Privacidade() {
   const [cnpj, setCnpj] = useState("");

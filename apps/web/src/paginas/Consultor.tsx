@@ -6,6 +6,7 @@ import { api, ErroApi, mensagemDe } from "../lib/api";
 import { useConta } from "../lib/conta";
 import { responder } from "../lib/consultor";
 import type { Acao } from "../lib/duvidas";
+import "../estilo/conta.css";
 
 type DaIa = { resposta: string | null; modo: "ia" | "dados"; motivo?: string; usadas?: number; limite?: number };
 type Resposta = DaIa & { texto: string; acoes: Acao[] };

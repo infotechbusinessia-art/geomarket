@@ -105,3 +105,7 @@ export function linhasDaMinhaBase(b: MinhaBase | null, uf: string): Set<number> 
   const daUf = b?.ufs[uf];
   return daUf ? new Set(descompactar(daUf.linhas)) : null;
 }
+
+/** Barra lateral do computador: o que a pessoa escolheu, ou nulo para decidir pela largura da tela. */
+const barra = guardado<"aberta" | "recolhida" | null>("geomarket:lateral", null);
+export const lateral = { usar: barra.usar, salvar: barra.gravar };
