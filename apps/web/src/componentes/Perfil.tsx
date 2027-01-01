@@ -104,7 +104,14 @@ export function Perfil({ quem }: { quem: Quem }) {
         </h3>
         <ul className="fatores">
           {fatores.map((f) => (
-            <li key={f.nome}>
+            <li
+              key={f.nome}
+              title={
+                f.nome === "Endereço no mapa"
+                  ? "Endereço no mapa: número certo 15, Na rua (aproximado) 12, CEP 8, bairro 4. O +4 sobre o CEP vale só para “Na rua (aproximado)”."
+                  : undefined
+              }
+            >
               <span>
                 <strong>{f.nome}</strong> <span className="apagado">{f.detalhe}</span>
               </span>

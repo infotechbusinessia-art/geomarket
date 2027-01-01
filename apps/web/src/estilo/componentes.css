@@ -844,6 +844,11 @@ body:has(.barra-acao) {
   align-items: center;
   gap: 4px;
 }
+.cnefe-credito {
+  font-size: 0.72rem;
+  color: var(--apagado, #64748b);
+  white-space: nowrap;
+}
 .osm-credito {
   font-size: 0.72rem;
   color: var(--apagado, #64748b);

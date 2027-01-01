@@ -37,7 +37,15 @@ export function fatoresDaNota(s: Segmento, i: number, hoje: number): Fator[] {
           : { nome: "E-mail", detalhe: "De provedor comum", pontos: 10, maximo: 18 },
     {
       nome: "Endereço no mapa",
-      detalhe: ["Não localizado", "No número certo", "Na rua, perto do número", "Pelo CEP", "Só o bairro", "Só a cidade"][nivel] ?? "Não localizado",
+      detalhe:
+        [
+          "Não localizado",
+          "No número certo",
+          "Na rua (aproximado): +4 pontos sobre o CEP, só para este nível",
+          "Pelo CEP",
+          "Só o bairro",
+          "Só a cidade",
+        ][nivel] ?? "Não localizado",
       pontos: [0, 15, 12, 8, 4][nivel] ?? 0,
       maximo: 15,
     },

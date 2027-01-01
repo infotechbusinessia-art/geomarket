@@ -50,6 +50,9 @@ TIMEOUT = (5, 15)
 LIMITE_PADRAO = 250
 LIMITE_MAX = 400
 TETO_DIARIO = 1000
+# Com o centro da rua gravado como nível 2 pelo CNEFE, o nível 2 saiu da fila: a cota diária vai só para os níveis 3 a 5.
+# Estimativa registrada no log (só contador); o limite de 1 req/s e o teto diário não mudam.
+REDUCAO_ESPERADA_NIVEL2_DIA = 1000
 _CNPJ_DIRETO = re.compile(r"[0-9A-Z]{12}[0-9]{2}")
 FALHAS_PARA_PARAR = 3
 CACHE_ARQUIVO = "nominatim-cache.parquet.aes"
@@ -1009,7 +1012,8 @@ def main(argv: list[str] | None = None) -> int:
                     uf,
                 )
             print(json.dumps({"uf": uf, "processados": 0, "melhorados": 0, "erros": 0, "erro_429": 0,
-                              "acertos_cache": 0, "parou_por": parou}, ensure_ascii=False), flush=True)
+                              "acertos_cache": 0, "parou_por": parou, "fila_so_niveis_3_a_5": True,
+                              "reducao_esperada_nivel2_dia": REDUCAO_ESPERADA_NIVEL2_DIA}, ensure_ascii=False), flush=True)
             return 0 if api_ok else 1
 
         cache_df = _ler_parquet_cifrado(dep, CACHE_ARQUIVO, "nominatim/cache")
@@ -1069,6 +1073,8 @@ def main(argv: list[str] | None = None) -> int:
         "acertos_cache": resumo["acertos_cache"],
         "enviados_api": resumo.get("enviados_api", 0),
         "parou_por": resumo["parou_por"],
+        "fila_so_niveis_3_a_5": True,
+        "reducao_esperada_nivel2_dia": REDUCAO_ESPERADA_NIVEL2_DIA,
     }, ensure_ascii=False), flush=True)
     return 0 if api_ok else 1
 

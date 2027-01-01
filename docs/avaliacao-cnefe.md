@@ -142,3 +142,32 @@ Validação no AC pelo caminho real (Receita 2026-11 -> classificados -> localiz
 PJ: 22 empresas que estavam no nível 1 passaram para um nível pior (a grafia aproximada ou a ordem de casamento mudou o ponto).
 localizar no AC: 1,8 s antes, 9,6 s depois; pico de memória 676 MB.
 SP: preparar o CNEFE 30 s, localizar 221 s, pico 8,2 GB com memory_limit 8GB.
+
+## Condições do revisor técnico (antes do merge)
+
+1. **D1 só com o diff.** A carga mensal não grava no D1: a localização vai nos arquivos do pacote privado, e o D1 só
+   recebe o robô Nominatim (`geo_enriquecimento`). Para o caso de levar mudanças de nível/coordenada ao D1, existe
+   `src/geomarket/importar_geo_diff.py`, que só gera o plano (SQL) e nunca executa nada. Ele pega só as linhas cujo
+   nível ou coordenada mudou, divide em lotes de 200 e recusa: antes das 21h BRT; mais de 10.000 linhas por execução
+   (10% das 100.000 gravações diárias); passar de 60% da cota diária somando `--escritas-hoje`; SP inteiro numa
+   execução (cada execução leva no máximo metade do diff de SP); natureza 2135 com nível 1 a 3. Cada lote registra a
+   contagem em `admin_auditoria`. Uso: `python -m geomarket.importar_geo_diff --antes antigo.parquet --depois novo.parquet --uf SP --saida plano/`.
+   Os arquivos saem numa pasta temporária e só trocam de nome no fim.
+2. **Natureza 2135.** `geo.conferir_pessoa_natural` roda ao fim de cada `localizar`: se algum registro de pessoa
+   natural (tipo `pn`, que inclui a natureza 2135 fora do MEI) sair com nível 1 a 3, o arquivo é apagado e a carga
+   falha. Teste: `tests/geomarket/test_geo_condicoes.py`.
+3. **Grafia aproximada.** Só dentro do mesmo CEP, só a rua mais parecida, e sem match se duas ruas empatam na melhor
+   semelhança. Nunca vira nível 1, mesmo com o número igual (fica nível 2).
+   Conferência manual de 50 casos do AC (32 de grafia aproximada e 18 de número vizinho pelo bairro, amostra fixa):
+   4 erros claros (8%), todos de grafia aproximada em rodovia, ramal ou estrada com número no nome (ex.: AC 40 com
+   AC 400, RAMAL 15 com RAMAL 16, km 20 com km 40, DERACRE com DERACRE 1); 3 casos duvidosos (6%), em que a rua com o
+   mesmo nome existe no CEP mas o número da empresa está fora da faixa dela e o ponto foi para a grafia parecida, a
+   0,5 a 2 km. Os 18 do vizinho pelo bairro caíram na rua de mesmo nome (0 erro). Nos 32 de grafia aproximada, 4 erros
+   (12,5%).
+4. **Pontuação.** O nível 2 vale 12 pontos e o nível 3 (CEP) vale 8. O +4 aparece na explicação da pontuação e no
+   tooltip do perfil como "Na rua (aproximado)", e está no README.
+5. **Carga mensal.** O passo de geocodificação virou um passo próprio com `timeout-minutes: 90`. `localizar` grava em
+   `.tmp` e só troca o nome quando termina; se falhar ou estourar a memória, os passos seguintes e a publicação não
+   rodam. Crédito "Fonte: IBGE, CNEFE, Censo 2022" no site, junto do crédito do OpenStreetMap, e no README.
+6. **Nominatim.** O log de cada execução traz `fila_so_niveis_3_a_5` e `reducao_esperada_nivel2_dia: 1000`, só
+   contadores. O limite de 1 req/s e o teto diário não mudaram.

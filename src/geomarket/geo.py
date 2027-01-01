@@ -139,7 +139,7 @@ def localizar(con: duckdb.DuckDBPyConnection, uf: str, classificados: str, cnefe
     Cascata, do mais preciso para o menos:
       1  rua e número (CEP igual; ou município, quando o endereço é compacto)
       2  número vizinho (até 200) na mesma rua: mesmo CEP; município com rua compacta; mesmo bairro com rua compacta
-      2  grafia aproximada da rua (Jaro-Winkler >= 0,95, candidato único) dentro do CEP
+      2  grafia aproximada da rua (Jaro-Winkler >= 0,95, melhor candidato único) dentro do CEP, nunca nível 1
       2  centro da rua no CEP, ou no município quando a rua é compacta
       3  centro de um CEP pequeno
       4  centro do bairro
@@ -215,10 +215,13 @@ def localizar(con: duckdb.DuckDBPyConnection, uf: str, classificados: str, cnefe
           JOIN (SELECT DISTINCT mun, cep, rua2 FROM r WHERE rua2 IS NOT NULL) xr ON xr.mun = f.mun AND xr.cep = f.cep
           JOIN a2 x ON x.mun = xr.mun AND x.cep = xr.cep AND x.rua2 = xr.rua2
           WHERE x.rua2 <> f.rua2 AND jaro_winkler_similarity(f.rua2, x.rua2) >= {FUZZY_MIN};
+        -- Só a rua mais parecida; se duas ruas empatam na melhor semelhança, não casa.
         CREATE OR REPLACE TEMP TABLE fzb AS
-          SELECT cnpj, rua2 FROM (SELECT cnpj, rua2 FROM fz GROUP BY ALL) QUALIFY count(*) OVER (PARTITION BY cnpj) = 1;
+          SELECT cnpj, rua2 FROM (SELECT cnpj, rua2, max(s) AS s FROM fz GROUP BY ALL)
+          QUALIFY s = max(s) OVER (PARTITION BY cnpj) AND count(*) OVER (PARTITION BY cnpj, s) = 1;
         CREATE OR REPLACE TEMP TABLE fzc AS SELECT fz.* FROM fz JOIN fzb USING (cnpj, rua2);
-        INSERT INTO p1 SELECT cnpj, arg_max(setor, s), arg_max(lat, s), arg_max(lon, s), 1 FROM fzc WHERE numero IS NOT NULL AND xn = numero GROUP BY cnpj;
+        -- Grafia aproximada nunca vira nível 1, mesmo com o número igual: fica na rua (nível 2).
+        INSERT INTO p1 SELECT cnpj, arg_max(setor, s), arg_max(lat, s), arg_max(lon, s), 2 FROM fzc WHERE numero IS NOT NULL AND xn = numero GROUP BY cnpj;
         INSERT INTO p1 SELECT cnpj, arg_min(setor, abs(xn - numero)), arg_min(lat, abs(xn - numero)), arg_min(lon, abs(xn - numero)), 2
           FROM fzc WHERE numero IS NOT NULL AND cnpj NOT IN (SELECT cnpj FROM p1) AND abs(xn - numero) <= {DIST_VIZINHO_MAX} GROUP BY cnpj;
         INSERT INTO p1 SELECT cnpj, mode(setor), median(lat), median(lon), 2 FROM fzc WHERE cnpj NOT IN (SELECT cnpj FROM p1) GROUP BY cnpj
@@ -250,7 +253,29 @@ def localizar(con: duckdb.DuckDBPyConnection, uf: str, classificados: str, cnefe
         FROM q""", destino)
     con.execute("; ".join(f"DROP TABLE IF EXISTS {t}" for t in (
         "e", "l", "a", "a2", "a3", "ab", "r", "r3", "rb", "z", "b", "p1", "f", "v", "fz", "fzb", "fzc")))
+    conferir_pessoa_natural(con, classificados, destino)
     return n
+
+
+def conferir_pessoa_natural(con: duckdb.DuckDBPyConnection, classificados: str, destino: Path) -> None:
+    """Trava de privacidade: natureza 2135 fora do MEI (e demais pessoas naturais) nunca sai com nível 1 a 3.
+
+    Se algum registro sair assim, o arquivo é apagado e a carga falha, sem deixar resultado parcial.
+    """
+    cols = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{classificados}')").fetchall()}
+    if "tipo" in cols:
+        pn = "c.tipo = 'pn'"
+    elif "natureza" in cols:
+        pn = "c.natureza = '2135'"
+    else:
+        Path(destino).unlink(missing_ok=True)
+        raise RuntimeError("classificados sem coluna tipo/natureza: não dá para conferir a regra da natureza 2135; resultado apagado.")
+    ruins = con.execute(f"""
+        SELECT count(*) FROM read_parquet('{destino}') g JOIN read_parquet('{classificados}') c USING (cnpj)
+        WHERE {pn} AND g.nivel BETWEEN 1 AND 3""").fetchone()[0]
+    if ruins:
+        Path(destino).unlink(missing_ok=True)
+        raise RuntimeError(f"{ruins} registros de pessoa natural (natureza 2135) com nível 1 a 3; resultado apagado.")
 
 
 def processar(base: Path, ibge: Path, saida: Path, municipios: Path, memoria: str = "10GB", ufs: list[str] | None = None) -> dict:

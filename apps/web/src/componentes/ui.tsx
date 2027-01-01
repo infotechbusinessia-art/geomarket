@@ -290,6 +290,15 @@ export function CreditoOsm() {
   );
 }
 
+/** Crédito do CNEFE do IBGE, usado para localizar os endereços da base. */
+export function CreditoCnefe() {
+  return (
+    <span className="cnefe-credito" title="Endereços localizados com o Cadastro Nacional de Endereços para Fins Estatísticos do IBGE">
+      Fonte: IBGE, CNEFE, Censo 2022
+    </span>
+  );
+}
+
 export function PrecisaoGeo({ nivel, pn = false, fonte }: { nivel: number; pn?: boolean; fonte?: string | null }) {
   if (pn) {
     return (
@@ -297,7 +306,7 @@ export function PrecisaoGeo({ nivel, pn = false, fonte }: { nivel: number; pn?: 
         <span className="etiqueta etiqueta-neutro precisao-geo" title="Empresário individual (natureza 2135): localização limitada ao bairro ou setor censitário">
           <Icone nome="mapa" tamanho={13} /> Bairro / setor censitário (EI)
         </span>{" "}
-        <CreditoOsm />
+        <CreditoOsm /> <CreditoCnefe />
       </span>
     );
   }
@@ -308,7 +317,7 @@ export function PrecisaoGeo({ nivel, pn = false, fonte }: { nivel: number; pn?: 
       <span className={`etiqueta etiqueta-${tom} precisao-geo`}>
         <Icone nome="mapa" tamanho={13} /> {texto}{sufixo}
       </span>{" "}
-      <CreditoOsm />
+      <CreditoOsm /> <CreditoCnefe />
     </span>
   );
 }

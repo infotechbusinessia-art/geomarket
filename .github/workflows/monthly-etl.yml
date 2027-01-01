@@ -87,11 +87,27 @@ jobs:
           # Sem a release, segue sem enriquecimento. Se ela existir e não abrir, a carga para aqui.
           python -m geomarket trazer-enriquecimento
 
-      - name: Processar o Brasil
+      - name: Baixar e montar a base da Receita
         if: steps.mes.outputs.mes
         env:
           MES: ${{ steps.mes.outputs.mes }}
-        run: python -u -m geomarket tudo --mes "$MES" --memoria 10GB --economizar-disco
+        run: python -u -m geomarket baixar base consumo --mes "$MES" --memoria 10GB --economizar-disco
+
+      # Geocodificação pelo CNEFE (IBGE). Pico medido em SP: 8,2 GB. Se estourar o tempo ou a memória (OOM),
+      # o passo falha e os passos seguintes não rodam; geo.localizar grava em arquivo .tmp e só troca o nome
+      # quando termina, então não fica resultado parcial.
+      - name: Geocodificar pelo CNEFE
+        if: steps.mes.outputs.mes
+        timeout-minutes: 90
+        env:
+          MES: ${{ steps.mes.outputs.mes }}
+        run: python -u -m geomarket local --mes "$MES" --memoria 10GB
+
+      - name: Montar mapa e pacotes
+        if: steps.mes.outputs.mes
+        env:
+          MES: ${{ steps.mes.outputs.mes }}
+        run: python -u -m geomarket malha pacotes mapa conferir --mes "$MES" --memoria 10GB --economizar-disco
 
       - name: Publicar no repositório privado
         if: steps.mes.outputs.mes
