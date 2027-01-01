@@ -24,7 +24,7 @@ GRATUITOS = {
 
 
 def dominio_do_email(email: str | None) -> str | None:
-    if not email or "@" not in email:
+    if not isinstance(email, str) or "@" not in email:  # vazio vem como NaN (float) do parquet
         return None
     dom = email.rsplit("@", 1)[-1].lower().strip()
     if not dom or dom in GRATUITOS or dom.endswith(".gov.br"):

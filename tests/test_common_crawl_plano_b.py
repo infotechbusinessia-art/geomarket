@@ -274,3 +274,10 @@ def test_log_so_tem_contadores(capsys):
 def test_sem_codigo_do_jina():
     fonte = Path(fx.__file__).read_text(encoding="utf-8").lower()
     assert "jina" not in fonte
+
+
+def test_email_vazio_nan_nao_quebra_a_frente_b():
+    assert b_sites.dominio_do_email(float("nan")) is None
+    assert b_sites.dominio_do_email(None) is None
+    df = pd.DataFrame([{"cnpj": "12345678000195", "email": float("nan"), "site": "https://exemplo.com.br/"}])
+    assert len(b_sites.enriquecer_por_email(df, rede=RedeFalsa(CHEIO))) == 1
