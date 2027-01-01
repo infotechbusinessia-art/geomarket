@@ -104,7 +104,7 @@ function lerFiltros(q: Record<string, string>): Consulta {
     f.params.push(...params);
   };
   const usados = Object.fromEntries(
-    ["q", "uf", "municipio", "grupo", "subtipo", "conf_min", "conf_max", "revisar", "frente", "estado", "site", "cardapio", "sancao", "divida", "nota_min", "desde", "ordem"]
+    ["q", "uf", "municipio", "cnae", "grupo", "subtipo", "conf_min", "conf_max", "revisar", "frente", "estado", "site", "cardapio", "sancao", "divida", "nota_min", "desde", "ordem"]
       .filter((k) => q[k])
       .map((k) => [k, semCpf(q[k]!.slice(0, 120)).trim()]),
   );
@@ -122,6 +122,11 @@ function lerFiltros(q: Record<string, string>): Consulta {
     }
   }
   if (q.uf && !/^[A-Z]{2}$/.test(q.uf)) errado("uf");
+  if (q.cnae) {
+    const dig = q.cnae.replace(/\D/g, "");
+    if (dig.length < 2 || dig.length > 7) errado("cnae");
+    por(resto, "cnae LIKE ?", `${dig}%`);
+  }
   if (q.subtipo && !(NUMERO.test(q.subtipo) && (q.subtipo === "0" || classificador.porId(Number(q.subtipo))))) errado("subtipo");
   // O índice (uf, subtipo, data) só serve com os dois.
   const junto = q.uf && q.subtipo && ordem === "recentes" && !q.q ? faixa : resto;
@@ -270,11 +275,12 @@ const textoDe = (v: unknown) => (typeof v === "string" ? v : "");
 
 async function detalhar(c: Contexto, l: Linha) {
   const db = c.get("db");
-  const [frentes, correcoes, pedidos] = (await db.batch([
+  const [frentes, correcoes, pedidos, geos] = (await db.batch([
     db.prepare("SELECT * FROM enriquecimento_frente WHERE cnpj = ?").bind(l.cnpj),
     db.prepare("SELECT por, em FROM subtipo_correcao WHERE cnpj = ?").bind(l.cnpj),
     db.prepare("SELECT por, em, atendido_em FROM enriquecimento_pedido WHERE cnpj = ?").bind(l.cnpj),
-  ])) as unknown as [{ results: LinhaDaFrente[] }, { results: { por: string; em: number }[] }, { results: Record<string, unknown>[] }];
+    db.prepare("SELECT lat, lon, nivel, precisao, fonte, atualizado_em FROM geo_enriquecimento WHERE cnpj = ?").bind(l.cnpj),
+  ])) as unknown as [{ results: LinhaDaFrente[] }, { results: { por: string; em: number }[] }, { results: Record<string, unknown>[] }, { results: { lat: number; lon: number; nivel: number; precisao: string; fonte: string; atualizado_em: number }[] }];
   // Os contatos não ficam no D1: vêm do registro cifrado, e só se a posição ainda for desta empresa.
   let r: Registro | null = null;
   try {
@@ -322,6 +328,7 @@ async function detalhar(c: Contexto, l: Linha) {
         dados: lerDados(x?.dados_json ?? null),
       };
     }),
+    geo: geos.results[0] ?? null,
     pedido: pedidos.results[0] ?? null,
   };
 }

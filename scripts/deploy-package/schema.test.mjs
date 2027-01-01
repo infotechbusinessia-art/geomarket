@@ -23,7 +23,7 @@ after(() => {
   rmSync(pasta, { recursive: true });
 });
 
-const ESPERADA = "geomarket-schema-5";
+const ESPERADA = "geomarket-schema-6";
 const SCHEMA_4 = readFileSync(join(repo, "fixtures/d1/schema-4.sql"), "utf8");
 let arquivos = [];
 beforeEach(() => {
@@ -71,7 +71,7 @@ describe("prepararBanco", () => {
     const antes = dados(db);
     preparar(db);
     assert.equal(versao(db), ESPERADA);
-    assert.deepEqual(arquivos, ["sql/migracoes/0005_enriquecimento.sql", "sql/carga.sql"]);
+    assert.deepEqual(arquivos, ["sql/migracoes/0005_enriquecimento.sql", "sql/migracoes/0006_geo_enriquecimento.sql", "sql/carga.sql"]);
     assert.deepEqual(dados(db), antes);
     arquivos = [];
     preparar(db);
@@ -134,7 +134,7 @@ test("falta de um passo entre as versões para o plano", () => {
 
 test("migração que apaga ou altera é recusada", () => {
   mkdirSync("sql", { recursive: true });
-  for (const { arquivo } of listarMigracoes(["0005_enriquecimento.sql"])) conferirMigracao(readFileSync(`sql/migracoes/${arquivo}`, "utf8"));
+  for (const { arquivo } of listarMigracoes(["0005_enriquecimento.sql", "0006_geo_enriquecimento.sql"])) conferirMigracao(readFileSync(`sql/migracoes/${arquivo}`, "utf8"));
   for (const sql of ["DROP TABLE conta;", "CREATE TABLE x (a);", "ALTER TABLE conta ADD COLUMN x;", "-- ok\nDELETE FROM conta;"]) {
     assert.throws(() => conferirMigracao(sql), /só CREATE/, sql);
   }

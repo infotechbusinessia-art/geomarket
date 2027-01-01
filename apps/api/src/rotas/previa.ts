@@ -10,6 +10,14 @@ import { agora } from "../visitante.js";
 
 const MAXIMO = 5;
 
+const PRECISAO_POR_NIVEL: Record<number, string> = {
+  1: "rooftop",
+  2: "rua",
+  3: "cep",
+  4: "bairro",
+  5: "municipio",
+};
+
 /** "RESTAURANTE SABOR DA CASA" → "RE••••• SA••• DA". Nunca aplicado a pessoa natural, que sai sem nome. */
 export function mascarar(nome: string): string {
   return nome
@@ -19,10 +27,46 @@ export function mascarar(nome: string): string {
     .join(" ");
 }
 
+function parseExtra(extra: string): Record<string, unknown> {
+  if (!extra) return {};
+  try {
+    const v = JSON.parse(extra);
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 /** Tipo de negócio, com a mesma confiança mínima do filtro. */
-function tipoDe(extra: string): string | null {
-  const s = extra ? (JSON.parse(extra) as { subtipo?: { id: number; c: number } }).subtipo : undefined;
+function tipoDe(ex: Record<string, unknown>): string | null {
+  const s = ex.subtipo as { id: number; c: number } | undefined;
   return s && s.c >= SUBTIPO_MINIMO_FILTRO ? (subtipoPublico(s.id)?.nome ?? null) : null;
+}
+
+function reputacaoDeExtra(ex: Record<string, unknown>) {
+  const r = ex.reputacao as { nota?: number; avaliacoes?: number; fonte?: string; url?: string } | undefined;
+  if (!r || typeof r.nota !== "number" || r.nota < 1 || r.nota > 5) return null;
+  return {
+    nota: Number(r.nota.toFixed(1)),
+    avaliacoes: typeof r.avaliacoes === "number" ? r.avaliacoes : null,
+    fonte: typeof r.fonte === "string" && r.fonte ? r.fonte : "publica",
+    url: typeof r.url === "string" && r.url.startsWith("http") ? r.url : null,
+  };
+}
+
+function sinaisDeExtra(ex: Record<string, unknown>) {
+  const ficha = ex.ficha as { sinais?: { whatsapp?: boolean; delivery?: string[]; tech?: string[] } } | undefined;
+  const s = ficha?.sinais;
+  const horario = typeof ex.horario === "string" && ex.horario ? ex.horario : null;
+  const redes = ["instagram", "facebook", "linkedin", "youtube", "tiktok"].filter((k) => typeof ex[k] === "string" && ex[k]);
+  if (!s && !horario && !redes.length) return null;
+  return {
+    whatsapp: Boolean(s?.whatsapp),
+    delivery: Array.isArray(s?.delivery) ? s.delivery.slice(0, 5) : [],
+    tech: Array.isArray(s?.tech) ? s.tech.slice(0, 6) : [],
+    horario,
+    redes,
+  };
 }
 
 const rotulo = (texto: string | undefined) =>
@@ -43,6 +87,40 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
     chaveDosDados(c.env),
   ]);
 
+  const visiveis = registros.filter((r) => !fora.has(etiqueta(r.cnpj)));
+  const cnpjs = visiveis.map((r) => r.cnpj);
+
+  // Busca nota/avaliações e precisão geo atualizadas no D1 (até 5 CNPJs, consulta por PK).
+  const repMap = new Map<string, { nota: number; avaliacoes: number | null; fonte: string; url: string | null }>();
+  const geoMap = new Map<string, { nivel: number; precisao: string; fonte: string }>();
+  if (cnpjs.length > 0) {
+    const ph = cnpjs.map(() => "?").join(",");
+    try {
+      const [enr, fD, geo] = await Promise.all([
+        db.prepare(`SELECT cnpj, nota, avaliacoes FROM enriquecimento WHERE cnpj IN (${ph}) AND nota IS NOT NULL`).bind(...cnpjs).all<{ cnpj: string; nota: number; avaliacoes: number | null }>(),
+        db.prepare(`SELECT cnpj, fonte, fonte_url FROM enriquecimento_frente WHERE cnpj IN (${ph}) AND frente = 'D'`).bind(...cnpjs).all<{ cnpj: string; fonte: string; fonte_url: string | null }>(),
+        db.prepare(`SELECT cnpj, nivel, precisao, fonte FROM geo_enriquecimento WHERE cnpj IN (${ph})`).bind(...cnpjs).all<{ cnpj: string; nivel: number; precisao: string; fonte: string }>(),
+      ]);
+      const fonteD = new Map(fD.results.map((x) => [x.cnpj, { fonte: x.fonte, url: x.fonte_url }]));
+      for (const r of enr.results) {
+        if (r.nota >= 1 && r.nota <= 5) {
+          const fd = fonteD.get(r.cnpj);
+          repMap.set(r.cnpj, {
+            nota: Number(r.nota.toFixed(1)),
+            avaliacoes: r.avaliacoes,
+            fonte: fd?.fonte || "publica",
+            url: fd?.url ?? null,
+          });
+        }
+      }
+      for (const g of geo.results) {
+        geoMap.set(g.cnpj, { nivel: g.nivel, precisao: g.precisao, fonte: g.fonte });
+      }
+    } catch {
+      // Tabelas ainda não migradas em algum ambiente local: segue com os dados do pacote.
+    }
+  }
+
   const nome = rotulo(q.q);
   if (nome) {
     const total = Math.min(5_000_000, Math.max(0, Math.floor(Number(q.total)) || 0));
@@ -54,15 +132,28 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
       .all();
   }
   return c.json({
-    empresas: registros
-      .filter((r) => !fora.has(etiqueta(r.cnpj)))
-      .map((r) => ({
+    empresas: visiveis.map((r) => {
+      const ex = parseExtra(r.extra);
+      const geoD1 = geoMap.get(r.cnpj);
+      // Regra de privacidade: empresário individual (2135 / pn) fica no máximo no nível de bairro/setor.
+      const nivelBase = r.pn ? Math.max(4, r.nivel || 4) : geoD1 && (r.nivel === 0 || geoD1.nivel < r.nivel) ? geoD1.nivel : r.nivel;
+      const precisaoBase = r.pn ? "bairro" : geoD1 && (r.nivel === 0 || geoD1.nivel < r.nivel) ? geoD1.precisao : (PRECISAO_POR_NIVEL[nivelBase] ?? "nao_localizado");
+      const fonteGeo = r.pn ? "ibge_setor" : geoD1 && (r.nivel === 0 || geoD1.nivel < r.nivel) ? geoD1.fonte : "cnefe";
+      const capitalNum = r.capital ? Number(String(r.capital).replace(",", ".")) : null;
+      return {
         linha: r.linha,
         nome: r.pn ? "Empresário individual" : mascarar(r.fantasia || r.razao),
         cnpj: `${r.cnpj.slice(0, 2)}.•••.•••/${r.cnpj.slice(8, 12)}-••`,
-        tipo: tipoDe(r.extra),
+        tipo: tipoDe(ex),
         rua: r.pn || !r.logradouro ? null : mascarar(r.logradouro),
-      })),
+        reputacao: repMap.get(r.cnpj) ?? reputacaoDeExtra(ex),
+        geo: { nivel: nivelBase, precisao: precisaoBase, fonte: fonteGeo },
+        capital: capitalNum !== null && Number.isFinite(capitalNum) && capitalNum > 0 ? capitalNum : null,
+        unidades: r.unidades || 1,
+        simples: Boolean(r.simples),
+        sinais: sinaisDeExtra(ex),
+      };
+    }),
   });
 });
 

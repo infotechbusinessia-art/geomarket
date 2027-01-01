@@ -170,6 +170,9 @@ const COLUNAS_CRITICAS = {
     robo_execucao: ["id", "uf", "inicio", "estado", "resumo_json"],
     acompanhamento: ["conta_id", "etiqueta", "estado", "em"],
   },
+  6: {
+    geo_enriquecimento: ["cnpj", "uf", "lat", "lon", "nivel", "precisao", "fonte", "atualizado_em"],
+  },
 };
 const PRIMEIRA_VERSAO = 4;
 

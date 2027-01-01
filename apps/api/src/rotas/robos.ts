@@ -125,6 +125,45 @@ export function criarRobos(usage: AccountUsageClient) {
       await gravarExecucao(c.get("db"), await c.req.json());
       return c.json({ ok: true });
     })
+
+    /** Coordenadas melhoradas pelo robô Nominatim (nunca para natureza 2135). */
+    .post("/api/robos/geo", async (c) => {
+      const { itens } = await c.req.json<{ itens?: unknown }>();
+      if (!Array.isArray(itens) || itens.length > 200) throw new ErroDeUso(400, "Lote de geocodificação inválido (máx 200).");
+      const db = c.get("db");
+      const ts = agora();
+      let gravados = 0;
+      for (const raw of itens) {
+        if (!raw || typeof raw !== "object") continue;
+        const r = raw as Record<string, unknown>;
+        const cnpj = String(r.cnpj ?? "").replace(/\D/g, "");
+        const uf = String(r.uf ?? "").toUpperCase();
+        const lat = Number(r.lat);
+        const lon = Number(r.lon);
+        const nivel = Math.floor(Number(r.nivel));
+        const precisao = texto(r.precisao, 24) || "nao_localizado";
+        const fonte = texto(r.fonte, 24) || "nominatim";
+        if (cnpj.length !== 14 || !/^[A-Z]{2}$/.test(uf)) continue;
+        if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -34 || lat > 5.5 || lon < -74.5 || lon > -34) continue;
+        if (nivel < 1 || nivel > 5) continue;
+        await db
+          .prepare(
+            `INSERT INTO geo_enriquecimento (cnpj, uf, lat, lon, nivel, precisao, fonte, atualizado_em)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (cnpj) DO UPDATE SET
+               lat = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.lat ELSE geo_enriquecimento.lat END,
+               lon = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.lon ELSE geo_enriquecimento.lon END,
+               nivel = MIN(geo_enriquecimento.nivel, excluded.nivel),
+               precisao = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.precisao ELSE geo_enriquecimento.precisao END,
+               fonte = CASE WHEN excluded.nivel <= geo_enriquecimento.nivel THEN excluded.fonte ELSE geo_enriquecimento.fonte END,
+               atualizado_em = excluded.atualizado_em`,
+          )
+          .bind(cnpj, uf, lat, lon, nivel, precisao, fonte, ts)
+          .all();
+        gravados++;
+      }
+      return c.json({ ok: true, gravados });
+    })
     /** Correções de subtipo e pedidos de reprocessamento feitos no admin. */
     .get("/api/robos/pendencias", async (c) => c.json(await pendencias(c.get("db"))))
     .post("/api/robos/resumo", async (c) => {
