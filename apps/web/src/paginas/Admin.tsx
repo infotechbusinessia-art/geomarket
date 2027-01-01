@@ -1,9 +1,14 @@
+import { useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Icone } from "../componentes/Icone";
-import { avisar, Carregando, Falha } from "../componentes/ui";
+import { avisar, Carregando, Falha, Numeros } from "../componentes/ui";
 import { api, ErroApi, mensagemDe } from "../lib/api";
 import { dataHora, numero, reais } from "../lib/formato";
 import { useRecurso } from "../lib/recurso";
+import { Auditoria } from "./admin/Auditoria";
+import { Barra, pct } from "./admin/comum";
+import { Empresas } from "./admin/Empresas";
+import { Execucoes } from "./admin/Execucoes";
 // Só o formato: nada do servidor entra no pacote do navegador.
 import type { Painel } from "../../../api/src/admin/painel";
 import "../estilo/conta.css";
@@ -48,19 +53,26 @@ const ESTADOS: Record<string, string> = {
   erro: "Com erro",
   bloqueada: "Parou: bloqueio",
   desligada: "Desligada",
+  quebrada: "Autoteste falhou",
+  parcial: "Terminou em parte",
   nunca_rodou: "Nunca rodou",
 };
 const ABAS = [
   ["negocio", "Negócio"],
   ["base", "Base"],
+  ["empresas", "Empresas"],
   ["robos", "Robôs"],
   ["saude", "Saúde"],
+  ["auditoria", "Auditoria"],
 ] as const;
 type Aba = (typeof ABAS)[number][0];
 
 export function Admin() {
   const [filtros, setFiltros] = useState({ dias: "30", setor: "", uf: "" });
-  const [aba, setAba] = useState<Aba>("negocio");
+  const [params, setParams] = useSearchParams();
+  const aba: Aba = ABAS.find(([id]) => id === params.get("aba"))?.[0] ?? "negocio";
+  // Trocar de aba começa limpo: os filtros de uma não valem na outra.
+  const setAba = (nova: Aba) => setParams(nova === "negocio" ? {} : { aba: nova });
   const [painel, setPainel] = useState<Painel | null>(null);
   const [entrada, setEntrada] = useState(false);
   const [erro, setErro] = useState("");
@@ -116,48 +128,61 @@ export function Admin() {
         </button>
       </header>
 
-      <div className="admin-filtros">
-        <label>
-          Período
-          <select className="campo" value={filtros.dias} onChange={mudar("dias")}>
-            <option value="7">7 dias</option>
-            <option value="30">30 dias</option>
-            <option value="90">90 dias</option>
-          </select>
-        </label>
-        <label>
-          UF
-          <select className="campo" value={filtros.uf} onChange={mudar("uf")}>
-            <option value="">Todas</option>
-            {painel.ufs.map((uf) => (
-              <option key={uf}>{uf}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Setor (CNAE)
-          <select className="campo" value={filtros.setor} onChange={mudar("setor")}>
-            <option value="">Todos</option>
-            {painel.setores.map((s) => (
-              <option key={s.codigo} value={s.codigo}>
-                {s.codigo} {s.nome}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
       {erro && <Falha mensagem={erro} aoTentar={carregar} />}
 
-      <div className="alternar admin-abas" role="group" aria-label="Seções do painel">
+      <div className="abas admin-abas" role="group" aria-label="Seções do painel">
         {ABAS.map(([id, nome]) => (
-          <button key={id} type="button" aria-pressed={aba === id} onClick={() => setAba(id)}>
+          <button
+            key={id}
+            type="button"
+            aria-pressed={aba === id}
+            ref={(el) => {
+              // No celular as abas rolam: a ativa precisa estar à vista.
+              if (el && aba === id && el.parentElement) el.parentElement.scrollLeft = el.offsetLeft - el.parentElement.offsetLeft - 48;
+            }}
+            onClick={() => setAba(id)}
+          >
             {nome}
           </button>
         ))}
       </div>
+      {(aba === "negocio" || aba === "base") && (
+        <div className="admin-filtros">
+          <label>
+            Período
+            <select className="campo" value={filtros.dias} onChange={mudar("dias")}>
+              <option value="7">7 dias</option>
+              <option value="30">30 dias</option>
+              <option value="90">90 dias</option>
+            </select>
+          </label>
+          <label>
+            UF
+            <select className="campo" value={filtros.uf} onChange={mudar("uf")}>
+              <option value="">Todas</option>
+              {painel.ufs.map((uf) => (
+                <option key={uf}>{uf}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Setor (CNAE)
+            <select className="campo" value={filtros.setor} onChange={mudar("setor")}>
+              <option value="">Todos</option>
+              {painel.setores.map((s) => (
+                <option key={s.codigo} value={s.codigo}>
+                  {s.codigo} {s.nome}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
 
       {aba === "negocio" && <Negocio p={painel} exportar={exportar} />}
       {aba === "base" && <Base p={painel} exportar={exportar} />}
+      {aba === "empresas" && <Empresas />}
+      {aba === "auditoria" && <Auditoria />}
       {aba === "robos" && <Robos p={painel} exportar={exportar} aoMudar={carregar} />}
       {aba === "saude" && <Saude p={painel} exportar={exportar} aoMudar={carregar} />}
     </div>
@@ -228,19 +253,6 @@ function Entrada({ aoEntrar }: { aoEntrar: () => void }) {
 
 type Secao = { p: Painel; exportar: (tabela: string) => string };
 
-function Numeros({ itens }: { itens: Array<[string, ReactNode]> }) {
-  return (
-    <dl className="numeros">
-      {itens.map(([nome, valor]) => (
-        <div key={nome}>
-          <dt>{nome}</dt>
-          <dd>{valor}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 const MAX_LINHAS = 15;
 
 function Tabela({
@@ -300,14 +312,6 @@ function Tabela({
         </button>
       )}
     </section>
-  );
-}
-
-function Barra({ pct, alerta = false }: { pct: number; alerta?: boolean }) {
-  return (
-    <span className={`barra${alerta ? " barra-alerta" : ""}`}>
-      <i style={{ width: `${Math.min(100, pct)}%` }} />
-    </span>
   );
 }
 
@@ -372,8 +376,6 @@ function Negocio({ p, exportar }: Secao) {
     </>
   );
 }
-
-const pct = (parte: number, todo: number) => (todo ? `${((100 * parte) / todo).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%` : "-");
 
 function Base({ p, exportar }: Secao) {
   if (!p.base) return <p className="nota nota-atencao">Nenhuma base foi publicada.</p>;
@@ -481,6 +483,7 @@ function Robos({ p, exportar, aoMudar }: SecaoComControle) {
         ])}
         csv={exportar("robos")}
       />
+      <Execucoes />
       <Tabela
         titulo="Fontes"
         nota="Cada fonte para sozinha ao receber bloqueio ou captcha."
@@ -535,10 +538,12 @@ function Saude({ p, exportar, aoMudar }: SecaoComControle) {
   const alertas = p.cotas.filter((c) => c.alerta);
   const cfg = p.cotas_config;
   const corte = p.corte_conta;
-  const pctIa = cfg?.efetivo_workers_ai_pct ?? cfg?.workers_ai_pct ?? ia.limite_da_conta_pct ?? 15;
-  const pctServ = cfg?.efetivo_servicos_pct ?? cfg?.servicos_pct ?? 20;
-  const pctCorte = cfg?.corte_efetivo_pct ?? cfg?.corte_conta_pct ?? 70;
+  const pctIa = cfg?.efetivo_workers_ai_pct ?? cfg?.workers_ai_pct ?? ia.limite_da_conta_pct ?? null;
+  const pctServ = cfg?.efetivo_servicos_pct ?? cfg?.servicos_pct ?? null;
+  const pctCorte = cfg?.corte_efetivo_pct ?? cfg?.corte_conta_pct ?? null;
   const corteDisponivel = corte?.disponivel !== false;
+  // Sem o número do servidor, a tela não inventa um.
+  const dizer = (v: number | null) => (v === null ? "percentual não informado" : `${v}%`);
   return (
     <>
       {alertas.length > 0 && (
@@ -549,8 +554,8 @@ function Saude({ p, exportar, aoMudar }: SecaoComControle) {
       )}
       <p className="nota">
         {corteDisponivel
-          ? `O Geo Market para sozinho ao chegar no teto de hoje: ${pctCorte}% da cota grátis da conta (${pctIa}% na IA; serviços ${pctServ}%). Os contadores zeram às 21h de Brasília.`
-          : `O Geo Market usa o teto próprio (${pctIa}% na IA; serviços ${pctServ}%). Corte da conta indisponível — falta token/analytics. Os contadores zeram às 21h de Brasília.`}
+          ? `O Geo Market para sozinho ao chegar no teto de hoje: ${dizer(pctCorte)} da cota grátis da conta (${dizer(pctIa)} na IA; serviços ${dizer(pctServ)}). Os contadores zeram às 21h de Brasília.`
+          : `O Geo Market usa o teto próprio (${dizer(pctIa)} na IA; serviços ${dizer(pctServ)}). Corte da conta indisponível: falta um token com leitura de analytics. Os contadores zeram às 21h de Brasília.`}
       </p>
       <Tabela
         titulo="Uso de hoje"
@@ -580,15 +585,15 @@ function Saude({ p, exportar, aoMudar }: SecaoComControle) {
         </header>
         <p>
           {ia.ligada
-            ? `Ligada no consultor, até ${pctIa}% da cota do dia.`
+            ? `Ligada no consultor, até ${dizer(pctIa)} da cota do dia.`
             : "Desligada por você. O consultor responde só com os números da base."}
         </p>
         <p className="apagado">
           {!corteDisponivel
-            ? `Corte da conta indisponível. O teto próprio de ${pctIa}% continua valendo.`
+            ? `Corte da conta indisponível. O teto próprio de ${dizer(pctIa)} continua valendo.`
             : ia.trava_da_conta
-              ? `A conta inteira usou ${numero(ia.conta_neurons ?? 0)} neurons hoje. A IA do portal desliga se passar de ${pctCorte}% da cota.`
-              : `A trava de ${pctCorte}% da conta inteira está desligada: falta um token com leitura de analytics. O teto próprio de ${pctIa}% continua valendo.`}
+              ? `A conta inteira usou ${numero(ia.conta_neurons ?? 0)} neurons hoje. A IA do portal desliga se passar de ${dizer(pctCorte)} da cota.`
+              : `A trava de ${dizer(pctCorte)} da conta inteira está desligada: falta um token com leitura de analytics. O teto próprio de ${dizer(pctIa)} continua valendo.`}
         </p>
       </section>
       <section className="cartao bloco">

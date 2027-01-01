@@ -94,7 +94,7 @@ async function semear({ app, env, lerRegistros, versao }) {
       resumo: {
         uso: { tavily: 26, tavily_esgotada: false, autoteste: 2 },
         A: { achados: 12, estado: "ok", fila: 340 }, B: { achados: 31, estado: "ok", fila: 1200 },
-        C: { achados: 9, estado: estado === "ok" ? "ok" : "quebrada", detalhe: estado === "ok" ? "" : "disjuntor aberto", fila: 2200, chamadas_ia: 42, respostas_ok: 30, erros_ia: 12, ultimo_erro_ia: "HTTP 429", provedor_usado: "gemini", com_cardapio: 9 },
+        C: { achados: 9, estado: estado === "ok" ? "ok" : "quebrada", detalhe: estado === "ok" ? "" : "disjuntor aberto", fila: 2200, chamadas_ia: 42, respostas_ok: 30, erros_ia: 12, ultimo_erro_ia: "HTTP 429", provedor_usado: "gemini", com_cardapio: 9, disjuntor: estado === "ok" ? "" : "gemini: desligado após falhas repetidas" },
         D: { achados: 14, estado: "ok", fila: 800 },
       },
     });

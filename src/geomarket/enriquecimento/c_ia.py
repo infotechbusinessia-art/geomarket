@@ -324,4 +324,5 @@ def enriquecer_sites(
                 "extra": json.dumps(extra, ensure_ascii=False),
             }
         )
+    stats["disjuntor"] = ia.disjuntor() if hasattr(ia, "disjuntor") else False
     return normalizar(pd.DataFrame(linhas)), stats

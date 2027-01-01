@@ -178,6 +178,10 @@ class IA:
     def disponivel(self) -> bool:
         return self.resta_s > 0 and any(not p.desligado and p.restantes > 0 for p in self.provs)
 
+    def disjuntor(self) -> str:
+        """O que o disjuntor fez nesta execução, por provedor; vazio = não abriu."""
+        return "; ".join(f"{p.nome}: {p.desligado or 'pausou e voltou'}" for p in self.provs if p.desligado or p.aberturas)
+
     def pedir_json(self, prompt: str, stats: dict[str, Any] | None = None) -> ResultadoIA:
         """Um objeto JSON, ou o motivo de não ter vindo. Nunca lança."""
         st = stats if stats is not None else {}

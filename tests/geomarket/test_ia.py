@@ -98,16 +98,19 @@ def test_disjuntor_abre_testa_uma_vez_e_desliga(falha):
     m.t += 1000
     i.pedir_json("x")
     assert m.n(GEM) == 4 and "falhas repetidas" in i.provs[0].desligado
+    assert i.disjuntor() == "gemini: desligado após falhas repetidas"
 
 
 def test_disjuntor_fecha_se_o_teste_der_certo():
     m = Mundo([R(503, {}), R(503, {}), R(503, {}), gem("{}")], [groq("{}")])
     i = m.ia()
+    assert i.disjuntor() == ""
     for _ in range(3):
         i.pedir_json("x")
     m.t += 121
     assert i.pedir_json("x").provedor == "gemini:g-1"
     assert i.pedir_json("x").provedor == "gemini:g-1"
+    assert i.disjuntor() == "gemini: pausou e voltou"
 
 
 def test_json_invalido_nao_abre_o_disjuntor():

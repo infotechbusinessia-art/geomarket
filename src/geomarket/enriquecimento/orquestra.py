@@ -249,7 +249,7 @@ def _frente_c(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
         f" html_baixado={st.get('html_baixado', 0)} gemini_http={st.get('gemini_http')} groq_http={st.get('groq_http')}"
     )
     guardar = ("provedor", "provedor_usado", "chamadas_ia", "respostas_ok", "erros_ia", "sem_html", "html_baixado", "com_extra", "com_cardapio",
-               "ultimo_erro_ia", "gemini_http", "gemini_modelo", "groq_http")  # fmt: skip
+               "ultimo_erro_ia", "gemini_http", "gemini_modelo", "groq_http", "disjuntor")  # fmt: skip
     return df, {k: st[k] for k in guardar if k in st}
 
 
