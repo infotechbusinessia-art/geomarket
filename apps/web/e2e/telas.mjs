@@ -41,21 +41,22 @@ const clicar = (nome) => (p) => p.getByRole("button", { name: nome }).first().cl
 /** nome, endereço, o que precisa aparecer, sessão e o que fazer antes da foto. */
 const TELAS = [
   ["inicio", "/", "h1"],
-  ["buscar", `/buscar?${CAMPINAS}`, ".empresa .pontuacao"],
+  ["buscar-comeco", "/buscar?uf=SP&ver=lista", ".comeco"],
+  ["buscar-estado", "/buscar", ".leaflet-container"],
+  ["buscar-lista", `/buscar?${CAMPINAS}&ver=lista`, ".empresa .pontuacao"],
   ["buscar-mapa", `/buscar?${CAMPINAS}&ver=mapa`, ".leaflet-container"],
   ["buscar-mercado", `/buscar?${CAMPINAS}&ver=mercado`, ".mercado"],
   ["buscar-filtros", `/buscar?${CAMPINAS}&cardapio=1&porte=1.2&sub=pizzaria.padaria_confeitaria`, ".busca-atalhos", "", async (p) => {
-    const b = p.locator(".abrir-filtros");
-    if (await b.isVisible()) await b.click();
-    await p.locator(".tipos summary").first().click();
-    await p.locator(".tipos details .marcar").first().waitFor();
+    await p.locator(".abrir-filtros").click();
+    await p.locator(".tipos-grupos button").first().click();
+    await p.locator(".tipos-achados .marcar").first().waitFor();
   }],
-  ["buscar-levar", `/buscar?${CAMPINAS}`, ".empresa .pontuacao", "", async (p) => {
+  ["buscar-levar", `/buscar?${CAMPINAS}&ver=lista`, ".empresa .pontuacao", "", async (p) => {
     await p.getByRole("button", { name: /^Todas/ }).click();
     await p.getByRole("button", { name: "Levar", exact: true }).click();
     await p.locator(".niveis").waitFor();
   }],
-  ["buscar-vazio", "/buscar?uf=SP&cidade=3509502&vendo=queijos&sub=academia", ".estado"],
+  ["buscar-vazio", "/buscar?uf=SP&cidade=3509502&vendo=queijos&sub=academia&ver=lista", ".estado"],
   ["perfil", `/buscar?${CAMPINAS}&empresa=SP.3509502.14`, ".perfil .fatores", "compra"],
   ["perfil-fechado", `/buscar?${CAMPINAS}&empresa=SP.3509502.17`, ".perfil .fatores"],
   ["perfil-individual", "/empresa?q=SP.3509502.4", ".perfil .nota-atencao"],
