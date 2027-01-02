@@ -138,8 +138,8 @@ def main(argv: list[str] | None = None) -> int:
     if not cnefe_pq.exists():
         # CNEFE 2022 da UF, download público do IBGE.
         z = trab / f"cnefe_{uf}.zip"
-        from geomarket import fontes
-        url = f"{fontes._CNEFE}/UF/{fontes.UFS[uf]}_{uf}.zip"
+        from geomarket import fontes as fontes_ibge
+        url = f"{fontes_ibge._CNEFE}/UF/{fontes_ibge.UFS[uf]}_{uf}.zip"
         with requests.get(url, stream=True, timeout=600) as r:
             r.raise_for_status()
             with z.open("wb") as f:
