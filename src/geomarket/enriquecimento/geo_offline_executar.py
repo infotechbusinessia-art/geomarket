@@ -134,7 +134,17 @@ def main(argv: list[str] | None = None) -> int:
         rd.trazer(i.name, i)
     base = de_privado.ler_uf(b, i, versao=a.versao, uf=uf, chave=chave)
 
+    def _do_cache(nome: str, destino: Path) -> bool:
+        """Índices públicos (CNEFE/OSM) guardados cifrados na release privada, para não depender de download externo."""
+        if dep is None or f"{nome}.aes" not in dep.r.arquivos:
+            return False
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_bytes(dep._abrir(f"{nome}.aes", f"geooffline/{nome}.aes"))
+        return True
+
     cnefe_pq = Path(a.cnefe) if a.cnefe else trab / f"cnefe_{uf}.parquet"
+    if not cnefe_pq.exists():
+        _do_cache(f"cnefe_{uf}.parquet", cnefe_pq)
     if not cnefe_pq.exists():
         # CNEFE 2022 da UF, download público do IBGE.
         z = trab / f"cnefe_{uf}.zip"
@@ -149,6 +159,9 @@ def main(argv: list[str] | None = None) -> int:
 
     osm_dir = trab / "osm"
     end_pq, rua_pq = osm_dir / f"osm_enderecos_{uf}.parquet", osm_dir / f"osm_ruas_{uf}.parquet"
+    if not end_pq.exists():
+        _do_cache(f"osm_enderecos_{uf}.parquet", end_pq)
+        _do_cache(f"osm_ruas_{uf}.parquet", rua_pq)
     if not end_pq.exists():
         pbf = Path(a.pbf) if a.pbf else trab / "regiao.osm.pbf"
         if not pbf.exists():
