@@ -36,5 +36,6 @@ export const PAGINAS: Record<string, Pagina> = {
   "/ajuda": sobDemanda(() => import("./paginas/Ajuda").then((m) => m.Ajuda)),
   "/termos": sobDemanda(() => import("./paginas/Termos").then((m) => m.Termos)),
   "/privacidade": sobDemanda(() => import("./paginas/Privacidade").then((m) => m.Privacidade)),
+  "/robo": sobDemanda(() => import("./paginas/Robo").then((m) => m.Robo)),
   "/admin": sobDemanda(() => import("./paginas/Admin").then((m) => m.Admin)),
 };

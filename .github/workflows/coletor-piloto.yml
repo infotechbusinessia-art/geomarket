@@ -1,7 +1,8 @@
 name: Coletor piloto (sites próprios)
 
-# PILOTO de 7 dias: 1 shard, ~50 domínios por execução, concorrência baixa (4).
-# A matriz aceita shards por hash do CNPJ (até 20 jobs), mas no piloto fica em 1.
+# Etapa 1 (3 dias): 1 shard de hora em hora, concorrência de 20 domínios distintos, 240 domínios por execução.
+# A concorrência fica num único parâmetro do código (CONCORRENCIA_ETAPA em coletor_piloto.py); o código nunca usa mais de 1 shard.
+# Ao fim dos 3 dias o sistema só sinaliza se a etapa 2 está liberada para revisão; não sobe sozinho.
 # Roda no repositório público (minutos grátis). Estado e métricas vão cifrados para a release privada.
 # Log público: só contadores agregados.
 on:
@@ -12,15 +13,6 @@ on:
       uf:
         description: "UF"
         default: "AC"
-      shards:
-        description: "Shards por hash do CNPJ (1..20)"
-        default: "1"
-      limite:
-        description: "Domínios por shard"
-        default: "50"
-      concorrencia:
-        description: "Domínios simultâneos (1..200)"
-        default: "4"
 
 concurrency:
   group: geomarket-coletor-piloto
@@ -30,37 +22,16 @@ permissions:
   contents: read
 
 jobs:
-  planejar:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    outputs:
-      shards: ${{ steps.s.outputs.shards }}
-    steps:
-      - id: s
-        env:
-          N: ${{ github.event.inputs.shards || '1' }}
-        run: |
-          python3 -c "import json,os; n=max(1,min(20,int(os.environ['N'] or 1))); print('shards='+json.dumps(list(range(n))))" >> "$GITHUB_OUTPUT"
-
   coletar:
-    needs: planejar
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    concurrency:
-      group: coleta-shard-${{ github.event.inputs.uf || 'AC' }}-${{ matrix.shard }}
-      cancel-in-progress: false
-    strategy:
-      fail-fast: false
-      max-parallel: 20
-      matrix:
-        shard: ${{ fromJson(needs.planejar.outputs.shards) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -q -e .
-      - name: Coletar lote do shard
+      - name: Coletar lote (1 shard)
         env:
           GEOMARKET_REPO_DADOS: ${{ vars.GEOMARKET_REPO_DADOS }}
           DADOS_TOKEN: ${{ secrets.DADOS_TOKEN }}
@@ -68,9 +39,5 @@ jobs:
           GEOMARKET_MES: ${{ vars.GEOMARKET_MES || '2026-11' }}
           PYTHONPATH: src
           UF: ${{ github.event.inputs.uf || 'AC' }}
-          SHARDS: ${{ github.event.inputs.shards || '1' }}
-          LIMITE: ${{ github.event.inputs.limite || '50' }}
-          CONC: ${{ github.event.inputs.concorrencia || '4' }}
         run: |
-          python -u -m geomarket.enriquecimento.coletor_executar --uf "$UF" --shard "${{ matrix.shard }}" \
-            --shards "$SHARDS" --limite "$LIMITE" --concorrencia "$CONC"
+          python -u -m geomarket.enriquecimento.coletor_executar --uf "$UF" --shard 0 --shards 1 --limite 240

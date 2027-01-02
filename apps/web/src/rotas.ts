@@ -38,6 +38,11 @@ export const ROTAS: Rota[] = [
     titulo: "Privacidade e remoção",
     descricao: "De onde vêm os dados, o que não vendemos e como tirar sua empresa da base.",
   },
+  {
+    caminho: "/robo",
+    titulo: "Robô do Geo Market: contato e exclusão",
+    descricao: "O que o robô do Geo Market coleta, as regras que segue e como pedir para ele não visitar um site.",
+  },
   { caminho: "/admin", titulo: "Administração", descricao: "Área restrita.", privada: true },
 ];
 

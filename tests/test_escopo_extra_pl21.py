@@ -47,9 +47,9 @@ def test_indice_faixa_e_rotulo():
 
 
 def test_roteador_desligado_por_padrao(monkeypatch):
-    for v in ("GEMINI_API_KEY", "GROQ_API_KEY", "WORKERS_AI_LIGADO", "OPENROUTER_API_KEY"):
+    for v in ("GEMINI_API_KEY", "GROQ_API_KEY", "WORKERS_AI_LIGADO", "OPENROUTER_API_KEY", "WORKERS_AI_API_TOKEN"):
         monkeypatch.delenv(v, raising=False)
-    monkeypatch.setenv("GEOMARKET_CLOUDFLARE_API_TOKEN", "x")
+    monkeypatch.delenv("GEOMARKET_CLOUDFLARE_API_TOKEN", raising=False)
     assert roteador_llm.provedores_disponiveis() == []
     r = roteador_llm.extrair("texto de empresa")
     assert r.estado == "pulada"

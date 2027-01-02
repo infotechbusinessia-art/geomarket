@@ -128,9 +128,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ignorar-fim-piloto", action="store_true")
     a = ap.parse_args(argv)
     uf = a.uf.strip().upper()
-    shards = max(1, min(20, a.shards))
-    shard = a.shard % shards
-    limite = max(1, min(int(a.limite), 500))
+    # Limite rígido no código: no máximo 1 shard (etapa 1 e etapa 2). Mais shards exigem nova aprovação.
+    shards = cp.SHARDS_MAX
+    if a.shards > cp.SHARDS_MAX:
+        print(json.dumps({"aviso": "shards_limitado_a_1", "pedido": a.shards}))
+    shard = 0
+    limite = max(1, min(int(a.limite), 600))
     chave = de_privado.chave_de_env()
     t0 = time.time()
 
@@ -157,10 +160,13 @@ def main(argv: list[str] | None = None) -> int:
         piloto["piloto_inicio"] = int(agora)
         if dep is not None and shard == 0:
             gravar_json_cifrado(dep, "coletor-piloto.aes", "coleta/piloto", piloto)
-    fim_piloto = int(piloto["piloto_inicio"]) + cp.PILOTO_DIAS * 86400
-    if agora > fim_piloto and not a.ignorar_fim_piloto:
-        print(json.dumps({"uf": uf, "shard": shard, "parou_por": "piloto_de_7_dias_terminado", "fim_piloto": fim_piloto}))
-        return 0
+    # Etapa 1 começa na primeira execução com esta versão (concorrência 20) e dura 3 dias.
+    if not piloto.get("etapa1_inicio"):
+        piloto["etapa1_inicio"] = int(agora)
+        if dep is not None:
+            gravar_json_cifrado(dep, "coletor-piloto.aes", "coleta/piloto", piloto)
+    etapa1_inicio = int(piloto["etapa1_inicio"])
+    fim_piloto = etapa1_inicio + cp.ETAPA1_DIAS * 86400
 
     with tempfile.TemporaryDirectory() as t:
         if a.privado_dir:
@@ -176,8 +182,13 @@ def main(argv: list[str] | None = None) -> int:
         base = de_privado.ler_uf(b, i, versao=a.versao, uf=uf, chave=chave)
     eleg = cp.elegiveis(base)
     del base
+    # Lista de exclusão versionada no repositório, lida no início de cada execução.
+    optout = cp.ler_lista_dominios(cp.ARQ_OPTOUT)
+    reclamacoes = len(cp.ler_lista_dominios(cp.ARQ_RECLAMACOES))
+    if optout and len(eleg):
+        eleg = eleg[[d not in optout for d in eleg["dominio"]]].reset_index(drop=True)
     alvos = cp.selecionar_dominios(eleg, estado["visitados"], limite=limite, shard=shard, shards=shards, agora=agora)
-    resultados, m = cp.coletar_concorrente(alvos, concorrencia=a.concorrencia)
+    resultados, m = cp.coletar_concorrente(alvos, concorrencia=cp.CONCORRENCIA_ETAPA, prazo_s=cp.PRAZO_COLETA_S)  # único parâmetro: cp.CONCORRENCIA_ETAPA
     for r in resultados:
         estado["visitados"][r.dominio] = int(agora)
         if r.dados:
@@ -185,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             estado.setdefault("falhas", {})[r.dominio] = {"situacao": r.situacao, "motivo": r.motivo, "em": int(agora)}
     registro = {"em": int(agora), "uf": uf, "shard": shard, "shards": shards, "limite": limite,
+                "optout_dominios": len(optout), "reclamacoes": reclamacoes,
                 "elegiveis_cnpj": int(len(eleg)), "elegiveis_dominios": int(eleg["dominio"].nunique()) if len(eleg) else 0,
                 "execucao": os.environ.get("GITHUB_RUN_ID", "local"), **m, "d1_enviados": 0}
     if a.gravar_d1 and dep is not None:
@@ -195,7 +207,12 @@ def main(argv: list[str] | None = None) -> int:
         gravar_json_cifrado(dep, nome_estado, f"coleta/{nome_estado}", estado)
         metricas_hist["execucoes"] = (metricas_hist.get("execucoes") or [])[-2000:] + [registro]
         metricas_hist["piloto_fim"] = fim_piloto
+        avaliacao = cp.avaliar_etapa1(metricas_hist["execucoes"], inicio=etapa1_inicio, agora=agora, reclamacoes=reclamacoes)
+        metricas_hist["etapa1"] = avaliacao
+        registro["etapa1"] = avaliacao
         gravar_json_cifrado(dep, nome_metricas, f"coleta/{nome_metricas}", metricas_hist)
+    if "etapa1" not in registro:
+        registro["etapa1"] = cp.avaliar_etapa1([registro], inicio=etapa1_inicio, agora=agora, reclamacoes=reclamacoes)
     registro["segundos_job"] = round(time.time() - t0, 1)
     registro["piloto_fim"] = fim_piloto
     print(cp.metricas_publicas(registro), flush=True)

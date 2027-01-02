@@ -52,7 +52,7 @@ def test_revisita_30_dias_e_shard():
 def test_concorrencia_tem_teto():
     assert cp.CONCORRENCIA_TETO == 200
     assert cp.MAX_PAGINAS_DOMINIO == 3
-    assert "github.com/infotechbusinessia-art/geomarket" in cp.UA_PROJETO
+    assert cp.URL_CONTATO in cp.UA_PROJETO
 
 
 def test_validacao_osm_por_uf():

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import dataclasses
+import socket
+from pathlib import Path
 import hashlib
 import json
 import math
@@ -27,19 +29,32 @@ from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
 import pandas as pd
+import requests
 
 from geomarket.enriquecimento import coletor, rede
 
+URL_CONTATO = "https://geomarket-api.infotech-business-ia.workers.dev/robo"
 UA_PROJETO = (
-    "InfoTechBI-GeoMarketBot/0.3 "
-    "(+https://github.com/infotechbusinessia-art/geomarket; contato: infotech.business.ia@gmail.com)"
+    "InfoTechBI-GeoMarketBot/0.4 "
+    f"(+{URL_CONTATO}; contato: infotech.business.ia@gmail.com)"
 )
 CONCORRENCIA_TETO = 200
-CONCORRENCIA_PILOTO = 4
+# Único parâmetro de concorrência da etapa 1 (domínios distintos ao mesmo tempo). A etapa 2 (50) só muda aqui, após revisão.
+CONCORRENCIA_ETAPA = 20
+CONCORRENCIA_PILOTO = CONCORRENCIA_ETAPA
+# Limite rígido: nunca mais de 1 shard, mesmo que peçam mais.
+SHARDS_MAX = 1
+DOMINIOS_POR_EXECUCAO = 240
+PRAZO_COLETA_S = 480.0  # 8 min: sobra folga dentro do timeout de 12 min do job
+ETAPA1_DIAS = 3
+LIMITE_BLOQUEIO = 0.05
+LIMITE_ERRO = 0.05
 MAX_PAGINAS_DOMINIO = 3
 REVISITA_DIAS = 30
 INTERVALO_DOMINIO_S = 2.0
-PILOTO_DIAS = 7
+PILOTO_DIAS = 7  # mantido só para leitura do histórico
+ARQ_OPTOUT = Path(__file__).resolve().parents[3] / "optout-dominios.txt"
+ARQ_RECLAMACOES = Path(__file__).resolve().parents[3] / "coletor-reclamacoes.txt"
 
 PROVEDORES_GRATUITOS = frozenset(coletor._DOMINIOS_GENERICOS | {
     "gmail.com.br", "hotmail.com.br", "outlook.com.br", "yahoo.com.br", "yahoo.es", "ymail.com", "live.com.br",
@@ -224,8 +239,97 @@ class _Relogio:
             time.sleep(min(falta, 10.0))
 
 
+
+def ler_lista_dominios(caminho: Path) -> set[str]:
+    """Um domínio por linha; '#' comenta. Aceita URL ou domínio, com ou sem www."""
+    saida: set[str] = set()
+    try:
+        texto = caminho.read_text(encoding="utf-8")
+    except OSError:
+        return saida
+    for linha in texto.splitlines():
+        d = linha.split("#", 1)[0].strip().lower()
+        if not d:
+            continue
+        if "://" in d:
+            d = urlparse(d).hostname or ""
+        d = d.strip(". /")
+        if d.startswith("www."):
+            d = d[4:]
+        if d:
+            saida.add(d)
+    return saida
+
+
+def _tem_endereco(host: str) -> bool | None:
+    """True se o nome resolve, False se não existe/não tem endereço, None se a falha parece temporária."""
+    try:
+        return bool(socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM))
+    except socket.gaierror as e:
+        if e.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", -5)):
+            return False
+        return None
+    except OSError:
+        return None
+
+
+def escolher_hospedeiro(dominio: str) -> tuple[str | None, str | None]:
+    """Muitos domínios só têm site em www. Se o domínio puro não resolve, tenta www. uma única vez (sem retry)."""
+    a = _tem_endereco(dominio)
+    if a:
+        return dominio, None
+    b = _tem_endereco("www." + dominio)
+    if b:
+        return "www." + dominio, None
+    if a is False and b is False:
+        return None, "dns_inexistente"
+    return None, "dns_temporario"
+
+
 def coletar_dominio(cnpj: str, dominio: str, cliente: coletor.ClientePolido, relogio: _Relogio) -> ResultadoDominio:
     t0 = time.monotonic()
+    host, falha = escolher_hospedeiro(dominio)
+    if host is None:
+        # Domínio que não existe não é erro do coletor: fica como 'sem_dns', fora da taxa de erro.
+        sit = "sem_dns" if falha == "dns_inexistente" else "erro"
+        return ResultadoDominio(dominio, cnpj, sit, falha, 0, time.monotonic() - t0, None)
+    https_falhou = False
+    res: ResultadoDominio | None = None
+    for esquema, h in (("https", host), ("http", host)):
+        if esquema == "http" and not https_falhou:
+            break
+        res = _coletar_em(cnpj, dominio, f"{esquema}://{h}/", cliente, relogio, t0)
+        if esquema == "https" and res.situacao in ("robots_indisponivel", "erro") and (res.motivo or "") in (
+            "tls_erro", "timeout", "conexao_erro", "erro", "robots_tls_erro", "robots_timeout", "robots_conexao_erro",
+        ):
+            https_falhou = True
+            continue
+        break
+    assert res is not None
+    return res
+
+
+def _robots_por_http(cliente: coletor.ClientePolido, url: str, dominio: str) -> tuple[bool, float | None] | None:
+    """robots.txt por https falhou por TLS/conexão: tenta o mesmo robots.txt por http, uma vez. Continua fail-closed."""
+    u = urlparse(url)
+    try:
+        r = cliente.sessao.get(f"http://{u.netloc}/robots.txt", timeout=(5, 10), allow_redirects=True)
+    except requests.RequestException:
+        return None
+    if not _mesmo_dominio(r.url, dominio):
+        return None
+    if r.status_code in (404, 410):
+        return True, None
+    if r.status_code != 200:
+        return None
+    rob = rede.Robots(r.text)
+    caminho_https = "https://" + u.netloc + (u.path or "/")
+    return rob.pode(caminho_https), rob.pausa
+
+
+def _coletar_em(
+    cnpj: str, dominio: str, inicial: str, cliente: coletor.ClientePolido, relogio: _Relogio, t0: float
+) -> ResultadoDominio:
     paginas = 0
     dados: dict[str, Any] = {
         "cnpj": cnpj, "dominio": dominio, "site": None, "cardapio_url": None,
@@ -233,7 +337,7 @@ def coletar_dominio(cnpj: str, dominio: str, cliente: coletor.ClientePolido, rel
         "nota_jsonld": None, "avaliacoes_jsonld": None, "ano_copyright": None, "last_modified": None,
         "sinal_atividade": None, "fonte": "site_proprio", "coletado_em": int(time.time()),
     }
-    fila = [f"https://{dominio}/"]
+    fila = [inicial]
     vistas: set[str] = set()
     primeira_falha: tuple[str, str | None] | None = None
     while fila and paginas < MAX_PAGINAS_DOMINIO:
@@ -242,9 +346,31 @@ def coletar_dominio(cnpj: str, dominio: str, cliente: coletor.ClientePolido, rel
             continue
         vistas.add(url)
         ok, motivo, atraso = cliente.pode_buscar(url)
+        if not ok and motivo == "robots" and url.startswith("https://"):
+            falha_rob = cliente.robots.falha(url) if hasattr(cliente.robots, "falha") else None
+            if falha_rob in ("tls_erro", "timeout", "conexao_erro"):
+                alt = _robots_por_http(cliente, url, dominio)
+                if alt is not None:
+                    ok, atraso = alt[0], alt[1]
+                    motivo = None if ok else "robots"
+                else:
+                    motivo = "robots_" + falha_rob
+            elif falha_rob:
+                motivo = "robots_" + falha_rob
         if not ok:
             if paginas == 0:
-                sit = "robots" if (motivo or "").startswith("robots") else "politica" if (motivo or "").startswith("politica") else "erro"
+                m = motivo or ""
+                if m.startswith("robots_"):
+                    # robots.txt ilegível: continua sem coletar (fail-closed), mas separado de "robots proíbe".
+                    sit = "robots_indisponivel"
+                elif m.startswith("robots"):
+                    sit = "robots"
+                elif m.startswith("politica"):
+                    sit = "politica"
+                elif m in ("dns_erro",):
+                    sit = "erro"
+                else:
+                    sit = "erro"
                 return ResultadoDominio(dominio, cnpj, sit, motivo, paginas, time.monotonic() - t0, None)
             continue
         intervalo = max(INTERVALO_DOMINIO_S, min(float(atraso or 0), 10.0))
@@ -262,12 +388,13 @@ def coletar_dominio(cnpj: str, dominio: str, cliente: coletor.ClientePolido, rel
             continue
         if not res.ok:
             m = res.motivo_parada or "erro"
-            if paginas == 1 and url.startswith("https://") and m in ("erro", "timeout", "http_404", "http_400"):
-                fila.insert(0, f"http://{dominio}/")
+            if paginas == 1 and url.startswith("https://") and m in ("erro", "timeout", "tls_erro", "http_404", "http_400"):
+                fila.insert(0, "http://" + (urlparse(url).netloc or dominio) + "/")
                 primeira_falha = (m, m)
                 continue
             if dados["site"] is None:
-                sit = "captcha" if m in ("captcha", "http_403", "http_429", "http_503", "http_401") else "login" if m == "login_wall" else "robots" if m == "robots" else "erro"
+                sit = ("captcha" if m in ("captcha", "http_403", "http_429", "http_503", "http_401") else "login" if m == "login_wall"
+                       else "robots_indisponivel" if m.startswith("robots_") else "robots" if m == "robots" else "erro")
                 return ResultadoDominio(dominio, cnpj, sit, m, paginas, time.monotonic() - t0, None)
             continue
         s = coletor.extrair_sinais_html(res.html, res.url, last_modified=res.last_modified)
@@ -339,9 +466,15 @@ def coletar_concorrente(
             else:
                 resultados.append(r)
     dur = time.monotonic() - t0
-    cont = {k: sum(1 for r in resultados if r.situacao == k) for k in ("ok", "robots", "politica", "captcha", "login", "erro", "fora_do_dominio")}
+    situacoes = ("ok", "robots", "robots_indisponivel", "politica", "captcha", "login", "erro", "fora_do_dominio", "sem_dns", "optout")
+    cont = {k: sum(1 for r in resultados if r.situacao == k) for k in situacoes}
     feitos = len(resultados)
     bloqueios = cont["captcha"] + cont["login"]
+    motivos: dict[str, int] = {}
+    for r in resultados:
+        if r.situacao != "ok":
+            chave = f"{r.situacao}:{r.motivo or '-'}"
+            motivos[chave] = motivos.get(chave, 0) + 1
     metricas = {
         "concorrencia": n,
         "dominios": feitos,
@@ -358,7 +491,47 @@ def coletar_concorrente(
         "com_email_corporativo": sum(1 for r in resultados if r.dados and r.dados.get("emails_corporativos")),
         "com_nota_jsonld": sum(1 for r in resultados if r.dados and r.dados.get("nota_jsonld") is not None),
     }
+    metricas["motivos"] = dict(sorted(motivos.items()))
     return resultados, metricas
+
+
+def avaliar_etapa1(
+    execucoes: list[dict[str, Any]],
+    *,
+    inicio: float,
+    agora: float | None = None,
+    reclamacoes: int = 0,
+) -> dict[str, Any]:
+    """Critério da etapa 1: bloqueio <= 5%, erro <= 5% e nenhuma reclamação, somando as execuções dos 3 dias.
+
+    Ao fim dos 3 dias só sinaliza se a etapa 2 (concorrência 50, ainda 1 shard) está liberada PARA REVISÃO.
+    Nunca muda a concorrência sozinho.
+    """
+    agora = time.time() if agora is None else agora
+    fim = inicio + ETAPA1_DIAS * 86400
+    ex = [e for e in execucoes if inicio <= float(e.get("em") or 0) <= fim and int(e.get("dominios") or 0) > 0]
+    dom = sum(int(e.get("dominios") or 0) for e in ex)
+    bloq = sum(int(e.get("captcha") or 0) + int(e.get("login") or 0) for e in ex)
+    erros = sum(int(e.get("erro") or 0) for e in ex)
+    tb = bloq / dom if dom else 0.0
+    te = erros / dom if dom else 0.0
+    terminou = agora >= fim
+    criterios = dom > 0 and tb <= LIMITE_BLOQUEIO and te <= LIMITE_ERRO and reclamacoes == 0
+    return {
+        "etapa": 1,
+        "inicio": int(inicio),
+        "fim": int(fim),
+        "terminou": terminou,
+        "execucoes": len(ex),
+        "dominios": dom,
+        "taxa_bloqueio": round(tb, 4),
+        "taxa_erro": round(te, 4),
+        "reclamacoes": int(reclamacoes),
+        "criterios_ok": criterios,
+        "etapa2_liberada_para_revisao": bool(terminou and criterios),
+        "concorrencia_atual": CONCORRENCIA_ETAPA,
+        "tempo_medio_dominio_s": round(sum(float(e.get("tempo_medio_dominio_s") or 0) * int(e.get("dominios") or 0) for e in ex) / dom, 2) if dom else 0.0,
+    }
 
 
 def metricas_publicas(m: dict[str, Any]) -> str:

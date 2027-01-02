@@ -165,6 +165,12 @@ class CacheRobots:
         self._sessao = sessao
         self._timeout = timeout
         self._cache: dict[str, rede.Robots | None] = {}
+        self._falha: dict[str, str] = {}
+
+    def falha(self, url: str) -> str | None:
+        """Por que o robots.txt não pôde ser lido (fail-closed), ou None se foi lido."""
+        u = urlparse(url)
+        return self._falha.get(f"{u.scheme}://{u.netloc}")
 
     def pode(self, url: str) -> tuple[bool, float]:
         u = urlparse(url)
@@ -179,8 +185,16 @@ class CacheRobots:
                 else:
                     # 5xx ou 403 no robots.txt: falha fechada por segurança
                     self._cache[origem] = None
-            except requests.RequestException:
+            except requests.RequestException as e:
                 self._cache[origem] = None
+                self._falha[origem] = (
+                    "tls_erro" if isinstance(e, requests.exceptions.SSLError)
+                    else "timeout" if isinstance(e, requests.Timeout)
+                    else "conexao_erro"
+                )
+            else:
+                if self._cache[origem] is None:
+                    self._falha[origem] = f"http_{r.status_code}"
         rob = self._cache[origem]
         if rob is None:
             return False, 0.0
@@ -245,6 +259,8 @@ class ClientePolido:
             resp = self.sessao.get(url, timeout=self.timeout, allow_redirects=True, stream=True)
         except requests.Timeout:
             return ResultadoPagina(url=url, ok=False, status=None, motivo_parada="timeout")
+        except requests.exceptions.SSLError:
+            return ResultadoPagina(url=url, ok=False, status=None, motivo_parada="tls_erro")
         except requests.RequestException:
             return ResultadoPagina(url=url, ok=False, status=None, motivo_parada="erro")
 

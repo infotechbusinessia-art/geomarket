@@ -1,0 +1,35 @@
+name: Common Crawl CDX (CNPJ para domínio)
+
+# 2 execuções por dia. Lê o índice CDX e baixa por byte-range só registros de domínios .br.
+# >= 2 s entre downloads, sem retry, para no primeiro 503/429. Só vínculos confirmados por nome ou e-mail; CPF descartado.
+# Resultado cifrado na release privada. Log público: só contadores.
+on:
+  schedule:
+    - cron: "41 5,17 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: geomarket-common-crawl-cdx
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  descobrir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -e .
+      - name: Descobrir vínculos CNPJ e domínio
+        env:
+          GEOMARKET_REPO_DADOS: ${{ vars.GEOMARKET_REPO_DADOS }}
+          DADOS_TOKEN: ${{ secrets.DADOS_TOKEN }}
+          GEOMARKET_DATA_KEY: ${{ secrets.GEOMARKET_DATA_KEY }}
+          GEOMARKET_MES: ${{ vars.GEOMARKET_MES || '2026-11' }}
+          PYTHONPATH: src
+        run: python -u -m geomarket.enriquecimento.cc_cdx_executar

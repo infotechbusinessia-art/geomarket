@@ -1,0 +1,4 @@
+# Domínios que pediram para não ser visitados pelo robô do Info Tech BI Geo Market.
+# Pedidos: https://geomarket-api.infotech-business-ia.workers.dev/robo (ou e-mail de contato indicado lá).
+# Um domínio por linha, sem http:// e sem www. O coletor lê esta lista no início de cada execução,
+# então a exclusão vale a partir da execução seguinte ao commit.

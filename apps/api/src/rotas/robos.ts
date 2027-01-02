@@ -210,6 +210,24 @@ export function criarRobos(usage: AccountUsageClient) {
       }
       return c.json({ ok: true, gravados, ...(cortado ? { parou: "teto_2000_dia" } : {}) });
     })
+    /** Registro em admin_auditoria de eventos dos robôs que não gravam dados (ex.: Workers AI desligado pelo teto de neurônios). */
+    .post("/api/robos/auditoria", async (c) => {
+      const p = await c.req.json<{ acao?: unknown; dados?: unknown }>();
+      const acao = texto(p.acao, 40);
+      if (!["workers_ai.teto"].includes(acao)) throw new ErroDeUso(400, "Ação de auditoria inválida.");
+      const d = p.dados && typeof p.dados === "object" ? (p.dados as Record<string, unknown>) : {};
+      const para = {
+        teto_neuronios: inteiro(d.teto_neuronios),
+        usados: Math.max(0, Number(d.usados) || 0),
+        dia: texto(d.dia, 10),
+      };
+      await c
+        .get("db")
+        .prepare("INSERT INTO admin_auditoria (em, por, acao, de, para) VALUES (?, 'robo', ?, NULL, ?)")
+        .bind(agora(), acao, JSON.stringify(para))
+        .all();
+      return c.json({ ok: true });
+    })
     /** Correções de subtipo e pedidos de reprocessamento feitos no admin. */
     .get("/api/robos/pendencias", async (c) => c.json(await pendencias(c.get("db"))))
     .post("/api/robos/resumo", async (c) => {

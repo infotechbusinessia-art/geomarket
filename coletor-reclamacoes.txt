@@ -1,0 +1,2 @@
+# Reclamações de abuso recebidas sobre o coletor (uma por linha: data e domínio ou origem).
+# Entra no critério de passagem da etapa 1: nenhuma reclamação.

@@ -13,6 +13,7 @@ import { Estados, PaginaDaCidade, PaginaDoEstado, PaginaDoSegmento, proximas, SE
 import { Inicio } from "./paginas/Inicio";
 import { NaoEncontrada } from "./paginas/NaoEncontrada";
 import { Privacidade } from "./paginas/Privacidade";
+import { Robo } from "./paginas/Robo";
 import { Termos } from "./paginas/Termos";
 import { MARCA, ROTAS, tituloDe } from "./rotas";
 
@@ -38,6 +39,7 @@ const PRONTAS: Record<string, () => JSX.Element> = {
   "/ajuda": () => <Ajuda />,
   "/termos": () => <Termos />,
   "/privacidade": () => <Privacidade />,
+  "/robo": () => <Robo />,
 };
 
 function desenhar(caminho: string, conteudo: JSX.Element, estatica = false): string {
