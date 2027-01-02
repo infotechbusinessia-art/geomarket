@@ -5,14 +5,14 @@ import type { Feature } from "protomaps-leaflet";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icone } from "../componentes/Icone";
 import { coordenada, type Ponto } from "../lib/area";
-import { buscarNaArea, BuscaGrande, contarPorMunicipio, linhasDe, porBairro, type Achados } from "../lib/busca";
+import { buscarNaArea, BuscaGrande, contarPorMunicipio, linhasDe, pontoDe, porBairro, type Achados } from "../lib/busca";
 import { alvoDe, compradoresDe, comTipos, MAX_VERTICES, type Consulta } from "../lib/consulta";
 import { curto, empresas, numero, reaisInteiros } from "../lib/formato";
 import { brasil, categorias, cnae, consumo, estado, municipio, subtipos } from "../lib/pacote";
 import { useRecurso } from "../lib/recurso";
 import { arredondar } from "@infotech/mercado";
 import { CREDITOS_DO_MAPA, enderecoDoFundo } from "./base";
-import { juntarProximas } from "./bolhas";
+import { juntarProximas, LARGURA_DO_NOME, PASSO, PASSO_ESTREITO, type LugarDoNome, type Passo } from "./bolhas";
 import {
   CORES,
   faixaDe,
@@ -25,7 +25,7 @@ import {
   type Pintura,
   type PropsDoPonto,
 } from "./camadas";
-import { criarAreas, criarPontos, propsDoPonto, type CamadaDeAzulejos, type EstiloDeArea, type EstiloDePonto } from "./desenho";
+import { criarAreas, criarPontos, propsDoPonto, type CamadaDeAreas, type CamadaDeAzulejos, type EstiloDeArea, type EstiloDePonto } from "./desenho";
 
 /** De longe, estados e cidades em bolhas; a partir daqui, bairros; e então as empresas na rua. */
 const ZOOM_CIDADES = 6;
@@ -34,12 +34,13 @@ const ZOOM_PONTOS = 15;
 const BRASIL = L.latLngBounds([-33.8, -73.9], [5.3, -34.8]);
 
 type Ferramenta = "" | "bairros" | "setores" | "raio" | "poligono";
-type Bolha = { y: number; x: number; n: number | null; nome: string; escolhida?: boolean; tocar: () => void };
+type Bolha = { y: number; x: number; n: number | null; nome: string; escolhida?: boolean; /** Outro estado, em volta do escolhido. */ vizinho?: boolean; lugar?: LugarDoNome; tocar: () => void };
 type FichaDoSetor = { tipo: "setor"; m: number; i: number; pop: number; renda: number; consumo: number | null };
 
 export function Mapa({
   consulta: c,
   achados,
+  procurando,
   clientes,
   mudar,
   aoVerPonto,
@@ -51,6 +52,8 @@ export function Mapa({
   consulta: Consulta;
   /** Resultado da busca com a área escolhida: é o que fica em destaque. */
   achados: Achados | null;
+  /** A busca ainda está carregando: o mapa espera por ela para abrir onde estão as empresas. */
+  procurando: boolean;
   /** Linhas da UF que já são clientes de quem está usando. */
   clientes: ReadonlySet<number> | null;
   mudar: (novo: Partial<Consulta>) => void;
@@ -67,7 +70,7 @@ export function Mapa({
   const caixa = useRef<HTMLDivElement>(null);
   const creditos = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
-  const areas = useRef<CamadaDeAzulejos | null>(null);
+  const areas = useRef<CamadaDeAreas | null>(null);
   const pontos = useRef<CamadaDeAzulejos | null>(null);
   const [visao, setVisao] = useState<{ z: number; limites: L.LatLngBounds } | null>(null);
   /** Sobe quando as camadas de azulejos entram no mapa: refs sozinhas não disparam o efeito de pintura. */
@@ -77,6 +80,8 @@ export function Mapa({
   const [ferramenta, setFerramenta] = useState<Ferramenta>(() => (c.area.tipo === "tudo" ? "" : c.area.tipo));
   const [vertices, setVertices] = useState<Ponto[]>([]);
   const [setor, setSetor] = useState<FichaDoSetor | null>(null);
+  /** Estado grande em tela estreita só cabe inteiro de mais longe: as cidades dele aparecem já nesse enquadramento. */
+  const [zoomCidades, setZoomCidades] = useState(ZOOM_CIDADES);
 
   const { dados } = useRecurso(`mapa:${c.uf}`, async () => {
     const [br, e, co, k, cn] = await Promise.all([brasil(), estado(c.uf), consumo(), categorias(), cnae()]);
@@ -201,8 +206,8 @@ export function Mapa({
   }, [c, foco, dados]);
   const areaPorDivisao = c.area.tipo === "bairros" || c.area.tipo === "setores";
   // O enquadramento lê sempre o estado mais novo, mas só roda quando o lugar muda ou no botão de centralizar.
-  const atual = useRef({ c, foco, pontosDaArea, areaPorDivisao });
-  atual.current = { c, foco, pontosDaArea, areaPorDivisao };
+  const atual = useRef({ c, foco, pontosDaArea, areaPorDivisao, achados });
+  atual.current = { c, foco, pontosDaArea, areaPorDivisao, achados };
   /** Lugar cujo enquadramento ainda espera os bairros ou setores escolhidos carregarem. */
   const esperandoArea = useRef<string | null>(null);
 
@@ -213,7 +218,7 @@ export function Mapa({
     enquadrarDepois.current = !caixa.current?.clientWidth;
     if (enquadrarDepois.current) return;
     const e = dados.estado;
-    const { c, foco, pontosDaArea, areaPorDivisao } = atual.current;
+    const { c, foco, pontosDaArea, areaPorDivisao, achados } = atual.current;
     const { area } = c;
     if (area.tipo === "raio") return void m.fitBounds(L.latLng(area.centro).toBounds(area.km * 2000), { padding: [20, 20] });
     if (area.tipo === "poligono") return void m.fitBounds(L.latLngBounds(area.pontos), { padding: [20, 20] });
@@ -222,8 +227,11 @@ export function Mapa({
       const limites = L.latLngBounds(pontosDaArea);
       if (limites.getNorth() - limites.getSouth() < 0.002 && limites.getEast() - limites.getWest() < 0.002) m.setView(limites.getCenter(), ZOOM_PONTOS);
       else m.fitBounds(limites.pad(0.15), { maxZoom: 16, padding: [20, 20] });
-      // As empresas só aparecem a partir do zoom dos pontos: abre já nesse nível, no meio da área.
-      if (m.getZoom() < ZOOM_PONTOS) m.setView(limites.getCenter(), ZOOM_PONTOS);
+      // As empresas só aparecem a partir do zoom dos pontos: abre já nesse nível, onde há mais empresas da busca à vista.
+      if (m.getZoom() < ZOOM_PONTOS) {
+        const empresas = achados ? pontosDos(e, achados) : [];
+        m.setView(maisCheio(m, empresas.length ? empresas : pontosDaArea), ZOOM_PONTOS);
+      }
       return;
     }
     // A área por bairro ou setor ainda está carregando: espera, para não abrir a cidade inteira antes.
@@ -241,10 +249,17 @@ export function Mapa({
       return;
     }
     const caixas = e.cx;
-    m.fitBounds([
+    const inteiro = L.latLngBounds(
       [Math.min(...caixas.map((x) => x[0])), Math.min(...caixas.map((x) => x[1]))],
       [Math.max(...caixas.map((x) => x[2])), Math.max(...caixas.map((x) => x[3]))],
-    ]);
+    );
+    // Um nível inteiro de zoom é o dobro do tamanho: por poucos pixels o estado abriria pequeno, no meio do país. Só aqui
+    // o zoom é quebrado; qualquer aproximação depois volta aos níveis inteiros, em que o fundo é mais nítido.
+    const pe = creditos.current?.parentElement?.offsetHeight ?? 0;
+    m.options.zoomSnap = 0.1;
+    m.fitBounds(inteiro, { paddingTopLeft: [6, 64], paddingBottomRight: [6, Math.min(pe, m.getSize().y / 4)] });
+    setZoomCidades(Math.min(ZOOM_CIDADES, m.getBoundsZoom(inteiro, false, L.point(12, 64 + Math.min(pe, m.getSize().y / 4)))));
+    m.options.zoomSnap = 1;
     // Só o lugar: mexer na área não pode tirar o mapa de onde a pessoa está.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dados]);
@@ -257,23 +272,32 @@ export function Mapa({
   const pedidoVisto = useRef(enquadrarEm);
   useEffect(() => {
     if (pedidoVisto.current === enquadrarEm) return;
-    if (areaPorDivisao && !pontosDaArea.length && (!foco || foco.ib !== c.cidade)) return;
+    if (areaPorDivisao && (procurando || (!pontosDaArea.length && (!foco || foco.ib !== c.cidade)))) return;
     pedidoVisto.current = enquadrarEm;
     esperandoArea.current = null;
     enquadrar();
-  }, [enquadrarEm, enquadrar, pontosDaArea, foco, areaPorDivisao, c.cidade]);
+  }, [enquadrarEm, enquadrar, pontosDaArea, foco, areaPorDivisao, c.cidade, procurando]);
   // Recarregar a página com bairros escolhidos: enquadra a área assim que os dados dela chegam, uma vez só.
   useEffect(() => {
     if (esperandoArea.current === null || esperandoArea.current !== `${c.uf}:${c.cidade}`) return;
-    if (!pontosDaArea.length && (!foco || foco.ib !== c.cidade)) return;
+    if (procurando || (!pontosDaArea.length && (!foco || foco.ib !== c.cidade))) return;
     esperandoArea.current = null;
     enquadrar();
-  }, [enquadrar, pontosDaArea, foco, c.uf, c.cidade]);
+  }, [enquadrar, pontosDaArea, foco, c.uf, c.cidade, procurando]);
   useEffect(() => setSetor(null), [c.uf, c.cidade, ferramenta]);
+  // Bairro escolhido no "Onde", com o mapa já aberto: o controle e o aviso acompanham.
+  useEffect(() => {
+    if (c.area.tipo !== "tudo") setFerramenta(c.area.tipo);
+  }, [c.area.tipo]);
 
   // Cores das áreas.
   const selSetores = c.area.tipo === "setores" ? c.area.si : null;
   const selBairros = c.area.tipo === "bairros" ? c.area.bi : null;
+  // Cidade que já tem nome na bolha não repete o nome do fundo embaixo dela.
+  const nasBolhas = useMemo(() => new Set(dados?.estado.nome), [dados]);
+  useEffect(() => {
+    if (camadasProntas) areas.current?.esconderNomes((z, nome) => z < ZOOM_SETORES && nasBolhas.has(nome));
+  }, [camadasProntas, nasBolhas]);
   useEffect(() => {
     if (!camadasProntas || !areas.current || !dados) return;
     const setores = new Set(selSetores);
@@ -317,23 +341,26 @@ export function Mapa({
     const { estado: e, br } = dados;
     const { z, limites } = visao;
     const bolhas: Bolha[] = [];
-    const visivel = (y: number, x: number) => limites.pad(0.1).contains([y, x]);
+    const tela = limites.pad(0.1);
+    const visivel = (y: number, x: number) => tela.contains([y, x]);
+    const passo = window.innerWidth < 700 ? PASSO_ESTREITO : PASSO;
     if (z < ZOOM_SETORES) {
       for (const [uf, info] of Object.entries(UFS)) {
-        if (uf === c.uf && z >= ZOOM_CIDADES) continue;
+        if (uf === c.uf && z >= zoomCidades) continue;
         if (!visivel(info.lat, info.lon)) continue;
         const t = br.ufs[uf];
         if (!t) continue;
         const n = c.setores.length || c.sub.length ? (uf === c.uf ? (porCidade?.n.reduce((a, b) => a + b, 0) ?? null) : null) : k >= 0 && !c.todos && t.comp[k] ? t.comp[k]! : t.v;
-        bolhas.push({ y: info.lat, x: info.lon, n, nome: uf, escolhida: uf === c.uf, tocar: () => mudar({ uf, cidade: null, area: { tipo: "tudo" } }) });
+        bolhas.push({ y: info.lat, x: info.lon, n, nome: uf, escolhida: uf === c.uf, vizinho: z >= zoomCidades, lugar: "baixo", tocar: () => mudar({ uf, cidade: null, area: { tipo: "tudo" } }) });
       }
     }
-    if (z >= ZOOM_CIDADES && z < ZOOM_SETORES && porCidade) {
+    if (z >= zoomCidades && z < ZOOM_SETORES && porCidade) {
+      const vizinhos = bolhas.map((b) => pontoNaTela(m, b));
       bolhas.push(
         ...agrupar(
           m,
           e.ib.flatMap((codigo, i) =>
-            porCidade.n[i] && visivel(e.lat[i]!, e.lon[i]!)
+            porCidade.n[i]
               ? [
                   {
                     y: e.lat[i]!,
@@ -346,7 +373,9 @@ export function Mapa({
                 ]
               : [],
           ),
-        ),
+          passo,
+          vizinhos,
+        ).filter((b) => visivel(b.y, b.x)),
       );
     }
     if (z >= ZOOM_SETORES && z < ZOOM_PONTOS && foco) {
@@ -358,7 +387,7 @@ export function Mapa({
           foco.m.b.n.flatMap((nome, bi) => {
             const [y, x] = [foco.m.b.y[bi], foco.m.b.x[bi]];
             const total = n ? n[bi]! : foco.m.b.v[bi]!;
-            if (y == null || x == null || !total || !visivel(y, x)) return [];
+            if (y == null || x == null || !total) return [];
             return [
               {
                 y,
@@ -374,12 +403,13 @@ export function Mapa({
               },
             ];
           }),
-        ),
+          passo,
+        ).filter((b) => visivel(b.y, b.x)),
       );
     }
-    const grupo = L.layerGroup(bolhas.map((b) => marcador(b))).addTo(m);
+    const grupo = L.layerGroup(bolhas.map((b) => marcador(b, ladoDa(b, passo)))).addTo(m);
     return () => void grupo.remove();
-  }, [visao, dados, porCidade, daCidade, foco, c.uf, c.cidade, c.setores, c.sub, c.todos, k, selBairros, mudar]);
+  }, [visao, dados, porCidade, daCidade, foco, c.uf, c.cidade, c.setores, c.sub, c.todos, k, selBairros, mudar, zoomCidades]);
 
   // Desenho da área: círculo ou polígono, com os vértices que já foram tocados.
   useEffect(() => {
@@ -465,6 +495,14 @@ export function Mapa({
   };
   const z = visao?.z ?? 4;
   const legenda = pintura && (z >= ZOOM_SETORES ? pintura.cortesSetor : pintura.cortesMunicipio);
+  const [acao, aviso] =
+    z < zoomCidades
+      ? ["Toque em um estado.", ""]
+      : z < ZOOM_SETORES
+        ? ["Toque em uma cidade.", "Os números incluem os empresários individuais e não usam os filtros."]
+        : z < ZOOM_PONTOS
+          ? ["Toque no número de um bairro para buscar só nele.", "Aproxime para ver as empresas."]
+          : ["Cada ponto é uma empresa com endereço localizado.", "Toque para ver."];
   const verLista = aoVerLista && achados && (
     <button type="button" className="botao" onClick={aoVerLista}>
       Ver lista
@@ -534,7 +572,9 @@ export function Mapa({
             {z >= ZOOM_PONTOS && (
               <details className="mapa-legenda mapa-legenda-pontos">
                 <summary>
-                  Pontos no mapa
+                  <span>
+                    Pontos<span className="nome-longo"> no mapa</span>
+                  </span>
                   <span className="mapa-rampa" aria-hidden="true">
                     {legendaDosPontos(cor).map(([nome, x]) => (
                       <i key={nome} style={{ background: x }} />
@@ -560,7 +600,8 @@ export function Mapa({
             {pintura && legenda && legenda.length > 0 && z >= 4 && (
               <details className="mapa-legenda">
                 <summary>
-                  {pintura.titulo}
+                  <span className="nome-longo">{pintura.titulo}</span>
+                  <span className="nome-curto">{NOME_CURTO[pintura.camada]}</span>
                   <span className="mapa-rampa" aria-hidden="true">
                     {CORES.map((x) => (
                       <i key={x} style={{ background: x }} />
@@ -642,7 +683,7 @@ export function Mapa({
                         ? "Toque nos números dos bairros"
                         : "Toque nas áreas coloridas"}
                 </strong>
-                {z < ZOOM_SETORES ? "Aproxime o mapa até ver a cidade por dentro." : "Toque de novo para tirar."}
+                {z < ZOOM_SETORES ? "Aproxime o mapa até ver a cidade por dentro." : c.area.tipo === "tudo" ? "Toque de novo para tirar." : <span className="mapa-dica">Toque de novo para tirar.</span>}
               </p>
               {c.area.tipo !== "tudo" && (
                 <span className="acoes">
@@ -669,14 +710,8 @@ export function Mapa({
           {!setor && !ferramenta && (
             <div className="mapa-ficha">
               <p>
-                {aoVerLista && <strong>{achados ? empresas(achados.total) : "Escolha um lugar no mapa"}</strong>}
-                {z < ZOOM_CIDADES
-                  ? "Toque em um estado."
-                  : z < ZOOM_SETORES
-                    ? "Toque em uma cidade. Estes números somam os empresários individuais e não usam os filtros."
-                    : z < ZOOM_PONTOS
-                      ? "Toque no número de um bairro para buscar só nele. Aproxime para ver as empresas."
-                      : "Cada ponto é uma empresa com endereço localizado. Toque para ver."}
+                {aoVerLista && achados && <strong>{empresas(achados.total)}</strong>}
+                {acao} {!(aoVerLista && achados) && aviso}
               </p>
               {verLista}
             </div>
@@ -687,6 +722,9 @@ export function Mapa({
     </div>
   );
 }
+
+/** Legenda recolhida no celular: o título inteiro aparece ao abrir. */
+const NOME_CURTO: Record<string, string> = { renda: "Renda", populacao: "Moradores", consumo: "Consumo", oportunidade: "Oportunidade" };
 
 const RAIOS = [0.3, 0.5, 0.8, 1, 1.5, 2, 3, 5, 7, 10, 15, 20, 30, 50];
 const maisPerto = (km: number) => RAIOS.reduce((m, r, i) => (Math.abs(r - km) < Math.abs(RAIOS[m]! - km) ? i : m), 0);
@@ -743,11 +781,39 @@ function filtroDoPonto(c: Consulta, subs: Uint8Array, ano: number): (p: PropsDoP
     p.a <= maxA;
 }
 
+const pontoNaTela = (m: L.Map, { y, x }: { y: number; x: number }) => {
+  const p = m.latLngToContainerPoint([y, x]);
+  return { x: p.x, y: p.y };
+};
+
+/** Onde ficam as empresas achadas; numa busca enorme, uma amostra basta para saber onde há mais. */
+function pontosDos(e: Parameters<typeof pontoDe>[0], a: Achados): Ponto[] {
+  const pontos: Ponto[] = [];
+  for (let k = 0; k < a.total; k += Math.ceil(a.total / 1500)) {
+    const p = pontoDe(e, a.grupos[a.g[k]!]!, a.i[k]!);
+    if (p) pontos.push(p);
+  }
+  return pontos;
+}
+
+/** Centro que deixa mais pontos à vista no zoom das empresas: entre dois bairros afastados, o meio seria vazio. */
+function maisCheio(m: L.Map, pontos: Ponto[]): L.LatLng {
+  const { x: w, y: h } = m.getSize();
+  const ps = pontos.map((p) => m.project(p, ZOOM_PONTOS));
+  let melhor: L.Point[] = [];
+  for (const c of ps.length > 1500 ? ps.filter((_, i) => i % Math.ceil(ps.length / 1500) === 0) : ps) {
+    const dentro = ps.filter((p) => Math.abs(p.x - c.x) < w * 0.4 && Math.abs(p.y - c.y) < h * 0.35);
+    if (dentro.length > melhor.length) melhor = dentro;
+  }
+  const meio = melhor.reduce((s, p) => s.add(p), L.point(0, 0)).divideBy(melhor.length);
+  return m.unproject(meio, ZOOM_PONTOS);
+}
+
 /** Uma bolha por grupo. Tocar num grupo aproxima o mapa até ele se abrir. */
-function agrupar(m: L.Map, bolhas: Bolha[]): Bolha[] {
-  return juntarProximas(bolhas, (b) => m.latLngToContainerPoint([b.y, b.x])).map((g) => {
-    if (g.length === 1) return g[0]!;
-    const maior = g[0]!;
+function agrupar(m: L.Map, bolhas: Bolha[], passo: Passo, fixas: Array<{ x: number; y: number }> = []): Bolha[] {
+  return juntarProximas(bolhas, (b) => pontoNaTela(m, b), (b) => b.nome, { passo, fixas, largura: m.getSize().x }).map(({ g, lugar }) => {
+    const maior = { ...g[0]!, lugar };
+    if (g.length === 1) return maior;
     return {
       ...maior,
       n: g.reduce((s, b) => s + b.n!, 0),
@@ -759,12 +825,14 @@ function agrupar(m: L.Map, bolhas: Bolha[]): Bolha[] {
 
 const escapar = (t: string) => t.replace(/[&<>"]/g, (x) => `&#${x.charCodeAt(0)};`);
 
-function marcador(b: Bolha): L.Marker {
-  const lado = b.n === null ? 44 : Math.min(66, 40 + 4.5 * Math.log10(Math.max(1, b.n)));
+/** Cresce com o número de empresas, sem passar do espaço que o agrupamento reserva. */
+const ladoDa = (b: Bolha, passo: Passo) => Math.min(passo.x - 4, passo.x - 16 + 2.2 * Math.log10(Math.max(10, b.n ?? 0)));
+
+function marcador(b: Bolha, lado: number): L.Marker {
   const icon = L.divIcon({
-    className: `bolha${b.escolhida ? " bolha-escolhida" : ""}`,
+    className: `bolha${b.escolhida ? " bolha-escolhida" : ""}${b.vizinho ? " bolha-vizinha" : ""}`,
     iconSize: [lado, lado],
-    html: `<b>${b.n === null ? escapar(b.nome) : curto(b.n)}</b>${b.n === null ? "" : ` <span>${escapar(b.nome)}</span>`}`,
+    html: `<b>${b.n === null ? escapar(b.nome) : curto(b.n)}</b>${b.n === null ? "" : ` <span class="nome-${b.lugar ?? "oculto"}" style="max-width:${LARGURA_DO_NOME}px">${escapar(b.nome)}</span>`}`,
   });
   // Começa pelo que está escrito na bolha, para quem navega por voz chamar pelo que vê.
   const nome = b.n === null ? b.nome : `${curto(b.n)} ${b.nome} (empresas)`;

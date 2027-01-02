@@ -228,6 +228,33 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* O lugar usa a linha que sobra antes dos sinais, em vez de terminar em reticências. */
+.empresa-texto .empresa-lugar {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.3;
+  white-space: normal;
+}
+.empresa-lugar .precisao-geo-bloco .precisao-geo {
+  display: inline-block;
+}
+.lista-creditos {
+  color: var(--apagado);
+  font-size: 0.6875rem;
+  line-height: 1.35;
+}
+.lista-creditos a {
+  color: inherit;
+}
+.busca select.campo {
+  padding-right: 36px;
+  appearance: none;
+  background: var(--papel)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%230f1b33' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 6 4.5 4.5L12.5 6'/%3E%3C/svg%3E")
+    right 12px center no-repeat;
+  text-overflow: ellipsis;
+}
 .empresa-texto h3 {
   font-size: var(--t16);
 }
@@ -355,6 +382,10 @@
 }
 .marcar .marcar-conta small {
   font-variant-numeric: tabular-nums;
+}
+/* O primeiro grupo já traz a própria folga em cima. */
+.busca :is(.dialogo-topo, .painel-topo) + .filtros {
+  margin-top: -12px;
 }
 .dialogo-fim {
   position: sticky;
@@ -571,6 +602,9 @@
   font-weight: 600;
   cursor: pointer;
 }
+.mapa-legenda .nome-curto {
+  display: none;
+}
 .mapa-legenda summary::-webkit-details-marker {
   display: none;
 }
@@ -649,12 +683,13 @@
   line-height: 1.1;
 }
 .mapa .bolha b {
-  font-size: 0.8125rem;
+  font-size: 0.71875rem;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 .mapa .bolha span {
   position: absolute;
   top: calc(100% + 1px);
-  max-width: 110px;
   overflow: hidden;
   color: var(--tinta);
   font-size: 0.75rem;
@@ -663,8 +698,32 @@
   white-space: nowrap;
   text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff;
 }
+.mapa .bolha .nome-cima {
+  top: auto;
+  bottom: calc(100% + 1px);
+}
+.mapa .bolha :is(.nome-direita, .nome-esquerda) {
+  top: calc(50% - 7px);
+}
+.mapa .bolha .nome-direita {
+  left: calc(100% + 3px);
+}
+.mapa .bolha .nome-esquerda {
+  right: calc(100% + 3px);
+}
+.mapa .bolha:not(:hover, :focus-visible) .nome-oculto {
+  visibility: hidden;
+}
+/* Os outros estados dão contexto, sem disputar com as cidades do escolhido. */
+.mapa .bolha-vizinha {
+  border-color: var(--linha-forte);
+  background: rgb(255 255 255 / 86%);
+  box-shadow: none;
+  color: var(--texto);
+}
 .mapa .bolha:hover {
   background: var(--azul-forte);
+  color: #fff;
 }
 .mapa .bolha-escolhida,
 .mapa .bolha-escolhida:hover {
@@ -722,6 +781,95 @@
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+/* No celular o mapa aparece primeiro: controles numa linha, legendas em duas etiquetas e o aviso numa faixa fina. */
+@media (max-width: 699px) {
+  .mapa-controles {
+    right: 10px;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .mapa-campo {
+    flex: 1 1 0;
+    max-width: none;
+  }
+  .mapa-campo span {
+    top: 4px;
+    right: 4px;
+    left: 9px;
+    overflow: hidden;
+    font-size: 0.6875rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mapa-campo select {
+    height: 44px;
+    padding: 16px 20px 1px 9px;
+    font-size: 0.8125rem;
+  }
+  .mapa-campo .icone {
+    top: 20px;
+    right: 5px;
+    width: 14px;
+    height: 14px;
+  }
+  .mapa .bolha b {
+    font-size: 0.65625rem;
+  }
+  .mapa .bolha span {
+    font-size: 0.6875rem;
+  }
+  .mapa-botoes {
+    top: 62px;
+    gap: 0;
+    overflow: hidden;
+    border-radius: var(--raio-p);
+    box-shadow: var(--sombra-mapa);
+  }
+  .mapa-botoes .botao-icone {
+    height: 42px;
+    min-height: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .mapa-botoes .botao-icone + .botao-icone {
+    border-top-color: var(--linha);
+  }
+  .mapa-pe,
+  .mapa-paineis,
+  .mapa-legendas {
+    gap: 6px;
+  }
+  .mapa-legenda:not([open]) .nome-longo {
+    display: none;
+  }
+  .mapa-legenda:not([open]) .nome-curto {
+    display: inline;
+  }
+  .mapa-rampa i {
+    width: 9px;
+  }
+  .mapa-legenda-pontos .mapa-rampa i {
+    width: 8px;
+    height: 8px;
+  }
+  .mapa-ficha {
+    gap: 8px;
+    padding: 6px 6px 6px 12px;
+  }
+  .mapa-ficha p {
+    padding-block: 4px;
+  }
+  .mapa-ficha strong {
+    font-size: var(--t14);
+  }
+  .mapa-ficha .botao {
+    min-height: 40px;
+    font-size: var(--t14);
+  }
+  .mapa-ficha .mapa-dica {
+    display: none;
   }
 }
 @media (min-width: 700px) {

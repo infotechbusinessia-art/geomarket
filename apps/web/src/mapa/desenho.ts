@@ -1,7 +1,7 @@
 import L from "leaflet";
 import type { PMTiles } from "pmtiles";
 import { leafletLayer, type Feature, type JsonObject, type PaintRule, type SourceOptions } from "protomaps-leaflet";
-import { FUNDO, NOMES, VIAS } from "./base";
+import { FUNDO, nomesDoFundo, VIAS } from "./base";
 import { corDoPonto, type CorDoPonto, type PropsDoPonto } from "./camadas";
 import { azulejos } from "./fonte";
 
@@ -21,6 +21,8 @@ export type CamadaDeAzulejos = L.GridLayer & {
 
 type CamadaProtomaps = L.GridLayer & {
   rerenderTiles: () => void;
+  /** Esquece onde os nomes foram postos; a próxima pintura decide de novo. */
+  clearLayout: () => void;
   queryTileFeaturesDebug: (lon: number, lat: number, folga?: number) => Map<string, Array<{ feature: Feature; layerName: string }>>;
 };
 
@@ -46,8 +48,11 @@ const comLeaflet = () => ((window as unknown as { L: typeof L }).L = L);
 // A biblioteca usa uma versão anterior do pmtiles, só no tipo; o método chamado é o mesmo.
 const fonte = (p: PMTiles, o: SourceOptions): SourceOptions => ({ ...o, url: p as unknown as SourceOptions["url"] });
 
-export function criarAreas(fundo: string | null): CamadaDeAzulejos {
+export type CamadaDeAreas = CamadaDeAzulejos & { esconderNomes: (oculto: (z: number, nome: string) => boolean) => void };
+
+export function criarAreas(fundo: string | null): CamadaDeAreas {
   comLeaflet();
+  let oculto: (z: number, nome: string) => boolean = () => false;
   let estilo: EstiloDeArea | null = null;
   const pintar = (qual: "municipio" | "setor") => ({
     draw(ctx: CanvasRenderingContext2D, geom: Caminho, _: number, f: Feature) {
@@ -92,13 +97,19 @@ export function criarAreas(fundo: string | null): CamadaDeAzulejos {
       regra("municipios", contornar("municipio")),
       regra("setores", contornar("setor")),
     ],
-    labelRules: NOMES,
+    labelRules: nomesDoFundo((z, nome) => oculto(z, nome)),
     backgroundColor: "#f4f6f9",
     attribution: "",
     noWrap: true,
     devicePixelRatio: Math.min(2, window.devicePixelRatio),
   }) as unknown as CamadaProtomaps;
-  return completar(camada, "areas", (novo) => (estilo = novo as EstiloDeArea));
+  return Object.assign(completar(camada, "areas", (novo) => (estilo = novo as EstiloDeArea)), {
+    esconderNomes(novo: (z: number, nome: string) => boolean) {
+      oculto = novo;
+      camada.clearLayout();
+      camada.rerenderTiles();
+    },
+  });
 }
 
 export function criarPontos(zoom: number): CamadaDeAzulejos {

@@ -68,14 +68,18 @@ const nome = (tamanho: number | ((z: number) => number), cor = "#33415c", peso =
 
 const maiorPrimeiro: LabelRule["sort"] = (a, b) => Number(a.rank ?? 99) - Number(b.rank ?? 99);
 
-export const NOMES: LabelRule[] = [
-  base({ dataLayer: "place", symbolizer: nome((z: number) => (z >= 9 ? 14 : 12), "#1d2940", 700), filter: classe("city"), sort: maiorPrimeiro, minzoom: 6, maxzoom: 13 }),
-  base({ dataLayer: "place", symbolizer: nome(12), filter: classe("town"), sort: maiorPrimeiro, minzoom: 9, maxzoom: 14 }),
-  base({ dataLayer: "place", symbolizer: nome(11, "#53617b"), filter: classe("suburb", "village"), sort: maiorPrimeiro, minzoom: 12, maxzoom: 15 }),
-  base({ dataLayer: "place", symbolizer: nome(11, "#53617b", 500), filter: classe("neighbourhood", "quarter"), minzoom: 14 }),
-  base({
-    dataLayer: "transportation_name",
-    symbolizer: new LineLabelSymbolizer({ labelProps: ["name:pt", "name"], fontFamily: FONTE, fontSize: 11, fontWeight: 500, fill: "#4a5873", stroke: "#ffffff", width: 3 }),
-    minzoom: 14,
-  }),
-];
+/** `oculto` diz quais cidades já têm o nome escrito por nós naquele zoom. */
+export const nomesDoFundo = (oculto: (z: number, nome: string) => boolean): LabelRule[] => {
+  const cidade = (c: string) => (z: number, f: Feature) => f.props.class === c && !oculto(z, String(f.props["name:pt"] ?? f.props.name));
+  return [
+    base({ dataLayer: "place", symbolizer: nome((z: number) => (z >= 9 ? 14 : 12), "#1d2940", 700), filter: cidade("city"), sort: maiorPrimeiro, minzoom: 6, maxzoom: 13 }),
+    base({ dataLayer: "place", symbolizer: nome(12), filter: cidade("town"), sort: maiorPrimeiro, minzoom: 9, maxzoom: 14 }),
+    base({ dataLayer: "place", symbolizer: nome(11, "#53617b"), filter: classe("suburb", "village"), sort: maiorPrimeiro, minzoom: 12, maxzoom: 15 }),
+    base({ dataLayer: "place", symbolizer: nome(11, "#53617b", 500), filter: classe("neighbourhood", "quarter"), minzoom: 14 }),
+    base({
+      dataLayer: "transportation_name",
+      symbolizer: new LineLabelSymbolizer({ labelProps: ["name:pt", "name"], fontFamily: FONTE, fontSize: 11, fontWeight: 500, fill: "#4a5873", stroke: "#ffffff", width: 3 }),
+      minzoom: 14,
+    }),
+  ];
+};

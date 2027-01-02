@@ -22,7 +22,7 @@ import { ListaVirtual, MAX_NA_LISTA } from "../componentes/ListaVirtual";
 import { PainelDeMercado } from "../componentes/PainelDeMercado";
 import { escreverQuem, lerQuem, PaginaCheia, Perfil, type Quem } from "../componentes/Perfil";
 import { Seletor, type Opcao } from "../componentes/Seletor";
-import { avisar, Carregando, Dialogo, Estado, Falha, FiltroAtivo } from "../componentes/ui";
+import { avisar, Carregando, CreditoCnefe, CreditoOsm, Dialogo, Estado, Falha, FiltroAtivo } from "../componentes/ui";
 import { api, mensagemDe, type Previa } from "../lib/api";
 import type { Ponto } from "../lib/area";
 import { buscar, BuscaGrande, contarPorMunicipio, noEstadoInteiro, pontoDe, type Achados, type Contexto } from "../lib/busca";
@@ -380,6 +380,7 @@ export function Buscar() {
               <Mapa
                 consulta={c}
                 achados={achados}
+                procurando={!semAlvo && !resultado.dados && !resultado.erro}
                 clientes={clientes}
                 mudar={mudar}
                 aoVerPonto={abrir}
@@ -513,7 +514,8 @@ function Atalhos({
 }) {
   const ligados: Array<[string, Partial<Consulta>]> = [
     ...c.sub.map((s): [string, Partial<Consulta>] => [nomes(s), { sub: c.sub.filter((x) => x !== s) }]),
-    ...(area ? [[area, { area: { tipo: "tudo" } }] as [string, Partial<Consulta>]] : []),
+    // No mapa do celular a área já está escrita no alto e sai pelo "Limpar" do próprio mapa.
+    ...(area && (rapidos || c.area.tipo === "raio" || c.area.tipo === "poligono") ? [[area, { area: { tipo: "tudo" } }] as [string, Partial<Consulta>]] : []),
     ...(c.contato && c.contato !== "celular" ? [[CONTATOS.find(([v]) => v === c.contato)![1], { contato: "" }] as [string, Partial<Consulta>]] : []),
     ...(c.idade && c.idade !== "1m" ? [[IDADES.find(([v]) => v === c.idade)![1], { idade: "" }] as [string, Partial<Consulta>]] : []),
     ...c.porte.map((x): [string, Partial<Consulta>] => [PORTES.find(([v]) => v === x)![1], { porte: c.porte.filter((y) => y !== x) }]),
@@ -587,7 +589,7 @@ function Grande({ c, titulo, bytes, aoBaixar }: { c: Consulta; titulo: string; b
 
 const QUANTIDADES = [50, 200, 1000];
 /** Altura de cada empresa na lista, em rem, já com o espaço até a próxima. */
-const ALTURA = 8.5;
+const ALTURA = 8.75;
 const NENHUMA: ReadonlySet<number> = new Set();
 
 function Resultados({
@@ -752,6 +754,9 @@ function Resultados({
             <BarraDoCarrinho />
           )}
 
+          <p className="lista-creditos">
+            <CreditoOsm /> · <CreditoCnefe />
+          </p>
           <ListaVirtual
             total={total}
             altura={ALTURA}
