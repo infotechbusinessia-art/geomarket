@@ -19,6 +19,8 @@ const CONSULTOR: Item = ["/consultor", "Consultor", "consultor"];
 const CREDITOS: Item = ["/creditos", "Créditos", "creditos"];
 const CONTA: Item = ["/conta", "Conta", "pessoa"];
 const AJUDA: Item = ["/ajuda", "Ajuda", "ajuda"];
+/** Só aparece para quem o servidor disse que é admin. É um atalho: quem protege a área é a API. */
+const ADMIN: Item = ["/admin", "Admin", "painel"];
 const MAIS = [BASE, CONSULTOR, CREDITOS, CONTA, AJUDA];
 
 /** Páginas de leitura, com menu no topo. As outras são de trabalho, com barra lateral no computador. */
@@ -95,7 +97,7 @@ const logotipo = (
 );
 
 function Topo({ estatica, menu = false }: { estatica: boolean; menu?: boolean }) {
-  const { saldo } = useConta();
+  const { saldo, admin } = useConta();
   return (
     <header className="topo">
       <div className="topo-dentro">
@@ -107,6 +109,7 @@ function Topo({ estatica, menu = false }: { estatica: boolean; menu?: boolean })
             <Link to="/creditos">Preços</Link>
             <a href="/cidades">Cidades</a>
             <Link to="/ajuda">Ajuda</Link>
+            {admin && <Link to="/admin">Admin</Link>}
           </nav>
         )}
         {estatica ? (
@@ -136,7 +139,7 @@ function NoCarrinho() {
 }
 
 function Ferramenta({ children }: { children: ReactNode }) {
-  const { saldo } = useConta();
+  const { saldo, admin } = useConta();
   const larga = useMidia("(min-width: 1440px)");
   const escolha = lateral.usar();
   const recolhida = escolha ? escolha === "recolhida" : !larga;
@@ -155,6 +158,7 @@ function Ferramenta({ children }: { children: ReactNode }) {
           {[BUSCAR, LISTAS].map((x) => item(x))}
           {item(CARRINHO, <NoCarrinho />)}
           {[COMPRAS, BASE, CONSULTOR].map((x) => item(x))}
+          {admin && item(ADMIN)}
         </nav>
         <div className="lateral-fim">
           <nav aria-label="Conta e ajuda">
@@ -175,7 +179,8 @@ function Ferramenta({ children }: { children: ReactNode }) {
 
 function MenuDeBaixo({ estatica, atual: aqui }: { estatica: boolean; atual: string }) {
   const [aberto, setAberto] = useState(false);
-  const { saldo } = useConta();
+  const { saldo, admin } = useConta();
+  const mais = admin ? [...MAIS, ADMIN] : MAIS;
   useEffect(() => setAberto(false), [aqui]);
   return (
     <>
@@ -193,7 +198,7 @@ function MenuDeBaixo({ estatica, atual: aqui }: { estatica: boolean; atual: stri
             <span>Ajuda</span>
           </Link>
         ) : (
-          <button type="button" aria-haspopup="dialog" data-ativo={MAIS.some(([c]) => c === aqui)} onClick={() => setAberto(true)}>
+          <button type="button" aria-haspopup="dialog" data-ativo={mais.some(([c]) => c === aqui)} onClick={() => setAberto(true)}>
             <Icone nome="outros" tamanho={22} />
             <span>Mais</span>
           </button>
@@ -202,7 +207,7 @@ function MenuDeBaixo({ estatica, atual: aqui }: { estatica: boolean; atual: stri
       {!estatica && (
         <Dialogo aberto={aberto} titulo="Mais" aoFechar={() => setAberto(false)}>
           <nav className="mais-links" aria-label="Mais telas">
-            {MAIS.map(([caminho, nome, icone]) => (
+            {mais.map(([caminho, nome, icone]) => (
               <Link key={caminho} to={caminho} onClick={() => setAberto(false)}>
                 <Icone nome={icone} tamanho={22} />
                 {nome}
@@ -217,6 +222,7 @@ function MenuDeBaixo({ estatica, atual: aqui }: { estatica: boolean; atual: stri
 }
 
 function Rodape({ curto: soLinks = false }: { curto?: boolean }) {
+  const { admin } = useConta();
   return (
     <footer className="rodape">
       <div className="rodape-dentro">
@@ -239,7 +245,7 @@ function Rodape({ curto: soLinks = false }: { curto?: boolean }) {
           {!soLinks && <Link to="/ajuda">Ajuda</Link>}
           <Link to="/termos">Termos</Link>
           <Link to="/privacidade">Privacidade</Link>
-          <Link to="/admin">Administração</Link>
+          {admin && <Link to="/admin">Admin</Link>}
         </nav>
       </div>
     </footer>

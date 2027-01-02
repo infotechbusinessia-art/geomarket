@@ -4,10 +4,12 @@ import { Icone } from "../componentes/Icone";
 import { avisar, Carregando, Falha, Numeros } from "../componentes/ui";
 import { api, ErroApi, mensagemDe } from "../lib/api";
 import { dataHora, numero, reais } from "../lib/formato";
+import { useConta } from "../lib/conta";
 import { useRecurso } from "../lib/recurso";
 import { Auditoria } from "./admin/Auditoria";
 import { Barra, pct } from "./admin/comum";
 import { Empresas } from "./admin/Empresas";
+import { Evolucao } from "./admin/Evolucao";
 import { Execucoes } from "./admin/Execucoes";
 // Só o formato: nada do servidor entra no pacote do navegador.
 import type { Painel } from "../../../api/src/admin/painel";
@@ -62,6 +64,7 @@ const ABAS = [
   ["base", "Base"],
   ["empresas", "Empresas"],
   ["robos", "Robôs"],
+  ["evolucao", "Evolução e robôs"],
   ["saude", "Saúde"],
   ["auditoria", "Auditoria"],
 ] as const;
@@ -92,7 +95,22 @@ export function Admin() {
   }, [filtros]);
   useEffect(carregar, [carregar]);
 
-  if (entrada) return <Entrada aoEntrar={carregar} />;
+  // O atalho "Admin" dos menus acompanha a sessão: some ao sair ou vencer e aparece ao entrar.
+  const { admin, atualizar } = useConta();
+  useEffect(() => {
+    if (entrada && admin) atualizar();
+  }, [entrada, admin, atualizar]);
+
+  if (entrada) {
+    return (
+      <Entrada
+        aoEntrar={() => {
+          carregar();
+          atualizar();
+        }}
+      />
+    );
+  }
   if (!painel) {
     return (
       <div className="pagina">
@@ -184,6 +202,7 @@ export function Admin() {
       {aba === "empresas" && <Empresas />}
       {aba === "auditoria" && <Auditoria />}
       {aba === "robos" && <Robos p={painel} exportar={exportar} aoMudar={carregar} />}
+      {aba === "evolucao" && <Evolucao aoPerderSessao={() => setEntrada(true)} />}
       {aba === "saude" && <Saude p={painel} exportar={exportar} aoMudar={carregar} />}
     </div>
   );

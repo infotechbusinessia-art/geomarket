@@ -32,6 +32,7 @@ const TETOS: Record<string, number> = {
   "/api/admin/subtipo/testar": 30,
   "/api/admin/execucoes": 10,
   "/api/admin/auditoria": 10,
+  "/api/admin/robos-painel": 10,
   "/api/robos/controle": 30,
   "/api/robos/atendido": 30,
   "/api/robos/progresso": 60,

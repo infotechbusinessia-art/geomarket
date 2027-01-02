@@ -350,3 +350,218 @@
   padding: 12px 0;
   overflow-wrap: anywhere;
 }
+
+/* Evolução e robôs */
+.evo,
+.evo-secao {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.evo h2,
+.evo h3,
+.evo h4,
+.evo p {
+  margin: 0;
+}
+.evo .evo-secao > h2 {
+  margin: 8px 0 0;
+}
+.evo h3 {
+  font-size: var(--t16);
+}
+.evo h4 {
+  padding-top: 6px;
+  color: var(--tinta);
+  font-size: var(--t14);
+}
+.evo-topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.evo-topo > div {
+  flex: 1 1 260px;
+}
+.evo .numeros {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.evo-cartoes,
+.evo-estados,
+.evo-graficos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Quatro robôs e quatro gráficos: dois por linha no computador. */
+.evo-cartoes,
+.evo-graficos {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+}
+.evo-cartoes > .cartao {
+  align-content: start;
+}
+.evo-cartoes p,
+.evo-cotas p {
+  font-size: var(--t14);
+}
+.evo-cartoes .cartao > header {
+  align-items: flex-start;
+}
+.evo-cartoes .etiqueta,
+.evo td .etiqueta {
+  flex: none;
+  white-space: nowrap;
+}
+.evo-estados {
+  gap: 20px 32px;
+}
+.evo-estados > li {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--linha);
+}
+.evo-historico {
+  font-size: var(--t14);
+}
+.evo-progresso p {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--t14);
+}
+.evo-progresso strong {
+  flex: none;
+  color: var(--tinta);
+  font-variant-numeric: tabular-nums;
+}
+.evo-progresso .barra {
+  height: 8px;
+  border-radius: 4px;
+}
+/* Pouco progresso ainda é progresso: a ponta nunca some. */
+.evo-progresso .barra i {
+  min-width: 3px;
+}
+.evo-erros {
+  color: var(--vermelho);
+  font-weight: 600;
+}
+.evo-historico {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 0 19px;
+  list-style: none;
+}
+.evo-com-campo {
+  flex-wrap: wrap;
+}
+.evo-com-campo label {
+  display: flex;
+  flex: 0 1 380px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--tinta);
+  font-weight: 600;
+}
+.evo-com-campo .campo {
+  flex: 1;
+  min-width: 0;
+  font-weight: 400;
+}
+.evo-graficos {
+  gap: 24px 32px;
+}
+.evo-grafico {
+  min-width: 0;
+  margin: 0;
+}
+.evo-grafico figcaption {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.evo-grafico figcaption strong {
+  margin-left: auto;
+  color: var(--tinta);
+  font-size: var(--t20);
+}
+.evo-grafico figcaption small {
+  color: var(--apagado);
+}
+.evo-plano {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  grid-template-rows: 120px;
+  gap: 8px;
+}
+.evo-eixo-y {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin-block: -8px;
+  color: var(--apagado);
+  font-size: var(--t12);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: right;
+}
+.evo-area {
+  position: relative;
+  margin-right: 6px;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.evo-area svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.evo-area :is(line, path) {
+  vector-effect: non-scaling-stroke;
+}
+.evo-grade {
+  stroke: var(--linha);
+  stroke-width: 1;
+}
+.evo-linha {
+  fill: none;
+  stroke: var(--azul);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+.evo-preenchido {
+  fill: var(--azul);
+  opacity: 0.1;
+}
+.evo-mira {
+  stroke: var(--linha-forte);
+  stroke-width: 1;
+}
+.evo-ponto {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  border: 2px solid var(--papel);
+  border-radius: 50%;
+  background: var(--azul);
+  pointer-events: none;
+}
+.evo-eixo-x {
+  padding: 6px 6px 0 60px;
+}

@@ -20,6 +20,7 @@ import { agora } from "../visitante.js";
 import { registrarAuditoria } from "./auditoria.js";
 import { entrar, exigirAdmin, pedirCodigo, sair } from "./auth.js";
 import { empresas } from "./empresas.js";
+import { montarRobosPainel } from "./robos_painel.js";
 import { montarPainel, resumoDoDia, tabelaDoPainel, type Painel } from "./painel.js";
 
 export async function painelDe(c: Contexto, usage: AccountUsageClient): Promise<Painel> {
@@ -71,6 +72,8 @@ export function criarAdmin(usage: AccountUsageClient) {
       await registrarAuditoria(c.get("db"), await exigirAdmin(c), "painel.ver", null, recorte(c));
       return c.json(painel);
     })
+    // Evolução e robôs: só leitura, só agregados, com cache de 60 s. Não grava auditoria (atualiza sozinho a cada minuto).
+    .get("/api/admin/robos-painel", async (c) => c.json(await montarRobosPainel(c.env, c.get("db"))))
     .get("/api/admin/resumo", async (c) => {
       const texto = resumoDoDia(await painelDe(c, usage));
       await registrarAuditoria(c.get("db"), await exigirAdmin(c), "resumo.ver", null, recorte(c));
