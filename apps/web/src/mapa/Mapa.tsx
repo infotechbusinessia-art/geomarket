@@ -2,16 +2,17 @@ import { B, NENHUM, UFS, ufDoCodigo, type Cnae } from "@infotech/core";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Feature } from "protomaps-leaflet";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icone } from "../componentes/Icone";
 import { coordenada, type Ponto } from "../lib/area";
 import { buscarNaArea, BuscaGrande, contarPorMunicipio, linhasDe, porBairro, type Achados } from "../lib/busca";
 import { alvoDe, compradoresDe, comTipos, MAX_VERTICES, type Consulta } from "../lib/consulta";
-import { curto, numero, reaisInteiros } from "../lib/formato";
+import { curto, empresas, numero, reaisInteiros } from "../lib/formato";
 import { brasil, categorias, cnae, consumo, estado, municipio, subtipos } from "../lib/pacote";
 import { useRecurso } from "../lib/recurso";
 import { arredondar } from "@infotech/mercado";
 import { CREDITOS_DO_MAPA, enderecoDoFundo } from "./base";
+import { juntarProximas } from "./bolhas";
 import {
   CORES,
   faixaDe,
@@ -44,6 +45,8 @@ export function Mapa({
   aoVerPonto,
   destaque,
   enquadrarEm = 0,
+  aoVerLista,
+  children,
 }: {
   consulta: Consulta;
   /** Resultado da busca com a área escolhida: é o que fica em destaque. */
@@ -56,8 +59,13 @@ export function Mapa({
   destaque: Ponto | null;
   /** Muda quando o lugar é escolhido fora do mapa (bairro no "Onde"): enquadra de novo. */
   enquadrarEm?: number;
+  /** No celular a lista não está à vista: o mapa mostra o total e leva até ela. */
+  aoVerLista?: () => void;
+  /** Botões da página que ficam sobre o mapa, antes dos controles dele. */
+  children?: ReactNode;
 }) {
   const caixa = useRef<HTMLDivElement>(null);
+  const creditos = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
   const areas = useRef<CamadaDeAzulejos | null>(null);
   const pontos = useRef<CamadaDeAzulejos | null>(null);
@@ -116,6 +124,10 @@ export function Mapa({
     [dados, camada, k, foco],
   );
 
+  /** Lugar trocado com o mapa escondido (celular, na lista): sem tamanho não dá para enquadrar; fica para quando ele aparecer. */
+  const enquadrarDepois = useRef(false);
+  const reenquadrar = useRef<() => void>(() => {});
+
   // O mapa em si, uma vez só.
   useEffect(() => {
     const m = L.map(caixa.current!, {
@@ -128,7 +140,9 @@ export function Mapa({
       worldCopyJump: false,
       zoomSnap: 1,
     }).fitBounds(BRASIL);
-    L.control.attribution({ prefix: '<a href="https://leafletjs.com" target="_blank" rel="noreferrer">Leaflet</a>' }).addAttribution(CREDITOS_DO_MAPA).addTo(m);
+    const credito = L.control.attribution({ prefix: '<a href="https://leafletjs.com" target="_blank" rel="noreferrer">Leaflet</a>' }).addAttribution(CREDITOS_DO_MAPA).addTo(m);
+    // Os créditos ficam embaixo dos nossos painéis, na mesma pilha: nenhum painel os cobre, quebrem em quantas linhas for.
+    creditos.current!.append(credito.getContainer()!);
     mapa.current = m;
     let vivo = true;
     void enderecoDoFundo().then((url) => {
@@ -142,7 +156,10 @@ export function Mapa({
     });
     const moveu = () => setVisao({ z: m.getZoom(), limites: m.getBounds() });
     m.on("moveend", moveu);
-    const tamanho = new ResizeObserver(() => m.invalidateSize());
+    const tamanho = new ResizeObserver(() => {
+      m.invalidateSize();
+      if (enquadrarDepois.current && m.getSize().x) reenquadrar.current();
+    });
     tamanho.observe(caixa.current!);
     return () => {
       vivo = false;
@@ -193,6 +210,8 @@ export function Mapa({
   const enquadrar = useCallback(() => {
     const m = mapa.current;
     if (!m || !dados) return;
+    enquadrarDepois.current = !caixa.current?.clientWidth;
+    if (enquadrarDepois.current) return;
     const e = dados.estado;
     const { c, foco, pontosDaArea, areaPorDivisao } = atual.current;
     const { area } = c;
@@ -229,6 +248,7 @@ export function Mapa({
     // Só o lugar: mexer na área não pode tirar o mapa de onde a pessoa está.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dados]);
+  reenquadrar.current = enquadrar;
   useEffect(() => {
     esperandoArea.current = null;
     enquadrar();
@@ -445,13 +465,21 @@ export function Mapa({
   };
   const z = visao?.z ?? 4;
   const legenda = pintura && (z >= ZOOM_SETORES ? pintura.cortesSetor : pintura.cortesMunicipio);
+  const verLista = aoVerLista && achados && (
+    <button type="button" className="botao" onClick={aoVerLista}>
+      Ver lista
+    </button>
+  );
 
   return (
-    <div className="mapa-bloco">
-      <div className="mapa-escolhas">
-        <label>
+    <div className="mapa">
+      <div ref={caixa} className="mapa-area" role="region" aria-label="Mapa de empresas" />
+
+      <div className="mapa-controles">
+        {children}
+        <label className="mapa-campo">
           <span>Cor do mapa</span>
-          <select className="campo" value={camada} onChange={(e) => setCamada(e.target.value as Camada)}>
+          <select value={camada} onChange={(e) => setCamada(e.target.value as Camada)}>
             <option value="renda">Renda</option>
             <option value="populacao">Moradores</option>
             <option value="consumo" disabled={k < 0}>
@@ -462,167 +490,200 @@ export function Mapa({
             </option>
             <option value="">Sem cor</option>
           </select>
+          <Icone nome="baixo" tamanho={16} />
         </label>
-        <label>
+        <label className="mapa-campo">
           <span>Escolher área por</span>
-          <select className="campo" value={ferramenta} onChange={(e) => escolherFerramenta(e.target.value as Ferramenta)}>
+          <select value={ferramenta} onChange={(e) => escolherFerramenta(e.target.value as Ferramenta)}>
             <option value="">{c.cidade === null ? "Estado inteiro" : "Cidade inteira"}</option>
             <option value="bairros">Bairros</option>
             <option value="setores">Quarteirões (setores)</option>
             <option value="raio">Raio</option>
             <option value="poligono">Desenho</option>
           </select>
+          <Icone nome="baixo" tamanho={16} />
         </label>
-      </div>
-
-      <div className="mapa">
-        <div ref={caixa} className="mapa-area" role="region" aria-label="Mapa de empresas" />
-        <div className="mapa-botoes">
-          <button type="button" className="botao-icone" aria-label="Aproximar" onClick={() => mapa.current?.zoomIn()}>
-            <Icone nome="mais" />
-          </button>
-          <button type="button" className="botao-icone" aria-label="Afastar" onClick={() => mapa.current?.zoomOut()}>
-            <Icone nome="menos" />
-          </button>
-          <button type="button" className="botao-icone" aria-label="Centralizar no lugar escolhido" onClick={enquadrar}>
-            <Icone nome="centro" />
-          </button>
-        </div>
-        {pintura && legenda && legenda.length > 0 && z >= 4 && (
-          <details className="mapa-legenda">
-            <summary>{pintura.titulo}</summary>
-            <ol>
-              {CORES.map((x, i) => (
-                <li key={x}>
-                  <i style={{ background: x }} />
-                  {i === 0 ? `até ${pintura.escrever(legenda[0]!)}` : `${i === CORES.length - 1 ? "mais de " : ""}${pintura.escrever(legenda[i - 1]!)}`}
-                </li>
-              ))}
-            </ol>
-            {z >= ZOOM_SETORES && pintura.aviso && <small>{pintura.aviso}</small>}
-          </details>
+        {z >= ZOOM_PONTOS && (
+          <label className="mapa-campo">
+            <span>Cor dos pontos</span>
+            <select value={cor} onChange={(e) => setCor(e.target.value as CorDoPonto)}>
+              <option value="atividade">Por atividade</option>
+              <option value="porte">Por porte</option>
+              <option value="dados">Por nível de dados</option>
+            </select>
+            <Icone nome="baixo" tamanho={16} />
+          </label>
         )}
       </div>
 
-      {z >= ZOOM_PONTOS && (
-        <div className="mapa-pontos">
-          <label>
-            <span className="so-leitor">Cor dos pontos</span>
-            <select className="campo" value={cor} onChange={(e) => setCor(e.target.value as CorDoPonto)}>
-              <option value="atividade">Pontos por atividade</option>
-              <option value="porte">Pontos por porte</option>
-              <option value="dados">Pontos por nível de dados</option>
-            </select>
-          </label>
-          <ul>
-            {legendaDosPontos(cor).map(([nome, x]) => (
-              <li key={nome}>
-                <i style={{ background: x }} />
-                {nome}
-              </li>
-            ))}
-            {clientes && clientes.size > 0 && (
-              <li>
-                <i className="ponto-cliente" />
-                Já é seu cliente
-              </li>
-            )}
-          </ul>
-        </div>
-      )}
+      <div className="mapa-botoes">
+        <button type="button" className="botao-icone" aria-label="Aproximar" onClick={() => mapa.current?.zoomIn()}>
+          <Icone nome="mais" />
+        </button>
+        <button type="button" className="botao-icone" aria-label="Afastar" onClick={() => mapa.current?.zoomOut()}>
+          <Icone nome="menos" />
+        </button>
+        <button type="button" className="botao-icone" aria-label="Centralizar no lugar escolhido" onClick={enquadrar}>
+          <Icone nome="centro" />
+        </button>
+      </div>
 
-      {ferramenta === "raio" && (
-        <div className="mapa-ficha">
-          {c.area.tipo === "raio" ? (
-            <label className="mapa-raio">
-              <strong>{c.area.km.toLocaleString("pt-BR")} km em volta do ponto</strong>
-              <input
-                type="range"
-                min={0}
-                max={RAIOS.length - 1}
-                value={maisPerto(c.area.km)}
-                onChange={(e) => c.area.tipo === "raio" && mudar({ area: { ...c.area, km: RAIOS[Number(e.target.value)]! } })}
-              />
-            </label>
-          ) : (
-            <p>
-              <strong>Toque no centro do raio</strong>
-              Depois ajuste a distância.
-            </p>
+      <div className="mapa-pe">
+        <div className="mapa-paineis">
+          <div className="mapa-legendas">
+            {z >= ZOOM_PONTOS && (
+              <details className="mapa-legenda mapa-legenda-pontos">
+                <summary>
+                  Pontos no mapa
+                  <span className="mapa-rampa" aria-hidden="true">
+                    {legendaDosPontos(cor).map(([nome, x]) => (
+                      <i key={nome} style={{ background: x }} />
+                    ))}
+                  </span>
+                </summary>
+                <ul>
+                  {legendaDosPontos(cor).map(([nome, x]) => (
+                    <li key={nome}>
+                      <i style={{ background: x }} />
+                      {nome}
+                    </li>
+                  ))}
+                  {clientes && clientes.size > 0 && (
+                    <li>
+                      <i className="ponto-cliente" />
+                      Já é seu cliente
+                    </li>
+                  )}
+                </ul>
+              </details>
+            )}
+            {pintura && legenda && legenda.length > 0 && z >= 4 && (
+              <details className="mapa-legenda">
+                <summary>
+                  {pintura.titulo}
+                  <span className="mapa-rampa" aria-hidden="true">
+                    {CORES.map((x) => (
+                      <i key={x} style={{ background: x }} />
+                    ))}
+                  </span>
+                </summary>
+                <ol>
+                  {CORES.map((x, i) => (
+                    <li key={x}>
+                      <i style={{ background: x }} />
+                      {i === 0 ? `até ${pintura.escrever(legenda[0]!)}` : `${i === CORES.length - 1 ? "mais de " : ""}${pintura.escrever(legenda[i - 1]!)}`}
+                    </li>
+                  ))}
+                </ol>
+                {z >= ZOOM_SETORES && pintura.aviso && <small>{pintura.aviso}</small>}
+              </details>
+            )}
+          </div>
+
+          {ferramenta === "raio" && (
+            <div className="mapa-ficha">
+              {c.area.tipo === "raio" ? (
+                <label className="mapa-raio">
+                  <strong>{c.area.km.toLocaleString("pt-BR")} km em volta do ponto</strong>
+                  <input
+                    type="range"
+                    min={0}
+                    max={RAIOS.length - 1}
+                    value={maisPerto(c.area.km)}
+                    onChange={(e) => c.area.tipo === "raio" && mudar({ area: { ...c.area, km: RAIOS[Number(e.target.value)]! } })}
+                  />
+                </label>
+              ) : (
+                <p>
+                  <strong>Toque no centro do raio</strong>
+                  Depois ajuste a distância.
+                </p>
+              )}
+              {c.area.tipo === "raio" && verLista}
+            </div>
+          )}
+          {ferramenta === "poligono" && (
+            <div className="mapa-ficha">
+              <p>
+                <strong>{vertices.length ? `${vertices.length} pontos marcados` : c.area.tipo === "poligono" ? "Área desenhada" : "Toque em volta da área"}</strong>
+                {vertices.length < 3 ? "Marque pelo menos três pontos." : "Conclua quando fechar a volta."}
+              </p>
+              <span className="acoes">
+                {vertices.length > 0 && (
+                  <button type="button" className="botao botao-claro" onClick={() => setVertices((v) => v.slice(0, -1))}>
+                    Desfazer
+                  </button>
+                )}
+                {vertices.length >= 3 && (
+                  <button
+                    type="button"
+                    className="botao"
+                    onClick={() => {
+                      mudar({ area: { tipo: "poligono", pontos: vertices } });
+                      setVertices([]);
+                    }}
+                  >
+                    Concluir
+                  </button>
+                )}
+                {!vertices.length && c.area.tipo === "poligono" && verLista}
+              </span>
+            </div>
+          )}
+          {(ferramenta === "bairros" || ferramenta === "setores") && (
+            <div className="mapa-ficha">
+              <p>
+                <strong>
+                  {c.area.tipo === "bairros"
+                    ? `${numero(c.area.bi.length)} ${c.area.bi.length === 1 ? "bairro escolhido" : "bairros escolhidos"}`
+                    : c.area.tipo === "setores"
+                      ? `${numero(c.area.si.length)} ${c.area.si.length === 1 ? "setor escolhido" : "setores escolhidos"}`
+                      : ferramenta === "bairros"
+                        ? "Toque nos números dos bairros"
+                        : "Toque nas áreas coloridas"}
+                </strong>
+                {z < ZOOM_SETORES ? "Aproxime o mapa até ver a cidade por dentro." : "Toque de novo para tirar."}
+              </p>
+              {c.area.tipo !== "tudo" && (
+                <span className="acoes">
+                  <button type="button" className="botao botao-claro" onClick={() => mudar({ area: { tipo: "tudo" } })}>
+                    Limpar
+                  </button>
+                  {verLista}
+                </span>
+              )}
+            </div>
+          )}
+          {setor && !ferramenta && (
+            <div className="mapa-ficha" role="status">
+              <p>
+                <strong>{numero(arredondar(setor.pop))} moradores nesta área</strong>
+                {setor.renda ? `Renda de ${reaisInteiros(arredondar(setor.renda))} por pessoa` : "Sem renda informada"}
+                {setor.consumo ? ` · consumo de ${reaisInteiros(arredondar(setor.consumo))} por mês` : ""}
+              </p>
+              <button type="button" className="botao botao-claro" onClick={() => alternarSetor(setor.m, setor.i)}>
+                Buscar só aqui
+              </button>
+            </div>
+          )}
+          {!setor && !ferramenta && (
+            <div className="mapa-ficha">
+              <p>
+                {aoVerLista && <strong>{achados ? empresas(achados.total) : "Escolha um lugar no mapa"}</strong>}
+                {z < ZOOM_CIDADES
+                  ? "Toque em um estado."
+                  : z < ZOOM_SETORES
+                    ? "Toque em uma cidade. Estes números somam os empresários individuais e não usam os filtros."
+                    : z < ZOOM_PONTOS
+                      ? "Toque no número de um bairro para buscar só nele. Aproxime para ver as empresas."
+                      : "Cada ponto é uma empresa com endereço localizado. Toque para ver."}
+              </p>
+              {verLista}
+            </div>
           )}
         </div>
-      )}
-      {ferramenta === "poligono" && (
-        <div className="mapa-ficha">
-          <p>
-            <strong>{vertices.length ? `${vertices.length} pontos marcados` : c.area.tipo === "poligono" ? "Área desenhada" : "Toque em volta da área"}</strong>
-            {vertices.length < 3 ? "Marque pelo menos três pontos." : "Conclua quando fechar a volta."}
-          </p>
-          <span className="acoes">
-            {vertices.length > 0 && (
-              <button type="button" className="botao botao-claro" onClick={() => setVertices((v) => v.slice(0, -1))}>
-                Desfazer
-              </button>
-            )}
-            {vertices.length >= 3 && (
-              <button
-                type="button"
-                className="botao"
-                onClick={() => {
-                  mudar({ area: { tipo: "poligono", pontos: vertices } });
-                  setVertices([]);
-                }}
-              >
-                Concluir
-              </button>
-            )}
-          </span>
-        </div>
-      )}
-      {(ferramenta === "bairros" || ferramenta === "setores") && (
-        <div className="mapa-ficha">
-          <p>
-            <strong>
-              {c.area.tipo === "bairros"
-                ? `${numero(c.area.bi.length)} ${c.area.bi.length === 1 ? "bairro escolhido" : "bairros escolhidos"}`
-                : c.area.tipo === "setores"
-                  ? `${numero(c.area.si.length)} ${c.area.si.length === 1 ? "setor escolhido" : "setores escolhidos"}`
-                  : ferramenta === "bairros"
-                    ? "Toque nos números dos bairros"
-                    : "Toque nas áreas coloridas"}
-            </strong>
-            {z < ZOOM_SETORES ? "Aproxime o mapa até ver a cidade por dentro." : "Toque de novo para tirar."}
-          </p>
-          {c.area.tipo !== "tudo" && (
-            <button type="button" className="botao botao-claro" onClick={() => mudar({ area: { tipo: "tudo" } })}>
-              Limpar
-            </button>
-          )}
-        </div>
-      )}
-      {setor && !ferramenta && (
-        <div className="mapa-ficha" role="status">
-          <p>
-            <strong>{numero(arredondar(setor.pop))} moradores nesta área</strong>
-            {setor.renda ? `Renda de ${reaisInteiros(arredondar(setor.renda))} por pessoa` : "Sem renda informada"}
-            {setor.consumo ? ` · consumo de ${reaisInteiros(arredondar(setor.consumo))} por mês` : ""}
-          </p>
-          <button type="button" className="botao botao-claro" onClick={() => alternarSetor(setor.m, setor.i)}>
-            Buscar só aqui
-          </button>
-        </div>
-      )}
-      {!setor && !ferramenta && (
-        <p className="apagado">
-          {z < ZOOM_CIDADES
-            ? "Toque em um estado."
-            : z < ZOOM_SETORES
-              ? "Toque em uma cidade. Estes números somam os empresários individuais e não usam os filtros."
-              : z < ZOOM_PONTOS
-                ? "Toque no número de um bairro para buscar só nele. Aproxime para ver as empresas."
-                : "Cada ponto é uma empresa com endereço localizado. Toque para ver."}
-        </p>
-      )}
+        <div ref={creditos} className="mapa-creditos" />
+      </div>
     </div>
   );
 }
@@ -682,19 +743,11 @@ function filtroDoPonto(c: Consulta, subs: Uint8Array, ano: number): (p: PropsDoP
     p.a <= maxA;
 }
 
-/** Junta bolhas que ficariam uma em cima da outra. A maior dá o nome. */
-function agrupar(m: L.Map, bolhas: Bolha[], lado = 62): Bolha[] {
-  const grade = new Map<string, Bolha[]>();
-  for (const b of bolhas) {
-    const p = m.latLngToContainerPoint([b.y, b.x]);
-    const chave = b.escolhida ? `e${b.nome}` : `${Math.floor(p.x / lado)}:${Math.floor(p.y / lado)}`;
-    const celula = grade.get(chave);
-    if (celula) celula.push(b);
-    else grade.set(chave, [b]);
-  }
-  return [...grade.values()].map((g) => {
+/** Uma bolha por grupo. Tocar num grupo aproxima o mapa até ele se abrir. */
+function agrupar(m: L.Map, bolhas: Bolha[]): Bolha[] {
+  return juntarProximas(bolhas, (b) => m.latLngToContainerPoint([b.y, b.x])).map((g) => {
     if (g.length === 1) return g[0]!;
-    const maior = g.reduce((a, b) => (b.n! > a.n! ? b : a));
+    const maior = g[0]!;
     return {
       ...maior,
       n: g.reduce((s, b) => s + b.n!, 0),
@@ -707,7 +760,7 @@ function agrupar(m: L.Map, bolhas: Bolha[], lado = 62): Bolha[] {
 const escapar = (t: string) => t.replace(/[&<>"]/g, (x) => `&#${x.charCodeAt(0)};`);
 
 function marcador(b: Bolha): L.Marker {
-  const lado = b.n === null ? 44 : Math.min(76, 40 + 7 * Math.log10(Math.max(1, b.n)));
+  const lado = b.n === null ? 44 : Math.min(66, 40 + 4.5 * Math.log10(Math.max(1, b.n)));
   const icon = L.divIcon({
     className: `bolha${b.escolhida ? " bolha-escolhida" : ""}`,
     iconSize: [lado, lado],

@@ -1,9 +1,10 @@
 import { normalizar, opcoesDeSetor, nomeDoSetor, type Categoria, type Cnae, type SubtipoPublico } from "@infotech/core";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { contarTipos, type Achados } from "../lib/busca";
-import { comEstesTipos, MAX_TIPOS, SEM_FILTROS, type Consulta, type Contato, type FaixaScore, type Idade, type NaturezaFiltro, type RegimeSimples, type TipoUnidade } from "../lib/consulta";
+import { comEstesTipos, filtrosLigados, MAX_TIPOS, SEM_FILTROS, type Consulta, type Contato, type FaixaScore, type Idade, type NaturezaFiltro, type RegimeSimples, type TipoUnidade } from "../lib/consulta";
 import { empresas, numero } from "../lib/formato";
 import { useRecurso } from "../lib/recurso";
+import { Icone } from "./Icone";
 import { Seletor } from "./Seletor";
 import { avisar, Dialogo, FiltroAtivo } from "./ui";
 
@@ -70,138 +71,131 @@ type Props = {
   tipos: SubtipoPublico[];
 };
 
+/** Um bloco de filtros que abre e fecha. O número mostra quantos estão ligados ali, mesmo com ele fechado. */
+function Grupo({ titulo, ligados, inicial = false, children }: { titulo: string; ligados: number; inicial?: boolean; children: ReactNode }) {
+  const [aberto, setAberto] = useState(inicial || ligados > 0);
+  return (
+    <details className="filtro-grupo" open={aberto} onToggle={(e) => setAberto(e.currentTarget.open)}>
+      <summary>
+        {titulo}
+        {ligados > 0 && (
+          <b className="contador">
+            {ligados}
+            <span className="so-leitor"> em uso</span>
+          </b>
+        )}
+      </summary>
+      <div className="filtro-grupo-corpo">{children}</div>
+    </details>
+  );
+}
+
+const quantos = (...valores: unknown[]) => valores.filter(Boolean).length;
+
 export function CamposDeFiltro({ c, mudar, achados, cnae, categorias, tipos }: Props) {
   const setores = useMemo(
     () => opcoesDeSetor(cnae).map((s) => ({ valor: s.codigo, nome: s.nome, busca: `${s.apelidos} ${s.codigo}`, recuada: s.codigo.length > 2 })),
     [cnae],
   );
+  const sinais = (...campos: Array<(typeof SINAIS)[number][0]>) =>
+    SINAIS.filter(([campo]) => campos.includes(campo)).map(([campo, nome, dica]) => (
+      <label key={campo} className="marcar">
+        <input type="checkbox" checked={c[campo]} onChange={(e) => mudar({ [campo]: e.target.checked })} />
+        <span>
+          {nome}
+          <small>{dica}</small>
+        </span>
+      </label>
+    ));
   return (
-    <>
-      {tipos.length > 0 && <Tipos c={c} mudar={mudar} achados={achados} cnae={cnae} categorias={categorias} tipos={tipos} />}
-      <fieldset className="grupo">
-        <legend>Atividade (CNAE — seção, divisão ou subclasse)</legend>
-        {c.setores.length > 0 && (
-          <div className="fichas">
-            {c.setores.map((s) => (
-              <FiltroAtivo key={s} nome={nomeDoSetor(cnae, s) ?? s} aoTirar={() => mudar({ setores: c.setores.filter((x) => x !== s) })} />
-            ))}
-          </div>
-        )}
-        <Seletor
-          rotulo={c.setores.length ? "Somar outro setor" : "Escolher setor"}
-          valor=""
-          opcoes={setores}
-          dica="Ex.: seção I, 56, 5611, restaurante, oficina"
-          aoEscolher={(v) => mudar({ setores: [...new Set([...c.setores, v])], todos: false })}
+    <div className="filtros">
+      <Grupo titulo="Tipo de negócio" ligados={c.sub.length + c.setores.length} inicial>
+        {tipos.length > 0 && <Tipos c={c} mudar={mudar} achados={achados} cnae={cnae} categorias={categorias} tipos={tipos} />}
+        <fieldset className="grupo">
+          <legend>Atividade (CNAE)</legend>
+          {c.setores.length > 0 && (
+            <div className="fichas">
+              {c.setores.map((s) => (
+                <FiltroAtivo key={s} nome={nomeDoSetor(cnae, s) ?? s} aoTirar={() => mudar({ setores: c.setores.filter((x) => x !== s) })} />
+              ))}
+            </div>
+          )}
+          <Seletor
+            rotulo={c.setores.length ? "Somar outro setor" : "Escolher setor"}
+            valor=""
+            vazio="Seção, divisão ou subclasse"
+            opcoes={setores}
+            dica="Ex.: seção I, 56, 5611, restaurante, oficina"
+            aoEscolher={(v) => mudar({ setores: [...new Set([...c.setores, v])], todos: false })}
+          />
+        </fieldset>
+      </Grupo>
+
+      <Grupo titulo="Contato e presença digital" ligados={quantos(c.contato, c.site, c.cardapio, c.reputacao, c.semContador)} inicial>
+        <Escolha rotulo="Contato" valor={c.contato} opcoes={CONTATOS} aoMudar={(contato) => mudar({ contato })} />
+        <div>{sinais("site", "cardapio", "reputacao", "semContador")}</div>
+      </Grupo>
+
+      <Grupo titulo="Perfil da empresa" ligados={quantos(c.idade, c.simples, c.unidade, c.natureza, c.ei && !c.natureza) + c.porte.length}>
+        <Escolha rotulo="Tempo de empresa" valor={c.idade} opcoes={IDADES} aoMudar={(idade) => mudar({ idade })} />
+        <fieldset className="grupo">
+          <legend>Porte</legend>
+          {PORTES.map(([v, nome]) => (
+            <label key={v} className="marcar">
+              <input
+                type="checkbox"
+                checked={c.porte.includes(v)}
+                onChange={(e) => mudar({ porte: e.target.checked ? [...c.porte, v].sort() : c.porte.filter((x) => x !== v) })}
+              />
+              {nome}
+            </label>
+          ))}
+        </fieldset>
+        <Escolha rotulo="Regime tributário (Simples Nacional)" valor={c.simples} opcoes={REGIMES} aoMudar={(simples) => mudar({ simples })} />
+        <Escolha rotulo="Tipo de unidade" valor={c.unidade} opcoes={UNIDADES} aoMudar={(unidade) => mudar({ unidade })} />
+        <Escolha
+          rotulo="Natureza jurídica"
+          valor={c.natureza}
+          opcoes={NATUREZAS}
+          aoMudar={(natureza) => mudar({ natureza, ei: natureza === "todos" || natureza === "ei" })}
         />
-      </fieldset>
-      <label className="grupo">
-        Contato
-        <select className="campo" value={c.contato} onChange={(e) => mudar({ contato: e.target.value as Contato })}>
-          {CONTATOS.map(([v, nome]) => (
-            <option key={v} value={v}>
-              {nome}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="grupo">
-        Tempo de empresa
-        <select className="campo" value={c.idade} onChange={(e) => mudar({ idade: e.target.value as Idade })}>
-          {IDADES.map(([v, nome]) => (
-            <option key={v} value={v}>
-              {nome}
-            </option>
-          ))}
-        </select>
-      </label>
-      <fieldset className="grupo">
-        <legend>Classificação da empresa — Porte</legend>
-        {PORTES.map(([v, nome]) => (
-          <label key={v} className="marcar">
-            <input
-              type="checkbox"
-              checked={c.porte.includes(v)}
-              onChange={(e) => mudar({ porte: e.target.checked ? [...c.porte, v].sort() : c.porte.filter((x) => x !== v) })}
-            />
+        <div>{sinais("ei")}</div>
+      </Grupo>
+
+      <Grupo titulo="Pontuação e risco" ligados={quantos(c.faixaNota, c.semSancao)}>
+        <Escolha rotulo="Faixa de pontuação do lead" valor={c.faixaNota} opcoes={FAIXAS_SCORE} aoMudar={(faixaNota) => mudar({ faixaNota })} />
+        <div>{sinais("semSancao")}</div>
+      </Grupo>
+    </div>
+  );
+}
+
+function Escolha<T extends string>({ rotulo, valor, opcoes, aoMudar }: { rotulo: string; valor: T; opcoes: Array<[T, string]>; aoMudar: (v: T) => void }) {
+  return (
+    <label className="grupo">
+      {rotulo}
+      <select className="campo" value={valor} onChange={(e) => aoMudar(e.target.value as T)}>
+        {opcoes.map(([v, nome]) => (
+          <option key={v} value={v}>
             {nome}
-          </label>
+          </option>
         ))}
-      </fieldset>
-      <label className="grupo">
-        Regime tributário (Simples Nacional)
-        <select className="campo" value={c.simples} onChange={(e) => mudar({ simples: e.target.value as RegimeSimples })}>
-          {REGIMES.map(([v, nome]) => (
-            <option key={v} value={v}>
-              {nome}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="grupo">
-        Natureza jurídica
-        <select
-          className="campo"
-          value={c.natureza}
-          onChange={(e) => {
-            const nat = e.target.value as NaturezaFiltro;
-            mudar({ natureza: nat, ei: nat === "todos" || nat === "ei" });
-          }}
-        >
-          {NATUREZAS.map(([v, nome]) => (
-            <option key={v} value={v}>
-              {nome}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="grupo">
-        Tipo de unidade
-        <select className="campo" value={c.unidade} onChange={(e) => mudar({ unidade: e.target.value as TipoUnidade })}>
-          {UNIDADES.map(([v, nome]) => (
-            <option key={v} value={v}>
-              {nome}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="grupo">
-        Faixa de pontuação do lead
-        <select className="campo" value={c.faixaNota} onChange={(e) => mudar({ faixaNota: e.target.value as FaixaScore })}>
-          {FAIXAS_SCORE.map(([v, nome]) => (
-            <option key={v} value={v}>
-              {nome}
-            </option>
-          ))}
-        </select>
-      </label>
-      <fieldset className="grupo">
-        <legend>Sinais</legend>
-        {SINAIS.map(([campo, nome, dica]) => (
-          <label key={campo} className="marcar">
-            <input type="checkbox" checked={c[campo]} onChange={(e) => mudar({ [campo]: e.target.checked })} />
-            <span>
-              {nome}
-              <small>{dica}</small>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-    </>
+      </select>
+    </label>
   );
 }
 
 /** Tipo de negócio dentro do CNAE: "pizzaria" em vez de "restaurantes e similares". */
 function Tipos({ c, mudar, achados, cnae, categorias, tipos }: Props) {
   const [texto, setTexto] = useState("");
-  const [abertos, setAbertos] = useState<string[]>([]);
+  const [aberto, setAberto] = useState<string | null>(null);
   const grupos = useMemo(() => [...new Set(tipos.map((t) => t.grupo))].map((g) => [g, tipos.filter((t) => t.grupo === g)] as const), [tipos]);
   const termos = normalizar(texto).split(" ").filter(Boolean);
   const achou = (t: SubtipoPublico) => {
     const alvo = ` ${normalizar(`${t.nome} ${t.grupo}`)}`;
     return termos.every((x) => alvo.includes(` ${x}`));
   };
-  const visiveis = termos.length ? tipos.filter(achou) : tipos.filter((t) => abertos.includes(t.grupo));
+  const visiveis = termos.length ? tipos.filter(achou) : tipos.filter((t) => t.grupo === aberto);
   const divisoes = [...new Set(visiveis.flatMap((t) => t.cnaes.map((x) => Number(x.slice(0, 2)))))].sort((a, b) => a - b);
   // As contagens vêm do mesmo índice que a busca usa e só são baixadas para o grupo aberto.
   const { dados: n } = useRecurso(divisoes.length ? `tipos:${c.uf}:${c.cidade}:${divisoes}` : null, () => contarTipos(c.uf, c.cidade, divisoes));
@@ -224,8 +218,7 @@ function Tipos({ c, mudar, achados, cnae, categorias, tipos }: Props) {
   );
 
   return (
-    <fieldset className="grupo tipos">
-      <legend>Tipo de negócio</legend>
+    <div className="tipos" role="group" aria-label="Tipo de negócio">
       <input className="campo" type="search" placeholder="Ex.: pizzaria, pet shop" aria-label="Procurar tipo de negócio" value={texto} onChange={(e) => setTexto(e.target.value)} />
       {termos.length ? (
         <div className="tipos-achados">
@@ -233,47 +226,85 @@ function Tipos({ c, mudar, achados, cnae, categorias, tipos }: Props) {
           {!visiveis.length && <p className="apagado">Nenhum tipo com “{texto}”.</p>}
         </div>
       ) : (
-        grupos.map(([grupo, lista]) => {
-          const ligados = lista.filter((t) => c.sub.includes(t.chave)).length;
-          return (
-            <details
-              key={grupo}
-              open={abertos.includes(grupo)}
-              onToggle={(e) => {
-                const aberto = e.currentTarget.open;
-                setAbertos((a) => (aberto ? [...new Set([...a, grupo])] : a.filter((x) => x !== grupo)));
-              }}
-            >
-              <summary>
-                {grupo}
-                {ligados > 0 && <b className="contador">{ligados}</b>}
-              </summary>
-              {abertos.includes(grupo) && lista.map(opcao)}
-            </details>
-          );
-        })
+        <>
+          <div className="fichas tipos-grupos">
+            {grupos.map(([grupo, lista]) => {
+              const ligados = lista.filter((t) => c.sub.includes(t.chave)).length;
+              return (
+                <button key={grupo} type="button" aria-expanded={aberto === grupo} onClick={() => setAberto(aberto === grupo ? null : grupo)}>
+                  {grupo}
+                  {ligados > 0 && <b className="contador">{ligados}</b>}
+                </button>
+              );
+            })}
+          </div>
+          {aberto && (
+            <div className="tipos-achados" role="group" aria-label={aberto}>
+              <strong>{aberto}</strong>
+              {visiveis.map(opcao)}
+            </div>
+          )}
+        </>
       )}
       {achados && !c.sub.length && achados.semTipo > 0 && (
         <p className="apagado">
           {empresas(achados.semTipo)} desta busca {achados.semTipo === 1 ? "não tem" : "não têm"} tipo identificado e somem ao escolher um.
         </p>
       )}
-    </fieldset>
+    </div>
   );
 }
 
-export function Filtros({ aberto, aoFechar, ...props }: Props & { aberto: boolean; aoFechar: () => void }) {
+type PropsDoPainel = Props & { aberto: boolean; aoFechar: () => void };
+
+function Acoes({ c, mudar, achados, aoFechar }: PropsDoPainel) {
+  const n = filtrosLigados(c);
   return (
-    <Dialogo aberto={aberto} titulo="Filtros" aoFechar={aoFechar}>
+    <div className="dialogo-acoes dialogo-fim">
+      <button type="button" className="botao botao-claro" disabled={!n} onClick={() => mudar(SEM_FILTROS)}>
+        Limpar{n > 0 && ` (${n})`}
+      </button>
+      <button type="button" className="botao" onClick={aoFechar}>
+        {achados ? `Ver ${empresas(achados.total)}` : "Ver empresas"}
+      </button>
+    </div>
+  );
+}
+
+/** No celular, os filtros sobem numa folha por cima do mapa. */
+export function Filtros(props: PropsDoPainel) {
+  return (
+    <Dialogo aberto={props.aberto} titulo="Filtros" aoFechar={props.aoFechar}>
       <CamposDeFiltro {...props} />
-      <div className="dialogo-acoes dialogo-fim">
-        <button type="button" className="botao botao-claro" onClick={() => props.mudar(SEM_FILTROS)}>
-          Limpar
-        </button>
-        <button type="button" className="botao" onClick={aoFechar}>
-          {props.achados ? `Ver ${empresas(props.achados.total)}` : "Ver empresas"}
-        </button>
-      </div>
+      <Acoes {...props} />
     </Dialogo>
+  );
+}
+
+/** No computador, ocupam o lugar da lista: o mapa continua à vista e muda a cada escolha. */
+export function PainelDeFiltros(props: PropsDoPainel) {
+  const titulo = useRef<HTMLHeadingElement>(null);
+  useEffect(() => titulo.current?.focus({ preventScroll: true }), []);
+  return (
+    <section
+      id="painel-filtros"
+      className="busca-filtros"
+      aria-label="Filtros"
+      onKeyDown={(e) => {
+        // Esc dentro de uma lista aberta (Seletor) fecha só a lista.
+        if (e.key === "Escape" && !(e.target as HTMLElement).closest("dialog")) props.aoFechar();
+      }}
+    >
+      <header className="painel-topo">
+        <h2 ref={titulo} tabIndex={-1}>
+          Filtros
+        </h2>
+        <button type="button" className="botao-icone" aria-label="Fechar filtros" onClick={props.aoFechar}>
+          <Icone nome="fechar" />
+        </button>
+      </header>
+      <CamposDeFiltro {...props} />
+      <Acoes {...props} />
+    </section>
   );
 }

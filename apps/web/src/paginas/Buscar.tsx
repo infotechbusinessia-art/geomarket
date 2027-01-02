@@ -1,5 +1,5 @@
 import { compactar, NENHUM, nomeDoSetor, type Segmento } from "@infotech/core";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { CartaoEmpresa, type Marca } from "../componentes/CartaoEmpresa";
 import {
@@ -15,13 +15,13 @@ import {
   tituloDaBusca,
   TODOS,
 } from "../componentes/escolhas";
-import { CamposDeFiltro, CONTATOS, Filtros, IDADES, PORTES, SINAIS } from "../componentes/Filtros";
+import { CONTATOS, FAIXAS_SCORE, Filtros, IDADES, NATUREZAS, PainelDeFiltros, PORTES, REGIMES, SINAIS, UNIDADES } from "../componentes/Filtros";
 import { Icone } from "../componentes/Icone";
 import { Levar } from "../componentes/Levar";
 import { ListaVirtual, MAX_NA_LISTA } from "../componentes/ListaVirtual";
 import { PainelDeMercado } from "../componentes/PainelDeMercado";
 import { escreverQuem, lerQuem, PaginaCheia, Perfil, type Quem } from "../componentes/Perfil";
-import { Seletor } from "../componentes/Seletor";
+import { Seletor, type Opcao } from "../componentes/Seletor";
 import { avisar, Carregando, Dialogo, Estado, Falha, FiltroAtivo } from "../componentes/ui";
 import { api, mensagemDe, type Previa } from "../lib/api";
 import type { Ponto } from "../lib/area";
@@ -40,9 +40,10 @@ import "../estilo/busca.css";
 
 const Mapa = lazy(() => import("../mapa/Mapa").then((m) => ({ default: m.Mapa })));
 
+/** No celular, uma de cada vez. No computador o mapa está sempre à vista: "mapa" é o painel do lado recolhido. */
 const VISTAS = [
-  ["lista", "Lista", "lista"],
   ["mapa", "Mapa", "mapa"],
+  ["lista", "Lista", "lista"],
   ["mercado", "Mercado", "mercado"],
 ] as const;
 
@@ -66,7 +67,8 @@ export function Buscar() {
   const chave = escreverConsulta(lerConsulta(new URLSearchParams(texto))).toString();
   // Abrir uma empresa ou trocar de vista não é outra busca: a consulta só muda quando a chave muda.
   const c = useMemo(() => lerConsulta(new URLSearchParams(chave)), [chave]);
-  const vista = VISTAS.find(([v]) => v === params.get("ver"))?.[0] ?? "lista";
+  const ladoALado = useMidia("(min-width: 960px)");
+  const vista = VISTAS.find(([v]) => v === params.get("ver"))?.[0] ?? (ladoALado ? "lista" : "mapa");
   const quem = lerQuem(params.get("empresa"));
 
   const mudar = useCallback(
@@ -152,13 +154,39 @@ export function Buscar() {
   const [destaque, setDestaque] = useState<Ponto | null>(null);
   /** Sobe quando o bairro é escolhido no "Onde": o mapa vai até ele. */
   const [pedidoDeEnquadrar, setPedidoDeEnquadrar] = useState(0);
-  const comColuna = useMidia("(min-width: 1200px)");
-  const ladoALado = useMidia("(min-width: 960px)");
-  // No computador o mapa fica ao lado da lista; no celular só é baixado quando a pessoa abre.
+  // No celular, quem abre direto na lista só baixa o mapa quando for até ele.
   const [mapaPronto, setMapaPronto] = useState(false);
   useEffect(() => {
     if (vista === "mapa" || ladoALado) setMapaPronto(true);
   }, [vista, ladoALado]);
+
+  // O mapa ocupa o que sobra da tela: a altura da barra de busca muda com os filtros em uso.
+  const [topo, setTopo] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!topo) return;
+    const medir = () => topo.parentElement!.style.setProperty("--busca-topo", `${topo.offsetHeight}px`);
+    medir();
+    const tamanho = new ResizeObserver(medir);
+    tamanho.observe(topo);
+    return () => tamanho.disconnect();
+  }, [topo]);
+
+  // Recolher, mostrar e fechar tiram o botão tocado da tela: o foco segue para o que ficou no lugar dele.
+  const raiz = useRef<HTMLDivElement>(null);
+  const focar = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focar.current) return;
+    raiz.current?.querySelector<HTMLElement>(focar.current)?.focus({ preventScroll: true });
+    focar.current = null;
+  });
+  const recolher = (sim: boolean) => {
+    focar.current = sim ? ".mostrar-painel" : ".recolher-painel";
+    verComo(sim ? "mapa" : "lista");
+  };
+  const fecharFiltros = () => {
+    if (ladoALado) focar.current = ".abrir-filtros";
+    setFiltros(false);
+  };
 
   const lugaresComBairros = useMemo(
     () => (dados && c.cidade !== null && bairros ? [...dados.lugares, ...opcoesDeBairro(c.uf, c.cidade, nomeDoLugar(c, dados.cidades).split(", ")[0] ?? "", bairros)] : dados?.lugares ?? []),
@@ -223,103 +251,156 @@ export function Buscar() {
     </>
   );
 
-  return (
-    <div className="busca" data-ver={vista}>
-      <h1 className="so-leitor">Buscar empresas</h1>
-      <div className="busca-topo">
-        <div className="busca-campos">{campos}</div>
-        <button type="button" className="busca-resumo" aria-haspopup="dialog" onClick={() => setEditar(true)}>
-          <span>
-            <strong>{publico}</strong>
-            {[lugar, area].filter(Boolean).join(" · ")}
-          </span>
-          <Icone nome="editar" />
-          <span className="so-leitor">Mudar a busca</span>
-        </button>
-        <div className="alternar" role="group" aria-label="Forma de ver">
-          {VISTAS.map(([v, nome, icone]) => (
-            <button key={v} type="button" aria-pressed={vista === v} data-vista={v} onClick={() => verComo(v)}>
-              <Icone nome={icone} /> {nome}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {comColuna && (
-        <aside className="busca-coluna" aria-label="Filtros">
-          <header>
-            <h2>Filtros</h2>
-            {nFiltros > 0 && (
-              <button type="button" className="ligacao" onClick={() => mudar(SEM_FILTROS)}>
-                Limpar ({nFiltros})
-              </button>
-            )}
-          </header>
-          <CamposDeFiltro {...props} />
-        </aside>
+  const noPainel = ladoALado && filtros;
+  const painelAberto = noPainel || vista !== "mapa";
+  const botaoFiltros = (
+    <button
+      type="button"
+      className="abrir-filtros"
+      aria-haspopup={ladoALado ? undefined : "dialog"}
+      aria-expanded={ladoALado ? filtros : undefined}
+      aria-controls={noPainel ? "painel-filtros" : undefined}
+      onClick={() => (noPainel ? fecharFiltros() : setFiltros(true))}
+    >
+      <Icone nome="filtro" tamanho={18} />
+      Filtros
+      {nFiltros > 0 && (
+        <b className="contador">
+          {nFiltros}
+          <span className="so-leitor"> em uso</span>
+        </b>
       )}
+    </button>
+  );
 
-      <section className="busca-lista" aria-label="Empresas" aria-busy={!semAlvo && !resultado.dados && !resultado.erro}>
+  return (
+    <div ref={raiz} className="busca" data-ver={vista} data-painel={painelAberto ? "aberto" : "recolhido"}>
+      <h1 className="so-leitor">Buscar empresas</h1>
+      <div ref={setTopo} className="busca-topo">
+        {ladoALado ? (
+          <div className="busca-campos">{campos}</div>
+        ) : (
+          <>
+            <div className="busca-linha">
+              <button type="button" className="busca-resumo" aria-haspopup="dialog" onClick={() => setEditar(true)}>
+                <span>
+                  <strong>{publico}</strong>
+                  {[lugar, area].filter(Boolean).join(" · ")}
+                </span>
+                <Icone nome="editar" />
+                <span className="so-leitor">Mudar a busca</span>
+              </button>
+              {botaoFiltros}
+            </div>
+            <div className="alternar" role="group" aria-label="Forma de ver">
+              {VISTAS.map(([v, nome, icone]) => (
+                <button key={v} type="button" aria-pressed={vista === v} data-vista={v} onClick={() => verComo(v)}>
+                  <Icone nome={icone} /> {nome}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         <Atalhos
           c={c}
           mudar={mudar}
           nomes={(s) => dados.tipos.find((t) => t.chave === s)?.nome ?? "Tipo que não existe nesta base"}
           area={area}
           nFiltros={nFiltros}
-          aoAbrirFiltros={comColuna ? null : () => setFiltros(true)}
+          // No mapa do celular cada linha conta: os atalhos ficam na lista e, todos, na folha de filtros.
+          rapidos={ladoALado || vista !== "mapa"}
+          botao={ladoALado ? botaoFiltros : null}
+          aoVerTodos={() => setFiltros(true)}
         />
-        {semAlvo ? (
-          <Estado icone="mapa" titulo="Diga o que você vende ou escolha uma cidade">
-            O estado inteiro, com todos os setores, é grande demais para uma lista. Com um dos dois, a busca já funciona.
-          </Estado>
-        ) : resultado.erro ? (
-          <Falha mensagem="Não foi possível carregar as empresas." aoTentar={resultado.tentarDeNovo} />
-        ) : !resultado.dados ? (
-          <Carregando texto="Buscando empresas" linhas={6} />
-        ) : achados ? (
-          <Resultados
-            c={c}
-            achados={achados}
-            titulo={titulo}
-            clientes={clientes}
-            temBase={conhecidos !== null}
-            aoLimpar={() => mudar({ ...SEM_FILTROS, area: { tipo: "tudo" } })}
-            filtrada={nFiltros > 0 || c.area.tipo !== "tudo"}
-            aoAbrir={abrir}
-            aoApontar={ladoALado ? setDestaque : null}
-          />
-        ) : (
-          <Grande
-            c={c}
-            titulo={titulo}
-            bytes={"grande" in resultado.dados ? resultado.dados.grande : Infinity}
-            aoBaixar={(bytes) => setLimite({ chave, bytes })}
-          />
-        )}
-      </section>
+      </div>
 
-      <div className="busca-lado">
-        <section className="busca-mapa" aria-label="Mapa">
+      <div className="busca-corpo">
+        <div className="busca-painel" hidden={!painelAberto}>
+          {noPainel && <PainelDeFiltros aberto aoFechar={fecharFiltros} {...props} />}
+          {ladoALado && !noPainel && (
+            <div className="painel-topo">
+              <div className="abas" role="group" aria-label="O que mostrar ao lado do mapa">
+                <button type="button" aria-pressed={vista === "lista"} onClick={() => verComo("lista")}>
+                  Empresas
+                </button>
+                <button type="button" aria-pressed={vista === "mercado"} onClick={() => verComo("mercado")}>
+                  Mercado
+                </button>
+              </div>
+              <button type="button" className="botao-icone recolher-painel" aria-label="Recolher painel e ampliar o mapa" title="Ampliar o mapa" onClick={() => recolher(true)}>
+                <Icone nome="recolher" />
+              </button>
+            </div>
+          )}
+          {/* A lista só se esconde: as empresas marcadas continuam marcadas ao voltar. */}
+          <section className="busca-lista" aria-label="Empresas" hidden={noPainel || vista !== "lista"} aria-busy={!semAlvo && !resultado.dados && !resultado.erro}>
+            {semAlvo ? (
+              <Comeco
+                lugar={lugar}
+                cidades={dados.lugares.filter((o) => o.nome.endsWith(`, ${c.uf}`)).slice(0, 6)}
+                vendas={dados.vendas.filter((o) => SUGESTOES.has(o.valor))}
+                aoEscolherCidade={(v) => mudar({ cidade: Number(v), area: { tipo: "tudo" } })}
+                aoEscolherProduto={(v) => mudar({ vendo: v, setores: [], todos: false })}
+              />
+            ) : resultado.erro ? (
+              <Falha mensagem="Não foi possível carregar as empresas." aoTentar={resultado.tentarDeNovo} />
+            ) : !resultado.dados ? (
+              <Carregando texto="Buscando empresas" linhas={6} />
+            ) : achados ? (
+              <Resultados
+                c={c}
+                achados={achados}
+                titulo={titulo}
+                clientes={clientes}
+                temBase={conhecidos !== null}
+                aoLimpar={() => mudar({ ...SEM_FILTROS, area: { tipo: "tudo" } })}
+                filtrada={nFiltros > 0 || c.area.tipo !== "tudo"}
+                aoAbrir={abrir}
+                aoApontar={ladoALado ? setDestaque : null}
+              />
+            ) : (
+              <Grande
+                c={c}
+                titulo={titulo}
+                bytes={"grande" in resultado.dados ? resultado.dados.grande : Infinity}
+                aoBaixar={(bytes) => setLimite({ chave, bytes })}
+              />
+            )}
+          </section>
+          {!noPainel && vista === "mercado" && (
+            <section className="busca-mercado" aria-label="Mercado">
+              <PainelDeMercado c={c} titulo={titulo} lugar={lugar} achados={achados} aoEscolherProduto={(v) => mudar({ vendo: v, setores: [], todos: false })} vendas={dados.vendas} />
+            </section>
+          )}
+        </div>
+
+        <section className="busca-mapa" aria-label="Mapa" hidden={!ladoALado && vista !== "mapa"}>
           {mapaPronto ? (
             <Suspense fallback={<div className="mapa osso" />}>
-              <Mapa consulta={c} achados={achados} clientes={clientes} mudar={mudar} aoVerPonto={abrir} destaque={destaque} enquadrarEm={pedidoDeEnquadrar} />
+              <Mapa
+                consulta={c}
+                achados={achados}
+                clientes={clientes}
+                mudar={mudar}
+                aoVerPonto={abrir}
+                destaque={destaque}
+                enquadrarEm={pedidoDeEnquadrar}
+                aoVerLista={ladoALado ? undefined : () => verComo("lista")}
+              >
+                {ladoALado && !painelAberto && (
+                  <button type="button" className="botao botao-claro mostrar-painel" onClick={() => recolher(false)}>
+                    <Icone nome="lista" /> {achados ? `Ver ${empresas(achados.total)}` : "Mostrar painel"}
+                  </button>
+                )}
+              </Mapa>
             </Suspense>
           ) : (
             <div className="mapa osso" />
           )}
-          <p className="mapa-resumo">
-            <strong>{achados ? empresas(achados.total) : "Escolha no mapa ou nos campos"}</strong>
-            <button type="button" className="botao" onClick={() => verComo("lista")}>
-              Ver lista
-            </button>
-          </p>
-        </section>
-        <section className="busca-mercado" aria-label="Mercado">
-          <PainelDeMercado c={c} titulo={titulo} lugar={lugar} achados={achados} aoEscolherProduto={(v) => mudar({ vendo: v, setores: [], todos: false })} vendas={dados.vendas} />
         </section>
       </div>
 
-      <Filtros aberto={filtros && !comColuna} aoFechar={() => setFiltros(false)} {...props} />
+      <Filtros aberto={filtros && !ladoALado} aoFechar={fecharFiltros} {...props} />
       <Dialogo aberto={editar} titulo="Mudar a busca" aoFechar={() => setEditar(false)}>
         {campos}
         <button type="button" className="botao botao-grande" onClick={() => setEditar(false)}>
@@ -352,21 +433,83 @@ const RAPIDOS: Array<[nome: string, ligado: (c: Consulta) => boolean, novo: (lig
   ["Sem contato de contador", (c) => c.semContador, (x) => ({ semContador: x })],
 ];
 
-/** Sinais que se ligam com um toque e, ao lado, os outros filtros em uso, que saem com um toque. */
+/** Produtos de ramos bem diferentes, para quem chega sem saber por onde começar. */
+const SUGESTOES = new Set(["queijos", "carnes", "cafe", "limpeza", "construcao", "pet", "papelaria"]);
+
+/** Nada escolhido ainda: o estado inteiro não cabe numa lista. Qualquer toque daqui já faz a busca. */
+function Comeco({
+  lugar,
+  cidades,
+  vendas,
+  aoEscolherCidade,
+  aoEscolherProduto,
+}: {
+  lugar: string;
+  cidades: Opcao[];
+  vendas: Opcao[];
+  aoEscolherCidade: (v: string) => void;
+  aoEscolherProduto: (v: string) => void;
+}) {
+  return (
+    <div className="comeco">
+      <header>
+        <span className="estado-icone">
+          <Icone nome="mapa" tamanho={26} />
+        </span>
+        <h2>Por onde vamos começar?</h2>
+        <p>Diga o que você vende ou escolha uma cidade. Com um dos dois, a lista de empresas aparece aqui.</p>
+      </header>
+      {cidades.length > 0 && (
+        <section>
+          <h3>Cidades com mais empresas em {lugar}</h3>
+          <div className="fichas">
+            {cidades.map((o) => (
+              <button key={o.valor} type="button" onClick={() => aoEscolherCidade(o.valor)}>
+                {o.nome.replace(/, [A-Z]{2}$/, "")}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {vendas.length > 0 && (
+        <section>
+          <h3>O que você vende</h3>
+          <div className="fichas">
+            {vendas.map((o) => (
+              <button key={o.valor} type="button" onClick={() => aoEscolherProduto(o.valor)}>
+                {o.nome}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      <p className="apagado">Também dá para tocar em uma cidade no mapa.</p>
+    </div>
+  );
+}
+
+/** Filtros em uso que aparecem por extenso; o resto fica no "mais N", para não empurrar o mapa. */
+const MAX_EM_USO = 6;
+
+/** Sinais que se ligam com um toque e, embaixo, os outros filtros em uso, que saem com um toque. */
 function Atalhos({
   c,
   mudar,
   nomes,
   area,
   nFiltros,
-  aoAbrirFiltros,
+  rapidos,
+  botao,
+  aoVerTodos,
 }: {
   c: Consulta;
   mudar: (novo: Partial<Consulta>) => void;
   nomes: (chave: string) => string;
   area: string | null;
   nFiltros: number;
-  aoAbrirFiltros: (() => void) | null;
+  rapidos: boolean;
+  botao: ReactNode;
+  aoVerTodos: () => void;
 }) {
   const ligados: Array<[string, Partial<Consulta>]> = [
     ...c.sub.map((s): [string, Partial<Consulta>] => [nomes(s), { sub: c.sub.filter((x) => x !== s) }]),
@@ -374,34 +517,49 @@ function Atalhos({
     ...(c.contato && c.contato !== "celular" ? [[CONTATOS.find(([v]) => v === c.contato)![1], { contato: "" }] as [string, Partial<Consulta>]] : []),
     ...(c.idade && c.idade !== "1m" ? [[IDADES.find(([v]) => v === c.idade)![1], { idade: "" }] as [string, Partial<Consulta>]] : []),
     ...c.porte.map((x): [string, Partial<Consulta>] => [PORTES.find(([v]) => v === x)![1], { porte: c.porte.filter((y) => y !== x) }]),
-    ...SINAIS.filter(([k]) => (k === "reputacao" || k === "ei") && c[k]).map(([k, nome]): [string, Partial<Consulta>] => [k === "ei" ? "Com empresário individual" : nome, { [k]: false }]),
+    ...(c.simples ? [[REGIMES.find(([v]) => v === c.simples)![1], { simples: "" }] as [string, Partial<Consulta>]] : []),
+    ...(c.unidade ? [[UNIDADES.find(([v]) => v === c.unidade)![1], { unidade: "" }] as [string, Partial<Consulta>]] : []),
+    ...(c.faixaNota ? [["Pontuação " + FAIXAS_SCORE.find(([v]) => v === c.faixaNota)![1].toLowerCase(), { faixaNota: "" }] as [string, Partial<Consulta>]] : []),
+    ...(c.natureza === "todos" || c.natureza === "ei" ? [[NATUREZAS.find(([v]) => v === c.natureza)![1], { natureza: "", ei: false }] as [string, Partial<Consulta>]] : []),
+    ...SINAIS.filter(([k]) => (k === "reputacao" || (k === "ei" && !c.natureza)) && c[k]).map(([k, nome]): [string, Partial<Consulta>] => [k === "ei" ? "Com empresário individual" : nome, { [k]: false }]),
   ];
+  const aMais = ligados.length - MAX_EM_USO;
+  if (!rapidos && !ligados.length) return null;
   return (
     <div className="busca-atalhos">
-      <div className="fichas fichas-rolagem" role="group" aria-label="Atalhos de filtro">
-        {aoAbrirFiltros && (
-          <button type="button" className="abrir-filtros" aria-haspopup="dialog" onClick={aoAbrirFiltros}>
-            <Icone nome="filtro" tamanho={18} />
-            Filtros
-            {nFiltros > 0 && <b className="contador">{nFiltros}</b>}
-          </button>
-        )}
-        {RAPIDOS.map(([nome, ligado, novo]) => (
-          <button key={nome} type="button" aria-pressed={ligado(c)} onClick={() => mudar(novo(!ligado(c)))}>
-            {nome}
-          </button>
-        ))}
-      </div>
+      {rapidos && (
+        <div className="fichas fichas-rolagem" role="group" aria-label="Atalhos de filtro">
+          {botao}
+          {RAPIDOS.map(([nome, ligado, novo]) => (
+            <button key={nome} type="button" aria-pressed={ligado(c)} onClick={() => mudar(novo(!ligado(c)))}>
+              {nome}
+            </button>
+          ))}
+          {nFiltros > 0 && !ligados.length && <Limpar n={nFiltros} mudar={mudar} />}
+        </div>
+      )}
       {ligados.length > 0 && (
-        <div className="fichas" role="group" aria-label="Filtros em uso">
-          {ligados.map(([nome, novo]) => (
+        <div className="fichas fichas-rolagem em-uso" role="group" aria-label="Filtros em uso">
+          {ligados.slice(0, MAX_EM_USO).map(([nome, novo]) => (
             <FiltroAtivo key={nome} nome={nome} aoTirar={() => mudar(novo)} />
           ))}
+          {aMais > 0 && (
+            <button type="button" onClick={aoVerTodos}>
+              mais {aMais}
+            </button>
+          )}
+          {nFiltros > 0 && <Limpar n={nFiltros} mudar={mudar} />}
         </div>
       )}
     </div>
   );
 }
+
+const Limpar = ({ n, mudar }: { n: number; mudar: (novo: Partial<Consulta>) => void }) => (
+  <button type="button" className="limpar-filtros" onClick={() => mudar(SEM_FILTROS)}>
+    Limpar {plural(n, "filtro", "filtros")}
+  </button>
+);
 
 function Grande({ c, titulo, bytes, aoBaixar }: { c: Consulta; titulo: string; bytes: number; aoBaixar: (bytes: number) => void }) {
   const { dados: total } = useRecurso(`total:${c.uf}:${c.cidade}:${c.todos || c.setores.join(",")}:${c.vendo}:${c.sub}`, async () => {

@@ -76,7 +76,7 @@ export function ListaVirtual({
     const ul = lista.current!;
     const y = ul.getBoundingClientRect().top + k * px;
     // Mantém a linha entre o que fica preso no topo e a barra de baixo.
-    if (y < 160) window.scrollBy(0, y - 160);
+    if (y < 200) window.scrollBy(0, y - 200);
     else if (y + px > window.innerHeight - 160) window.scrollBy(0, y + px - window.innerHeight + 160);
     const el = alvo(k);
     if (el) el.focus({ preventScroll: true });
