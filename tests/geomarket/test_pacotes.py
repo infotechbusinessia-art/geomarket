@@ -218,3 +218,83 @@ def test_sinais_das_fichas_tem_um_bit_por_linha(pacote):
 def test_nome_de_bairro():
     assert pacotes.nome_bairro("JARDIM NOSSA SENHORA DA CONCEICAO II") == "Jardim Nossa Senhora da Conceição II"
     assert pacotes.nome_bairro("VILA  SAO JOSE") == "Vila São José"
+
+
+def _enriquecimento(base, destino):
+    """Enriquecimento de exemplo: uma empresa PJ e, se houver, um empresário individual (pn)."""
+    import pandas as pd
+
+    con = duckdb.connect()
+    v = con.execute(f"SELECT cnpj, pn FROM read_parquet('{base}/vendaveis.parquet') WHERE uf = 'SP' ORDER BY cnpj").fetchall()
+    pj = [c for c, pn in v if not pn]
+    pn = [c for c, p in v if p]
+    linhas = []
+    for c in pj[:2] + pn[:1]:
+        linhas.append({
+            "cnpj": c, "site": "https://restaurante-exemplo.com.br/", "sancao": False, "divida": False, "nota_faixa": 6,
+            "redes": True, "cardapio": True,
+            "extra": json.dumps({
+                "instagram": "https://instagram.com/exemplo", "cardapio_link": "https://restaurante-exemplo.com.br/cardapio",
+                "nota": 4.5, "avaliacoes": 120, "nota_fonte": "google", "nota_data": "2026-12-30",
+                "nota_url": "https://maps.google.com/exemplo", "reviews": [{"autor": "Fulano", "texto": "ótimo"}],
+                "review_texto": "muito bom", "avaliador_nome": "Beltrano",
+                "ficha": {"cardapio": {"tem": True, "url": "https://restaurante-exemplo.com.br/menu", "qtd": 3, "itens": []}},
+            }),
+        })
+    pd.DataFrame(linhas).to_parquet(destino, index=False)
+    return pj[:2], pn[:1]
+
+
+def _remontar(t, base, enriq, saida):
+    m = pacotes.Montagem(base, t / "geo", t / "ind", REF, saida, "2026-11", CHAVE, enriquecimento=enriq, memoria="1GB")
+    r = m.uf("SP")
+    m.br({"SP": r}, {})
+    return r
+
+
+def test_enriquecimento_no_pacote_url_so_no_reservado_e_2135_fora(pacote, tmp_path):
+    t, _, base = pacote
+    enriq = tmp_path / "enriq.parquet"
+    pj, pn = _enriquecimento(base, enriq)
+    saida = tmp_path / "saida"
+    _remontar(t, base, enriq, saida)
+    assert pacotes.urls_no_publico(saida) == {}
+    assert pacotes.verificar_publico(saida) == {}
+    priv = {v[0]: v for v in abrir_privado(saida)}
+    for c in pj:
+        assert priv[c][27] == "https://restaurante-exemplo.com.br/"
+        extra = json.loads(priv[c][28])
+        assert extra["ficha"]["cardapio"]["url"] == "https://restaurante-exemplo.com.br/menu"
+        assert (extra["nota"], extra["avaliacoes"], extra["nota_fonte"], extra["nota_data"]) == (4.5, 120, "google", "2026-12-30")
+        for proibido in ("reviews", "review_texto", "avaliador_nome"):
+            assert proibido not in extra
+        assert "Fulano" not in priv[c][28] and "Beltrano" not in priv[c][28]
+    for c in pn:
+        assert priv[c][27] == "" and "restaurante-exemplo" not in priv[c][28]
+    # As flags públicas continuam: bit 128 de b (site) e bit 16 de e (cardápio) para a PJ enriquecida.
+    pub = {v[0]: p for p, v in zip(abrir_linhas(saida), abrir_privado(saida))}
+    for c in pj:
+        assert pub[c]["b"] & 128 and True
+
+
+def test_url_no_pacote_publico_e_detectada(pacote, tmp_path):
+    t, _, base = pacote
+    saida = tmp_path / "saida"
+    _remontar(t, base, None, saida)
+    assert pacotes.urls_no_publico(saida) == {}
+    alvo = saida / "cidades.json"
+    alvo.write_text(alvo.read_text()[:-1] + ', "x": "https://vazou.exemplo.com.br"}')
+    assert "cidades.json" in pacotes.urls_no_publico(saida)
+    assert any("URL" in k for k in pacotes.verificar_publico(saida))
+    # Também dentro das linhas públicas comprimidas.
+    alvo.write_text(alvo.read_text().replace(', "x": "https://vazou.exemplo.com.br"', ""))
+    arq = sorted((saida / "l/SP").glob("*.bin"))[0]
+    bruto = arq.read_bytes()
+    arq.write_bytes(bruto + zlib.compress(b"https://vazou.exemplo.com.br"))
+    assert any(k.startswith("l/") for k in pacotes.urls_no_publico(saida))
+
+
+def test_limpar_avaliacoes_mantem_so_nota_quantidade_fonte_e_data():
+    e = {"nota": 4.2, "avaliacoes": 10, "nota_fonte": "google", "nota_em": 1, "reviews": [1], "comentarios": "x",
+         "autor": "y", "ficha": {"resumo": "ok", "avaliacoes_texto": ["a"]}}
+    assert pacotes.limpar_avaliacoes(e) == {"nota": 4.2, "avaliacoes": 10, "nota_fonte": "google", "nota_em": 1, "ficha": {"resumo": "ok"}}

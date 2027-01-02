@@ -204,7 +204,7 @@ class Montagem:
             try_strptime(v.inicio, '%Y%m%d') AS dt
           FROM read_parquet('{self.base}/vendaveis.parquet') v JOIN todos2 USING (cnpj) JOIN sub ON sub.cnae = v.cnae
           LEFT JOIN bl ON bl.mun = todos2.mun AND bl.bairro = todos2.bairro LEFT JOIN st ON st.setor = todos2.setor
-          LEFT JOIN ({extra}) x ON x.cnpj = v.cnpj WHERE v.uf = '{uf}';
+          LEFT JOIN ({extra}) x ON x.cnpj = v.cnpj AND NOT v.pn WHERE v.uf = '{uf}';
         CREATE OR REPLACE TEMP TABLE ld AS
           SELECT *, {SCORE} AS score, (row_number() OVER (ORDER BY mun, divisao, s, si NULLS LAST, cnpj) - 1)::INTEGER AS linha FROM ld0;
         """)  # fmt: skip
@@ -317,7 +317,7 @@ class Montagem:
                 if d or x[0]:
                     if x[0]:
                         d["subtipo"] = {"id": x[0], "c": x[1], "o": x[2]}
-                    texto = json.dumps(para_venda(d), ensure_ascii=False, separators=(",", ":"))
+                    texto = json.dumps(limpar_avaliacoes(para_venda(d)), ensure_ascii=False, separators=(",", ":"))
                     linhas.append(linha)
                     extras.append(prontos.setdefault(texto, texto))
         con.register("sx_novo", pa.table({"linha": pa.array(linhas, pa.int32()), "extra": pa.array(extras, pa.string())}))
@@ -471,11 +471,99 @@ class Montagem:
         _json(self.saida / "categorias.json", [{k: c[k] for k in ("id", "nome", "grupo", "palavras", "compradores", "concorrentes")} for c in self.categorias])
 
 
+# Da avaliação só ficam a nota, o número de avaliações, a fonte e a data. Texto de review, nome de quem avaliou e
+# qualquer outro campo de avaliação saem do registro vendido.
+_CHAVES_AVALIACAO = {"nota", "avaliacoes", "nota_ra", "nota_fonte", "nota_data", "nota_em"}
+_TEXTO_DE_AVALIACAO = re.compile(r"review|avalia|coment|depoiment|autor|usuario|reviewer|opini", re.I)
+
+
+def limpar_avaliacoes(extra: dict) -> dict:
+    """Tira do `extra` texto de review, nome de quem avaliou e campos de avaliação fora da lista permitida."""
+    if not isinstance(extra, dict):
+        return extra
+    saida = {}
+    for k, v in extra.items():
+        if _TEXTO_DE_AVALIACAO.search(str(k)) and k not in _CHAVES_AVALIACAO:
+            continue
+        if isinstance(v, dict):
+            v = limpar_avaliacoes(v)
+        elif isinstance(v, list):
+            v = [limpar_avaliacoes(i) if isinstance(i, dict) else i for i in v]
+        saida[k] = v
+    return saida
+
+
 def verificar_publico(saida: Path) -> dict[str, int]:
     """Procura nos arquivos públicos em texto qualquer coisa parecida com CNPJ, CPF, e-mail ou telefone."""
     ruim = re.compile(rb"\d{2}\.\d{3}\.\d{3}/|(?<!\d)\d{14}(?!\d)|(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}|[\w.]+@[\w.]+")
     achados = {}
     for p in list(saida.glob("*.json")) + list(saida.glob("uf/*.json")) + list(saida.glob("m/*.json")) + list(saida.glob("s/*/*.json")):
         if n := len(ruim.findall(p.read_bytes())):
+            achados[str(p.relative_to(saida))] = n
+    for nome, n in urls_no_publico(saida).items():
+        achados[f"{nome} (URL)"] = n
+    return achados
+
+
+_URL = re.compile(rb"https?://|www\.[a-z0-9-]+\.[a-z]", re.I)
+
+
+def _zlib_seguidos(bruto: bytes) -> bytes:
+    """Descomprime uma sequência de blocos zlib (formato dos arquivos de linhas públicas)."""
+    saida, pos = [], 0
+    while pos < len(bruto):
+        d = zlib.decompressobj()
+        saida.append(d.decompress(bruto[pos:]))
+        usado = len(bruto) - pos - len(d.unused_data)
+        if usado <= 0:
+            break
+        pos += usado
+    return b"".join(saida)
+
+
+def _pmtiles_abertos(bruto: bytes) -> list[bytes]:
+    """Diretórios e tiles de um PMTiles v3, descomprimidos quando estão em gzip."""
+    import struct
+
+    if len(bruto) < 127 or bruto[:7] != b"PMTiles":
+        return []
+    saida = []
+    for off_pos, len_pos, comp_pos in ((8, 16, 97), (24, 32, 97), (40, 48, 98), (56, 64, 98)):
+        off, tam = struct.unpack_from("<Q", bruto, off_pos)[0], struct.unpack_from("<Q", bruto, len_pos)[0]
+        parte = bruto[off : off + tam]
+        if bruto[comp_pos] == 2:
+            try:
+                parte = gzip.decompress(parte)
+            except (OSError, EOFError, zlib.error):
+                continue
+        saida.append(parte)
+    return saida
+
+
+def urls_no_publico(saida: Path) -> dict[str, int]:
+    """URL de site, cardápio ou rede social nunca pode estar num arquivo público: só nos registros cifrados (privado/).
+
+    Olha todo arquivo fora de `privado/`, descomprimindo zlib, gzip e os tiles do mapa (pmtiles).
+    """
+    achados: dict[str, int] = {}
+    for p in sorted(saida.rglob("*")):
+        if not p.is_file() or "privado" in p.relative_to(saida).parts:
+            continue
+        bruto = p.read_bytes()
+        versoes = [bruto]
+        if bruto[:2] == b"\x1f\x8b":
+            try:
+                versoes.append(gzip.decompress(bruto))
+            except (OSError, EOFError, zlib.error):
+                pass
+        elif p.suffix == ".bin" and p.parent.parent.name == "l":
+            try:
+                versoes.append(_zlib_seguidos(bruto))
+            except zlib.error:
+                pass
+        if p.suffix == ".pmtiles":
+            versoes += _pmtiles_abertos(bruto)
+        n = sum(len(_URL.findall(v)) for v in versoes)
+        if n:
             achados[str(p.relative_to(saida))] = n
     return achados

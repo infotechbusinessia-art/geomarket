@@ -12,7 +12,9 @@ Travas (condições do revisor técnico):
   - SP nunca entra inteiro numa execução: cada execução leva no máximo metade do diff de SP (e no máximo 10.000);
   - natureza 2135 (pn) nunca entra com nível 1 a 3;
   - cada lote começa registrando a contagem de linhas em admin_auditoria, antes de qualquer dado;
-  - exige validação manual registrada, das regras atuais, com no mínimo 50 casos e até 2% de erros claros.
+  - exige validação manual registrada, das regras atuais, com no mínimo 50 casos e até 2% de erros claros;
+  - a validação é por UF: `validacao_cnefe.json` guarda um resultado por UF em `ufs`, e cada UF só entra com a
+    própria amostra. A amostra do AC não vale para SP nem para nenhuma outra UF.
 """
 
 from __future__ import annotations
@@ -74,17 +76,47 @@ def limite_da_execucao(uf: str, total_diff: int) -> int:
     return lim
 
 
-def conferir_validacao(arquivo: Path | None = None) -> dict:
-    """Recusa a importação sem uma validação manual aprovada das regras atuais."""
-    arquivo = Path(arquivo) if arquivo is not None else Path(VALIDACAO)
-    try:
-        v = json.loads(arquivo.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise ImportacaoRecusada("Sem registro de validação manual legível; importação recusada.") from None
+def _registro_da_uf(v: object, uf: str) -> dict:
+    """Pega no arquivo só a validação da UF pedida. O formato antigo (um registro solto) só vale para a UF escrita nele."""
     if not isinstance(v, dict):
         raise ImportacaoRecusada("Registro de validação inválido; importação recusada.")
+    if "ufs" in v:
+        if not isinstance(v["ufs"], dict):
+            raise ImportacaoRecusada("Registro de validação por UF inválido; importação recusada.")
+        r = v["ufs"].get(uf)
+        if r is None:
+            raise ImportacaoRecusada(f"{uf} ainda não tem amostra manual própria de validação; importação de {uf} recusada.")
+        if not isinstance(r, dict):
+            raise ImportacaoRecusada(f"Registro de validação de {uf} inválido; importação recusada.")
+        if "uf" in r and r.get("uf") != uf:
+            raise ImportacaoRecusada(
+                f"A validação guardada em {uf} é de {r.get('uf')}, não de {uf}; cada UF precisa da própria amostra. "
+                f"Importação de {uf} recusada."
+            )
+        return r
+    else:
+        r = v
+    if r.get("uf") != uf:
+        raise ImportacaoRecusada(
+            f"A validação registrada é de {r.get('uf') or 'UF não informada'}, não de {uf}; "
+            f"cada UF precisa da própria amostra. Importação de {uf} recusada."
+        )
+    return r
+
+
+def conferir_validacao(arquivo: Path | None = None, uf: str = "") -> dict:
+    """Recusa a importação da UF sem uma validação manual aprovada, da própria UF, das regras atuais."""
+    uf = str(uf or "").upper()
+    if not re.fullmatch(r"[A-Z]{2}", uf) or uf not in fontes.UFS:
+        raise ImportacaoRecusada("UF inválida para conferir a validação.")
+    arquivo = Path(arquivo) if arquivo is not None else Path(VALIDACAO)
+    try:
+        bruto = json.loads(arquivo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ImportacaoRecusada("Sem registro de validação manual legível; importação recusada.") from None
+    v = _registro_da_uf(bruto, uf)
     if v.get("regras") != geo.FUZZY_VERSION or v.get("assinatura") != geo.assinatura_fuzzy():
-        raise ImportacaoRecusada("A validação registrada não corresponde às regras atuais; faça uma nova amostra.")
+        raise ImportacaoRecusada(f"A validação registrada de {uf} não corresponde às regras atuais; faça uma nova amostra.")
     if v.get("manual") is not True or v.get("tipo") != "grafia_aproximada":
         raise ImportacaoRecusada("A validação precisa ser uma conferência manual de casamentos por grafia aproximada.")
     campos = ("amostra", "erros_claros", "duvidosos")
@@ -92,9 +124,9 @@ def conferir_validacao(arquivo: Path | None = None) -> dict:
         raise ImportacaoRecusada("Contagens inválidas no registro de validação.")
     n, erros, duvidas = (v[k] for k in campos)
     if n < AMOSTRA_MINIMA or erros + duvidas > n:
-        raise ImportacaoRecusada(f"A validação precisa de uma amostra consistente de pelo menos {AMOSTRA_MINIMA} casos.")
+        raise ImportacaoRecusada(f"A validação de {uf} precisa de uma amostra consistente de pelo menos {AMOSTRA_MINIMA} casos.")
     if erros * 100 > MAX_ERRO_PCT * n:
-        raise ImportacaoRecusada(f"Erro claro de {erros}/{n} ({erros / n:.1%}); o máximo para importar é {MAX_ERRO_PCT}%.")
+        raise ImportacaoRecusada(f"Erro claro de {erros}/{n} ({erros / n:.1%}) em {uf}; o máximo para importar é {MAX_ERRO_PCT}%.")
     return v
 
 
@@ -145,7 +177,7 @@ def sql_do_lote(
     validacao: Path | None = None,
 ) -> str:
     uf = uf.upper()
-    validado = conferir_validacao(validacao)
+    validado = conferir_validacao(validacao, uf)
     conferir_execucao(uf, len(lote), total_diff, agora=agora, escritas_hoje=escritas_hoje)
     conferir_execucao(uf, len(lote), total_diff, agora=agora, escritas_hoje=escritas_hoje + 1)
     if len(lote) > LOTE_SQL:
@@ -199,7 +231,7 @@ def planejar(
     validacao: Path | None = None,
 ) -> dict:
     """Monta o diff e grava os lotes SQL de UMA execução. Levanta ImportacaoRecusada se alguma trava falhar."""
-    conferir_validacao(validacao)
+    conferir_validacao(validacao, uf)
     agora = agora or datetime.now(FUSO)
     for nome, df in (("antes", antes), ("depois", depois)):
         if df["cnpj"].astype(str).duplicated().any():

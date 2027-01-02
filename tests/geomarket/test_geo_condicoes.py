@@ -1,5 +1,6 @@
 """Condições do revisor para integrar o CNEFE: 2135 no máximo bairro, grafia aproximada e plano de diff para o D1."""
 
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -112,11 +113,18 @@ def test_sp_nunca_inteiro_numa_execucao(tmp_path):
     n = 30_000
     antes = _geo([(str(i).zfill(14), 3, -23.5, -46.6) for i in range(n)])
     depois = _geo([(str(i).zfill(14), 2, -23.5, -46.6) for i in range(n)])
-    r = imp.planejar(antes, depois, "SP", tmp_path / "sp", agora=NOITE, max_linhas=10**9)
+    # SP só entra com amostra própria aprovada; a do AC não vale para SP.
+    with pytest.raises(imp.ImportacaoRecusada):
+        imp.planejar(antes, depois, "SP", tmp_path / "sp0", agora=NOITE)
+    v = json.loads(imp.VALIDACAO.read_text(encoding="utf-8"))
+    v["ufs"]["SP"] = {**v["ufs"]["AC"], "uf": "SP"}
+    val = tmp_path / "validacao-sp.json"
+    val.write_text(json.dumps(v), encoding="utf-8")
+    r = imp.planejar(antes, depois, "SP", tmp_path / "sp", agora=NOITE, max_linhas=10**9, validacao=val)
     assert r["nesta_execucao"] == 10_000 and r["restam"] == 20_000
     antes = antes.head(100)
     depois = depois.head(100)
-    r = imp.planejar(antes, depois, "SP", tmp_path / "sp2", agora=NOITE)
+    r = imp.planejar(antes, depois, "SP", tmp_path / "sp2", agora=NOITE, validacao=val)
     assert r["nesta_execucao"] == 50
     with pytest.raises(imp.ImportacaoRecusada):
         imp.conferir_execucao("SP", 100, 100, agora=NOITE)

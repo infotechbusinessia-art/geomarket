@@ -159,6 +159,11 @@ def _dados(n=3):
     return antes, depois
 
 
+def _por_uf(v, uf="AC"):
+    """Guarda o registro no formato por UF, como no repositório."""
+    return {"formato": "por_uf", "ufs": {uf: v}}
+
+
 def _arquivo(tmp_path, conteudo):
     p = tmp_path / "validacao.json"
     p.write_text(conteudo if isinstance(conteudo, str) else json.dumps(conteudo))
@@ -166,14 +171,14 @@ def _arquivo(tmp_path, conteudo):
 
 
 def test_validacao_registrada_no_repositorio_libera_importacao():
-    v = imp.conferir_validacao()
+    v = imp.conferir_validacao(uf="AC")
     assert v["amostra"] >= 50
     assert v["erros_claros"] / v["amostra"] <= 0.02
 
 
 def test_validacao_no_limite_de_2_por_cento_aceita(tmp_path):
     antes, depois = _dados()
-    p = _arquivo(tmp_path, _registro(erros_claros=1))
+    p = _arquivo(tmp_path, _por_uf(_registro(erros_claros=1)))
     r = imp.planejar(antes, depois, "AC", tmp_path / "p", agora=NOITE, validacao=p)
     assert r["nesta_execucao"] == 2
 
@@ -197,7 +202,7 @@ def test_validacao_no_limite_de_2_por_cento_aceita(tmp_path):
 )
 def test_validacao_reprovada_ou_invalida_recusa(tmp_path, mudancas):
     antes, depois = _dados()
-    p = _arquivo(tmp_path, _registro(**mudancas))
+    p = _arquivo(tmp_path, _por_uf(_registro(**mudancas)))
     saida = tmp_path / "p"
     with pytest.raises(imp.ImportacaoRecusada):
         imp.planejar(antes, depois, "AC", saida, agora=NOITE, validacao=p)
@@ -301,3 +306,62 @@ def test_limite_maximo_nao_pode_ser_aumentado_e_cnpj_repetido_recusa(tmp_path):
     assert imp.planejar(antes.head(3), depois.head(3), "AC", tmp_path / "ok", agora=inicio)["nesta_execucao"] == 2
     assert imp.planejar(antes.head(3), depois.head(3), "AC", tmp_path / "ok2",
                         agora=inicio + timedelta(hours=2, minutes=59))["nesta_execucao"] == 2
+
+
+def _planejar(uf, validacao, tmp_path, nome="p"):
+    antes, depois = _dados()
+    return imp.planejar(antes, depois, uf, tmp_path / nome, agora=NOITE, validacao=validacao)
+
+
+def test_validacao_do_repositorio_e_por_uf_e_so_o_ac_esta_validado():
+    bruto = json.loads(imp.VALIDACAO.read_text(encoding="utf-8"))
+    assert set(bruto["ufs"]) == {"AC"}
+    ac = bruto["ufs"]["AC"]
+    assert (ac["uf"], ac["amostra"], ac["erros_claros"], ac["duvidosos"]) == ("AC", 50, 0, 1)
+    assert imp.conferir_validacao(uf="ac")["amostra"] == 50
+
+
+@pytest.mark.parametrize("uf", ["SP", "RJ", "MG", "BA", "TO"])
+def test_uf_sem_amostra_propria_fica_bloqueada_mesmo_com_ac_aprovado(tmp_path, uf):
+    with pytest.raises(imp.ImportacaoRecusada, match="amostra manual própria"):
+        _planejar(uf, None, tmp_path)
+    assert not (tmp_path / "p").exists()
+    antes, depois = _dados()
+    with pytest.raises(imp.ImportacaoRecusada):
+        imp.sql_do_lote(uf, imp.diff_geo(antes, depois), total_diff=2, parte=1, partes=1, agora=NOITE)
+
+
+def test_amostra_do_ac_nao_vale_para_outra_uf_mesmo_copiada(tmp_path):
+    ac = json.loads(imp.VALIDACAO.read_text(encoding="utf-8"))["ufs"]["AC"]
+    # Registro do AC guardado sob a chave SP, ou solto no formato antigo.
+    for conteudo in ({"ufs": {"SP": ac}}, ac, {"ufs": {"AC": ac}}):
+        p = _arquivo(tmp_path, conteudo)
+        with pytest.raises(imp.ImportacaoRecusada):
+            _planejar("SP", p, tmp_path)
+        assert not (tmp_path / "p").exists()
+
+
+def test_cada_uf_usa_a_propria_amostra(tmp_path):
+    sp = _registro(uf="SP")
+    p = _arquivo(tmp_path, {"formato": "por_uf", "ufs": {"AC": _registro(), "SP": sp}})
+    assert _planejar("SP", p, tmp_path)["nesta_execucao"] == 1  # SP nunca entra inteiro numa execução
+    assert _planejar("AC", p, tmp_path, "q")["nesta_execucao"] == 2
+    with pytest.raises(imp.ImportacaoRecusada):
+        _planejar("RJ", p, tmp_path, "r")
+
+
+@pytest.mark.parametrize("mudancas", [{"amostra": 49}, {"erros_claros": 2}, {"manual": False}, {"assinatura": "antiga"}])
+def test_amostra_propria_reprovada_bloqueia_a_uf(tmp_path, mudancas):
+    p = _arquivo(tmp_path, {"ufs": {"AC": _registro(), "SP": _registro(uf="SP", **mudancas)}})
+    with pytest.raises(imp.ImportacaoRecusada):
+        _planejar("SP", p, tmp_path)
+    assert _planejar("AC", p, tmp_path, "q")["nesta_execucao"] == 2
+
+
+def test_registro_antigo_solto_sem_uf_nao_libera_nenhuma_uf(tmp_path):
+    v = _registro()
+    v.pop("uf", None)
+    p = _arquivo(tmp_path, v)
+    for uf in ("AC", "SP"):
+        with pytest.raises(imp.ImportacaoRecusada):
+            _planejar(uf, p, tmp_path, uf)
