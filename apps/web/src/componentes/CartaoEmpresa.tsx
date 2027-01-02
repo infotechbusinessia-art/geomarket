@@ -4,7 +4,11 @@ import { Icone, type NomeIcone } from "./Icone";
 import { Pontuacao, PrecisaoGeo } from "./ui";
 
 /** O que o arquivo público, anônimo, diz de uma empresa. Também aparece no perfil. */
-export function sinaisDe(s: Segmento, i: number): Array<{ icone: NomeIcone; nome: string; tom: "certo" | "atencao" }> {
+export function sinaisDe(
+  s: Segmento,
+  i: number,
+  robo?: { site?: boolean; cardapio?: boolean } | null,
+): Array<{ icone: NomeIcone; nome: string; tom: "certo" | "atencao" }> {
   const b = s.b[i]!;
   const e = s.e[i]!;
   const sinais: Array<{ icone: NomeIcone; nome: string; tom: "certo" | "atencao" }> = [];
@@ -13,8 +17,9 @@ export function sinaisDe(s: Segmento, i: number): Array<{ icone: NomeIcone; nome
   if (b & B.celular) por(1, "celular", contador === "certo" ? "Celular" : "Celular pode ser do contador", contador);
   else por(b & B.telefone, "telefone", contador === "certo" ? "Telefone" : "Telefone pode ser do contador", contador);
   por(b & B.email, "email", b & B.emailContador ? "E-mail pode ser do contador" : "E-mail", b & B.emailContador ? "atencao" : "certo");
-  por(b & B.site, "site", "Site no ar");
-  por(e & E.cardapio, "cardapio", "Cardápio");
+  // O pacote publicado só recebe o enriquecimento na carga mensal; até lá vale o que o robô mandou ao D1 (prévia).
+  por((b & B.site) || (robo?.site ? 1 : 0), "site", "Site no ar");
+  por((e & E.cardapio) || (robo?.cardapio ? 1 : 0), "cardapio", "Cardápio");
   const faixaNota = e & E.nota;
   const ROTULO_NOTA = ["", "Nota ≤ 2,5", "Nota 2,5–3,4", "Nota 3,5–3,9", "Nota 4,0–4,4", "Nota 4,5+"];
   por(faixaNota, "estrela", ROTULO_NOTA[faixaNota] ?? "Nota de clientes");
@@ -40,6 +45,7 @@ export const CartaoEmpresa = memo(function CartaoEmpresa({
   aoEscolher,
   aoAbrir,
   aoApontar,
+  previa,
 }: {
   k: number;
   seg: Segmento;
@@ -55,9 +61,10 @@ export const CartaoEmpresa = memo(function CartaoEmpresa({
   aoEscolher: (linha: number) => void;
   aoAbrir: (linha: number, mun: Segmento) => void;
   aoApontar: (k: number | null) => void;
+  previa?: { site?: boolean; cardapio?: boolean } | null;
 }) {
   const linha = seg.linha + i;
-  const sinais = sinaisDe(seg, i);
+  const sinais = sinaisDe(seg, i, previa);
   const pn = Boolean(seg.a[i]! & A.pessoaNatural);
   return (
     <li

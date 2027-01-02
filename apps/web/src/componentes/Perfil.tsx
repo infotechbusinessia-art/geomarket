@@ -1,4 +1,4 @@
-import { A, compactar, LEVEL_CREDITS, nomeDoSetor, NENHUM, type Celula, type Nivel } from "@infotech/core";
+import { A, E, compactar, LEVEL_CREDITS, nomeDoSetor, NENHUM, type Celula, type Nivel } from "@infotech/core";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAcompanhamento } from "../lib/acompanhamento";
@@ -96,7 +96,7 @@ export function Perfil({ quem }: { quem: Quem }) {
 
   return (
     <article className="perfil">
-      {comprada ? <Comprada {...comum} nota={nota} /> : <Fechada {...comum} nota={nota} ab={seg.ab[i]!} porte={seg.a[i]! & A.porte} nivelGeo={nivelGeo} notaFaixa={notaFaixa} />}
+      {comprada ? <Comprada {...comum} nota={nota} /> : <Fechada {...comum} nota={nota} ab={seg.ab[i]!} porte={seg.a[i]! & A.porte} nivelGeo={nivelGeo} notaFaixa={notaFaixa} temSite={Boolean(seg.b[i]! & SITE)} temCardapio={Boolean(seg.e[i]! & E.cardapio)} />}
 
       <section aria-labelledby="perfil-nota">
         <h3 id="perfil-nota">
@@ -161,7 +161,7 @@ export function Perfil({ quem }: { quem: Quem }) {
 
 type Comum = { quem: Quem; titulo: string; atividade: string; lugar: string; nota: number };
 
-function Fechada({ quem: { uf, linha }, titulo, atividade, lugar, nota, ab, porte, nivelGeo, notaFaixa }: Comum & { ab: number; porte: number; nivelGeo: number; notaFaixa: number }) {
+function Fechada({ quem: { uf, linha }, titulo, atividade, lugar, nota, ab, porte, nivelGeo, notaFaixa, temSite, temCardapio }: Comum & { ab: number; porte: number; nivelGeo: number; notaFaixa: number; temSite: boolean; temCardapio: boolean }) {
   const caminho = `/api/previa?${new URLSearchParams({ uf, l: compactar([linha]) })}`;
   const { dados, erro } = useRecurso(caminho, () => api<{ empresas: Previa[] }>(caminho));
   const previa = dados?.empresas[0];
@@ -190,6 +190,8 @@ function Fechada({ quem: { uf, linha }, titulo, atividade, lugar, nota, ab, port
           {previa?.simples && <Etiqueta tom="neutro">Simples Nacional</Etiqueta>}
           {previa?.unidades && previa.unidades > 1 && <Etiqueta tom="azul">{previa.unidades} unidades</Etiqueta>}
           {faixaCapital(previa?.capital) && <Etiqueta tom="neutro">Capital: {faixaCapital(previa?.capital)}</Etiqueta>}
+          {(temSite || previa?.site) && <Etiqueta tom="certo">Site no ar</Etiqueta>}
+          {(temCardapio || previa?.cardapio) && <Etiqueta tom="certo">Cardápio</Etiqueta>}
           {previa?.sinais?.whatsapp && <Etiqueta tom="certo">WhatsApp no site</Etiqueta>}
           {previa?.sinais?.delivery?.map((d) => <Etiqueta key={d} tom="azul">Delivery: {d}</Etiqueta>)}
           {previa?.sinais?.tech?.slice(0, 3).map((t) => <Etiqueta key={t} tom="neutro">{t}</Etiqueta>)}
@@ -214,6 +216,12 @@ const PROMESSA: Record<Nivel, string> = {
 function Niveis({ quem: { uf, linha }, titulo, temSite, temVertical, sinais }: { quem: Quem; titulo: string; temSite: boolean; temVertical: boolean; sinais: string[] }) {
   const lotes = carrinho.usar();
   const no = linhasNoCarrinho(lotes, uf).has(linha);
+  // Site e cardápio achados pelos robôs depois da montagem da base chegam pela prévia (D1).
+  const caminho = `/api/previa?${new URLSearchParams({ uf, l: compactar([linha]) })}`;
+  const { dados: previaNiveis } = useRecurso(caminho, () => api<{ empresas: Previa[] }>(caminho));
+  const doRobo = previaNiveis?.empresas[0];
+  temSite = temSite || Boolean(doRobo?.site);
+  temVertical = temVertical || Boolean(doRobo?.cardapio);
   const tem: Record<Nivel, boolean> = { essencial: true, completo: temSite, vertical: temVertical };
   const contatos = sinais.filter((s) => /Telefone|Celular|E-mail/.test(s));
   return (

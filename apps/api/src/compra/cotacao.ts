@@ -1,6 +1,7 @@
 import { deBase64, descompactar, LEVEL_CREDITS, MAX_EMPRESAS_POR_COMPRA, type Nivel } from "@infotech/core";
 import { ErroDeUso, type Env } from "../ambiente.js";
-import { conferirLinhas, etiquetasDe, sinaisDe } from "../dados/pacote.js";
+import { atual, conferirLinhas, etiquetasDe, sinaisDe } from "../dados/pacote.js";
+import { enriquecidosPorLinha, temCardapioD1, temNotaD1, temSiteD1 } from "../enriquecimento/d1.js";
 import type { BancoMedido } from "../db/medido.js";
 import { retirados } from "./optout.js";
 
@@ -81,13 +82,16 @@ export async function cotar(env: Env, db: BancoMedido, conta: string | null, ite
     const querMais = [...pedidas.values()].some(Boolean);
     const etiquetas = await etiquetasDe(env, uf, linhas);
     const sinais = querMais ? await sinaisDe(env, uf) : null;
+    // O que os robôs acharam depois da última montagem da base está no D1, não nos bits do pacote.
+    const doRobo = querMais ? await enriquecidosPorLinha(db, (await atual(env)).versao, uf, linhas) : new Map();
     linhas.forEach((linha, i) => {
       const etiqueta = etiquetas[i]!;
       if (fora.has(etiqueta)) return void r.retiradas++;
       let nivel = pedidas.get(linha)!;
+      const robo = doRobo.get(linha);
       // Só cobra o nível maior quando os dados dele existem.
-      if (nivel === 2 && !sinais!.vertical(linha)) nivel = 1;
-      if (nivel === 1 && !sinais!.completo(linha)) nivel = 0;
+      if (nivel === 2 && !sinais!.vertical(linha) && !temCardapioD1(robo) && !temNotaD1(robo)) nivel = 1;
+      if (nivel === 1 && !sinais!.completo(linha) && !temSiteD1(robo)) nivel = 0;
       const tenho = minhas.get(etiqueta);
       if (tenho !== undefined && tenho >= nivel) return void r.jaCompradas++;
       const custo = PRECO[nivel]! - (tenho === undefined ? 0 : PRECO[tenho]!);

@@ -118,17 +118,23 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
   // Busca nota/avaliações e precisão geo atualizadas no D1 (até 5 CNPJs, consulta por PK).
   const repMap = new Map<string, { nota: number; avaliacoes: number | null; fonte: string; url: string | null }>();
   const geoMap = new Map<string, { nivel: number; precisao: string; fonte: string }>();
+  // Site e cardápio achados pelos robôs ficam no D1; o pacote publicado só recebe isso na carga mensal.
+  const siteMap = new Map<string, { site: boolean; cardapio: boolean }>();
   if (cnpjs.length > 0) {
     const ph = cnpjs.map(() => "?").join(",");
     try {
       const [enr, fD, geo] = await Promise.all([
-        db.prepare(`SELECT cnpj, nota, avaliacoes FROM enriquecimento WHERE cnpj IN (${ph}) AND nota IS NOT NULL`).bind(...cnpjs).all<{ cnpj: string; nota: number; avaliacoes: number | null }>(),
+        db.prepare(`SELECT cnpj, nota, avaliacoes, site, cardapio_url, cardapio_itens FROM enriquecimento WHERE cnpj IN (${ph})`).bind(...cnpjs).all<{ cnpj: string; nota: number | null; avaliacoes: number | null; site: string | null; cardapio_url: string | null; cardapio_itens: number }>(),
         db.prepare(`SELECT cnpj, fonte, fonte_url FROM enriquecimento_frente WHERE cnpj IN (${ph}) AND frente = 'D'`).bind(...cnpjs).all<{ cnpj: string; fonte: string; fonte_url: string | null }>(),
         db.prepare(`SELECT cnpj, nivel, precisao, fonte FROM geo_enriquecimento WHERE cnpj IN (${ph})`).bind(...cnpjs).all<{ cnpj: string; nivel: number; precisao: string; fonte: string }>(),
       ]);
       const fonteD = new Map(fD.results.map((x) => [x.cnpj, { fonte: x.fonte, url: x.fonte_url }]));
       for (const r of enr.results) {
-        if (r.nota >= 1 && r.nota <= 5) {
+        siteMap.set(r.cnpj, {
+          site: typeof r.site === "string" && /^https?:\/\//i.test(r.site),
+          cardapio: (typeof r.cardapio_url === "string" && r.cardapio_url !== "") || r.cardapio_itens > 0,
+        });
+        if (r.nota !== null && r.nota >= 1 && r.nota <= 5) {
           const fd = fonteD.get(r.cnpj);
           repMap.set(r.cnpj, {
             nota: Number(r.nota.toFixed(1)),
@@ -194,6 +200,9 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
         unidades: r.unidades || 1,
         simples: Boolean(r.simples),
         sinais: sinaisDeExtra(ex),
+        // Só que existe: o endereço do site é entregue na compra.
+        site: !r.pn && Boolean(siteMap.get(r.cnpj)?.site),
+        cardapio: !r.pn && Boolean(siteMap.get(r.cnpj)?.cardapio),
       };
     }),
   };

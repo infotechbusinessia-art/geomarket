@@ -10,6 +10,8 @@ import {
 import type { Env } from "../ambiente.js";
 import { brasil, lerJson } from "../dados/pacote.js";
 import { chaveDosDados, lerRegistros, type Registro } from "../dados/registros.js";
+import { enriquecidosPorLinha, type EnriquecidoD1 } from "../enriquecimento/d1.js";
+import type { BancoMedido } from "../db/medido.js";
 
 /** Blocos cifrados por resposta: cabe no tempo de CPU do plano grátis. O navegador junta as partes. */
 const BLOCOS_POR_PARTE = 12;
@@ -182,6 +184,7 @@ export async function entregarParte(
   p: { versao: string; itens_json: string; niveis: string; etiquetas: string },
   numero: number,
   fora: ReadonlySet<number>,
+  db?: BancoMedido,
 ): Promise<{ partes: number; colunas: string[]; empresas: Celula[][]; etiquetas: number[] } | null> {
   const niveis = deBase64(p.niveis);
   const marcas = new DataView(deBase64(p.etiquetas).buffer);
@@ -198,9 +201,25 @@ export async function entregarParte(
   const etiquetas: number[] = [];
   for (const f of parte) {
     const registros = await lerRegistros(env, p.versao, f.uf, f.linhas);
+    // Site, cardápio e nota achados pelos robôs depois da montagem da base: vêm do D1 quando o pacote não os tem.
+    const doRobo = db ? await enriquecidosPorLinha(db, p.versao, f.uf, f.linhas) : new Map<number, EnriquecidoD1>();
     registros.forEach((r, i) => {
       if (fora.has(etiqueta(r.cnpj))) return;
-      const extra = r.extra ? (JSON.parse(r.extra) as Extra) : {};
+      let extra = r.extra ? (JSON.parse(r.extra) as Extra) : {};
+      const robo = r.pn ? undefined : doRobo.get(f.linhas[i]!);
+      if (robo) {
+        if (!r.site && robo.site) r.site = robo.site;
+        extra = { ...extra };
+        const ficha = { ...((extra as Record<string, unknown>).ficha as Record<string, unknown> | undefined) };
+        if (robo.cardapio_url && !(ficha.cardapio as { url?: string } | undefined)?.url) {
+          ficha.cardapio = { ...((ficha.cardapio as object) ?? {}), url: robo.cardapio_url };
+        }
+        (extra as Record<string, unknown>).ficha = ficha;
+        if ((extra as Record<string, unknown>).nota == null && robo.nota != null) {
+          (extra as Record<string, unknown>).nota = robo.nota;
+          if (robo.avaliacoes != null) (extra as Record<string, unknown>).avaliacoes = robo.avaliacoes;
+        }
+      }
       etiquetas.push(marcas.getUint32((f.inicio + i) * 4, true));
       empresas.push(colunas.map(([, n, valor]) => (n <= f.niveis[i]! ? valor(r, extra, ctx) : null)));
     });

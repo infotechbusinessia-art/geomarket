@@ -17,6 +17,49 @@ export type DadosDaCarga = {
   ufs: Record<string, { mei: number; segundos: number; div: Record<string, number[]> }>;
 };
 
+/**
+ * Os robôs avisam o andamento por frente (A–D e G, a geocodificação), nunca por fonte. O painel "Fontes"
+ * procurava linhas `fonte:*` que ninguém grava e mostrava "Nunca rodou" para tudo. Aqui a situação de cada
+ * fonte sai das frentes que a usam. Uma linha `fonte:*`, se um dia existir, continua valendo.
+ */
+const FRENTE_DA_FONTE: Record<string, { frentes: string[]; nome: string; desligada?: string }> = {
+  osm: { frentes: ["G"], nome: "Nominatim (OpenStreetMap), robô de geocodificação" },
+  sites: { frentes: ["B", "C"], nome: "sites das empresas, frentes B e C" },
+  google_maps: { frentes: [], nome: "", desligada: "coleta do Google Maps desligada" },
+  reclame_aqui: { frentes: [], nome: "", desligada: "coleta do Reclame Aqui desligada" },
+  instagram: { frentes: ["B", "C"], nome: "Instagram achado nos sites das empresas, frentes B e C" },
+  consumidor_gov: { frentes: [], nome: "", desligada: "sem robô que leia o consumidor.gov.br" },
+};
+
+export function situacaoDaFonte(fonte: string, robos: Robo[]) {
+  const propria = robos.find((r) => r.frente === `fonte:${fonte}`);
+  if (propria) {
+    const { estado, ultimo_sucesso, bloqueios, detalhe } = propria;
+    return { estado, ultimo_sucesso, bloqueios, detalhe };
+  }
+  const mapa = FRENTE_DA_FONTE[fonte];
+  const linhas = mapa ? robos.filter((r) => mapa.frentes.includes(r.frente)) : [];
+  if (!mapa || !linhas.length) {
+    if (mapa?.desligada) return { estado: "desligada", ultimo_sucesso: null, bloqueios: 0, detalhe: mapa.desligada };
+    return { estado: "nunca_rodou", ultimo_sucesso: null, bloqueios: 0, detalhe: "" };
+  }
+  const ultima = linhas.reduce((a, b) => (b.atualizado_em > a.atualizado_em ? b : a));
+  const sucessos = linhas.map((r) => r.ultimo_sucesso ?? 0).filter(Boolean);
+  const feitas = linhas.filter((r) => r.estado !== "rodando");
+  const estado = linhas.some((r) => r.estado === "rodando")
+    ? "rodando"
+    : feitas.length && feitas.every((r) => r.estado === "erro")
+      ? "erro"
+      : ultima.estado;
+  const erros = linhas.filter((r) => r.estado === "erro").length;
+  return {
+    estado,
+    ultimo_sucesso: sucessos.length ? Math.max(...sucessos) : null,
+    bloqueios: linhas.reduce((s, r) => s + (r.bloqueios || 0), 0),
+    detalhe: `${mapa.nome}; ${linhas.length} avisos por estado${erros ? `, ${erros} com erro` : ""}`,
+  };
+}
+
 export type FiltrosPainel = { dias: number; setor: string | null; uf: string | null };
 type Dia = { dia: string; contas: number; compras: number; empresas: number; creditos: number; buscas: number };
 export type Robo = {
@@ -159,16 +202,9 @@ export async function montarPainel(
     historico: dados?.historico ?? [],
     robos,
     fontes: FONTES.map((fonte) => ({
+      ...situacaoDaFonte(fonte, robos),
       fonte,
       ligado: controles[`fonte:${fonte}`] !== "0",
-      ...(({ estado, ultimo_sucesso, bloqueios, detalhe }) => ({ estado, ultimo_sucesso, bloqueios, detalhe }))(
-        robos.find((r) => r.frente === `fonte:${fonte}`) ?? {
-          estado: "nunca_rodou",
-          ultimo_sucesso: null,
-          bloqueios: 0,
-          detalhe: "",
-        },
-      ),
     })),
     controles,
     optout: {

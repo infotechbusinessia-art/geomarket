@@ -620,6 +620,7 @@ function Resultados({
                   aoEscolher={alternar}
                   aoAbrir={abrir}
                   aoApontar={apontar}
+                  previa={parciais.get(linha)}
                 />
               );
             }}

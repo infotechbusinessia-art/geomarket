@@ -490,7 +490,7 @@ function Robos({ p, exportar, aoMudar }: SecaoComControle) {
         colunas={["Fonte", "Situação", "Último sucesso", "Bloqueios", ""]}
         linhas={p.fontes.map((f) => [
           FONTES[f.fonte] ?? f.fonte,
-          f.ligado ? (ESTADOS[f.estado] ?? f.estado) : "Pausada por você",
+          f.ligado ? (f.detalhe ? `${ESTADOS[f.estado] ?? f.estado}: ${f.detalhe}` : (ESTADOS[f.estado] ?? f.estado)) : "Pausada por você",
           f.ultimo_sucesso ? dataHora(f.ultimo_sucesso) : "Nunca",
           f.bloqueios,
           <button

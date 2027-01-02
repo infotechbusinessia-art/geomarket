@@ -49,6 +49,9 @@ export type Previa = {
   unidades?: number;
   simples?: boolean;
   sinais?: SinaisPrevia | null;
+  /** Site e cardápio achados pelos robôs (só que existem; o endereço vem na compra). */
+  site?: boolean;
+  cardapio?: boolean;
   /** Só vem quando o servidor liberou o nome: admin logado, ou empresa já comprada pela conta. */
   aberto?: "admin" | "compra";
   razao?: string | null;

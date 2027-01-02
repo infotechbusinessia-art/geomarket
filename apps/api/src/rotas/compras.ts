@@ -269,6 +269,7 @@ export const compras = new Hono<Ctx>()
       },
       0,
       await retirados(c.env, db),
+      db,
     );
     if (!parte?.empresas.length) throw new ErroDeUso(404, "Esta empresa pediu para sair da base.");
     return c.json({ compra: resumo(pedido), nivel, colunas: parte.colunas, empresa: parte.empresas[0], etiqueta: parte.etiquetas[0] });
@@ -279,7 +280,7 @@ export const compras = new Hono<Ctx>()
     const numero = Number(c.req.query("n") ?? 0);
     if (!Number.isSafeInteger(numero) || numero < 0) throw new ErroDeUso(400, "Parte inválida.");
     const pedido = await pedidoDoVisitante(c);
-    const parte = await entregarParte(c.env, pedido, numero, await retirados(c.env, c.get("db")));
+    const parte = await entregarParte(c.env, pedido, numero, await retirados(c.env, c.get("db")), c.get("db"));
     if (!parte) throw new ErroDeUso(404, "Esta parte do arquivo não existe.");
     return c.json({ compra: resumo(pedido), ...parte });
   });
