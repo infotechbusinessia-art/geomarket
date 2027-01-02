@@ -178,7 +178,7 @@ async function corridasDoGitHub(ts: number): Promise<{ dados: CorridaGitHub[] | 
         return (j.workflow_runs ?? []).map((w) => ({ ...w, path: `.github/workflows/${f.arquivo}` }));
       }),
     );
-    const j = { workflow_runs: listas.flat() };
+    const j: { workflow_runs: Array<Record<string, unknown>> } = { workflow_runs: listas.flat() };
     const dados = (j.workflow_runs ?? []).map((w) => ({
       workflow: String(w.path ?? "").split("/").pop() ?? "",
       evento: String(w.event ?? ""),
