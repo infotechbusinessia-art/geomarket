@@ -32,7 +32,37 @@ export function mesDaBase(versao: string): number {
 }
 
 /** Regras que dependem só da linha: setor, contato, porte, idade e enriquecimento. */
-export function testeDeLinha(c: Consulta, alvo: Alvo, hoje: number): (s: Segmento, i: number) => boolean {
+/** Linhas da UF com site, cardápio ou nota achados pelos robôs e ainda fora do pacote publicado (D1). */
+export type SinaisRobos = { site: ReadonlySet<number>; cardapio: ReadonlySet<number>; nota: ReadonlySet<number> };
+
+const SEM_ROBOS: SinaisRobos = { site: new Set(), cardapio: new Set(), nota: new Set() };
+const sinaisPorUf = new Map<string, Promise<SinaisRobos>>();
+
+/** Busca uma vez por UF os sinais dos robôs. Se a API falhar, os filtros seguem só com o pacote. */
+export function sinaisDosRobos(uf: string): Promise<SinaisRobos> {
+  let p = sinaisPorUf.get(uf);
+  if (!p) {
+    p = fetch(`/api/enriquecimento/sinais?uf=${encodeURIComponent(uf)}`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        const d = (await r.json()) as { site?: number[]; cardapio?: number[]; nota?: number[] };
+        return { site: new Set(d.site ?? []), cardapio: new Set(d.cardapio ?? []), nota: new Set(d.nota ?? []) };
+      })
+      .catch(() => {
+        sinaisPorUf.delete(uf);
+        return SEM_ROBOS;
+      });
+    sinaisPorUf.set(uf, p);
+  }
+  return p;
+}
+
+export function testeDeLinha(
+  c: Consulta,
+  alvo: Alvo,
+  hoje: number,
+  robos: SinaisRobos = SEM_ROBOS,
+): (s: Segmento, i: number) => boolean {
   const portes = c.porte.length ? new Set(c.porte) : null;
   const contato = { "": 0, algum: B.telefone | B.email, telefone: B.telefone, celular: B.celular, email: B.email }[c.contato];
   const incluiEi = c.ei || c.natureza === "todos" || c.natureza === "ei";
@@ -58,10 +88,13 @@ export function testeDeLinha(c: Consulta, alvo: Alvo, hoje: number): (s: Segment
       if (c.faixaNota === "regular" && (sc < 40 || sc >= 60)) return false;
       if (c.faixaNota === "fraca" && sc >= 40) return false;
     }
-    if (c.site && !(b & B.site)) return false;
-    if (c.reputacao && !(e & E.nota)) return false;
+    // Empresário individual (2135) nunca conta como tendo site, cardápio ou nota.
+    const linhaUf = s.linha + i;
+    const pj = !ehPn;
+    if (c.site && !(b & B.site) && !(pj && robos.site.has(linhaUf))) return false;
+    if (c.reputacao && !(e & E.nota) && !(pj && robos.nota.has(linhaUf))) return false;
     if (c.semSancao && e & (E.sancao | E.divida)) return false;
-    if (c.cardapio && !(e & E.cardapio)) return false;
+    if (c.cardapio && !(e & E.cardapio) && !(pj && robos.cardapio.has(linhaUf))) return false;
     if (c.semContador && b & (B.telefoneContador | B.emailContador)) return false;
     if (c.idade) {
       const meses = hoje - s.ab[i]!;
@@ -207,7 +240,7 @@ export async function buscarNaArea(c: Consulta, limite = MAX_DOWNLOAD): Promise<
     (alvo.todas || alvo.divisoes.size ? partes : []).flatMap((p) => trechosDoMunicipio(p.m, alvo.divisoes).map((t) => ({ mun: p.mun, t }))),
     limite,
   );
-  return selecionar(c, ctx, alvo, grupos, new Map(partes.map((p) => [p.mun, testeDeLugar(p.recorte, p.caixa)])));
+  return await selecionar(c, ctx, alvo, grupos, new Map(partes.map((p) => [p.mun, testeDeLugar(p.recorte, p.caixa)])));
 }
 
 /** Lista as empresas da consulta no estado inteiro. Só com setor escolhido. */
@@ -216,7 +249,7 @@ export async function buscarNoEstado(c: Consulta, limite = MAX_DOWNLOAD): Promis
   const alvo = alvoDaConsulta(c, ctx);
   if (alvo.todas) throw new BuscaGrande(Infinity);
   const grupos = await baixarGrupos(c.uf, await trechosDoEstado(c.uf, alvo), limite);
-  return selecionar(c, ctx, alvo, grupos, null);
+  return await selecionar(c, ctx, alvo, grupos, null);
 }
 
 /** A busca sem cidade nem área desenhada é no estado todo. */
@@ -249,16 +282,26 @@ const contarEm = (d: Divisao, k: number, alvo: Alvo) => {
   return n;
 };
 
-function selecionar(
+async function selecionar(
   c: Consulta,
   ctx: Contexto,
   alvo: Alvo,
   grupos: Grupo[],
   lugar: Map<number, (s: Segmento, i: number) => boolean> | null,
-): Achados {
+): Promise<Achados> {
   // A pessoa natural passa pelo filtro para ser contada; `juntar` decide se ela entra na lista.
-  const linha = testeDeLinha({ ...c, ei: true }, alvo, mesDaBase(ctx.br.versao));
-  return juntar(c.uf, grupos, (g, i) => linha(g.seg, i) && (!lugar || lugar.get(g.mun)!(g.seg, i)), c.ei);
+  const robos = c.site || c.cardapio || c.reputacao ? await sinaisDosRobos(c.uf) : SEM_ROBOS;
+  const linha = testeDeLinha({ ...c, ei: true }, alvo, mesDaBase(ctx.br.versao), robos);
+  const r = juntar(c.uf, grupos, (g, i) => linha(g.seg, i) && (!lugar || lugar.get(g.mun)!(g.seg, i)), c.ei);
+  // O resumo "com site" conta também o site achado pelo robô, igual ao filtro e ao cartão.
+  if (robos.site.size) {
+    for (let k = 0; k < r.total; k++) {
+      const seg = r.grupos[r.g[k]!]!.seg;
+      const i = r.i[k]!;
+      if (!(seg.b[i]! & B.site) && !(seg.a[i]! & A.pessoaNatural) && robos.site.has(seg.linha + i)) r.site++;
+    }
+  }
+  return r;
 }
 
 /** Empresas à venda por município do estado, sem filtros de contato, porte ou idade. `tipos`: chaves de tipo de negócio. */

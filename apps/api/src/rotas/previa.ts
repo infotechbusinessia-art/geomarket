@@ -91,6 +91,48 @@ async function quemVeNomes(c: Parameters<typeof adminDaSessao>[0]) {
 }
 
 /** Até cinco nomes com parte escondida, para o cliente conferir se a busca é a que ele quer. Também registra a busca. */
+
+/** Teto de linhas por UF devolvidas ao filtro. Hoje o D1 tem poucas centenas de linhas de robô no total. */
+const LIMITE_SINAIS = 5000;
+const UFS = new Set("AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split(" "));
+
+/**
+ * Linhas da UF (posição no pacote) com site, cardápio ou nota achados pelos robôs e gravados no D1.
+ * O pacote publicado só recebe isso na carga mensal; até lá os filtros "Com site", "Com cardápio" e
+ * "Com nota de clientes" somam estas linhas. Só números de linha: nenhum nome, CNPJ ou contato.
+ * A tabela só recebe pessoa jurídica (MEI e empresário individual são recusados na gravação).
+ */
+export const sinaisRobos = new Hono<Ctx>().get("/api/enriquecimento/sinais", async (c) => {
+  const uf = (c.req.query("uf") ?? "").toUpperCase();
+  if (!UFS.has(uf)) throw new ErroDeUso(400, "UF inválida.");
+  const { versao } = await atual(c.env);
+  const saida = { versao, uf, site: [] as number[], cardapio: [] as number[], nota: [] as number[], cortado: false };
+  try {
+    const { results } = await c
+      .get("db")
+      .prepare(
+        "SELECT linha, site, cardapio_url, cardapio_itens, nota FROM enriquecimento" +
+          " WHERE versao = ? AND uf = ?" +
+          " AND ((site IS NOT NULL AND site <> '') OR (cardapio_url IS NOT NULL AND cardapio_url <> '')" +
+          " OR cardapio_itens > 0 OR nota IS NOT NULL)" +
+          " LIMIT ?",
+      )
+      .bind(versao, uf, LIMITE_SINAIS + 1)
+      .all<{ linha: number; site: string | null; cardapio_url: string | null; cardapio_itens: number; nota: number | null }>();
+    saida.cortado = results.length > LIMITE_SINAIS;
+    for (const r of results.slice(0, LIMITE_SINAIS)) {
+      if (!Number.isInteger(r.linha) || r.linha < 0) continue;
+      if (typeof r.site === "string" && /^https?:\/\//i.test(r.site)) saida.site.push(r.linha);
+      if ((typeof r.cardapio_url === "string" && r.cardapio_url !== "") || r.cardapio_itens > 0) saida.cardapio.push(r.linha);
+      if (r.nota !== null && r.nota >= 1 && r.nota <= 5) saida.nota.push(r.linha);
+    }
+  } catch {
+    // Tabela ainda não migrada: os filtros seguem só com o pacote.
+  }
+  c.header("Cache-Control", "public, max-age=300");
+  return c.json(saida);
+});
+
 export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
   const db = c.get("db");
   const q = c.req.query();

@@ -14,7 +14,7 @@ import { compras } from "./rotas/compras.js";
 import { conta } from "./rotas/conta.js";
 import { criarConsultor } from "./rotas/consultor.js";
 import { listas } from "./rotas/listas.js";
-import { previa } from "./rotas/previa.js";
+import { previa, sinaisRobos } from "./rotas/previa.js";
 import { criarRobos } from "./rotas/robos.js";
 
 const TETO_POR_MINUTO = 60;
@@ -43,6 +43,7 @@ const TETOS: Record<string, number> = {
   "/api/robos/resumo": 5,
   "/api/robos/:acao": 30,
   "/api/previa": 30,
+  "/api/enriquecimento/sinais": 30,
   "/v1/entrar": 8,
   "/v1/entrar/codigo": 4,
   "/v1/entrar/codigo-pessoal": 5,
@@ -164,6 +165,7 @@ export function criarApp({
 
   app.route("/", conta);
   app.route("/", previa);
+  app.route("/", sinaisRobos);
   app.route("/", carteira);
   app.route("/", compras);
   app.route("/", listas);

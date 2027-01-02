@@ -332,3 +332,59 @@ def test_ler_privado_ac_se_houver_pacote_local():
         assert len(df) > 1000 and "cnpj" in df.columns and "cnae" in df.columns
         food = df[(~df["pn"]) & df["cnae"].isin(orquestra.atividades())]
         assert len(food) >= 1
+
+
+class _RespModelos:
+    def __init__(self, ids, status=200):
+        self.status_code = status
+        self.ok = status < 400
+        self._ids = ids
+
+    def json(self):
+        return {"data": [{"id": i} for i in self._ids]}
+
+
+def test_d_escolhe_gpt_oss_quando_compound_foi_desligado(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_x")
+    monkeypatch.delenv("D_COMPOUND_MODEL", raising=False)
+    d_reputacao._CACHE_COMPOUND = False
+    monkeypatch.setattr(d_reputacao.requests, "get", lambda *a, **k: _RespModelos(["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama"] ))
+    assert d_reputacao.modelo_compound() == "openai/gpt-oss-20b"
+    corpo = d_reputacao._corpo_groq_busca("openai/gpt-oss-20b", "x")
+    assert corpo["tools"] == [{"type": "browser_search"}] and corpo["tool_choice"] == "required"
+    d_reputacao._CACHE_COMPOUND = False
+    monkeypatch.setattr(d_reputacao.requests, "get", lambda *a, **k: _RespModelos(["groq/compound-mini", "openai/gpt-oss-20b"]))
+    assert d_reputacao.modelo_compound() == "groq/compound-mini"
+    assert "tools" not in d_reputacao._corpo_groq_busca("groq/compound-mini", "x")
+    d_reputacao._CACHE_COMPOUND = False
+
+
+def test_d_sem_fonte_que_responda_nao_fica_ok(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.setenv("SCRAPE_GOOGLE_MAPS", "false")
+    monkeypatch.setenv("SCRAPE_RECLAME_AQUI", "false")
+    monkeypatch.setattr(d_reputacao, "PAUSA_GROUNDING", 0)
+
+    def cota(*a, **k):
+        guarda = a[2]
+        guarda.registrar("google_gemini", status=429, bloqueio="http_429")
+        guarda.parar("google_gemini", "HTTP 429")
+        return None
+
+    monkeypatch.setattr(d_reputacao, "buscar_nota_gemini_grounding", cota)
+    df, stats = d_reputacao.enriquecer(
+        pd.DataFrame([{"cnpj": "1", "razao": "X", "municipio_nome": "Y"}]), limite=1, pular_autoteste=True
+    )
+    assert stats["estado"] == "erro" and "sem fonte" in stats["detalhe"] and df.empty
+
+    def respondeu(*a, **k):
+        a[2].registrar("google_gemini", status=200)
+        return None
+
+    monkeypatch.setattr(d_reputacao, "buscar_nota_gemini_grounding", respondeu)
+    _, stats = d_reputacao.enriquecer(
+        pd.DataFrame([{"cnpj": "1", "razao": "X", "municipio_nome": "Y"}]), limite=1, pular_autoteste=True
+    )
+    assert stats["estado"] == "ok"

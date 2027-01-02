@@ -46,6 +46,7 @@ ORCAMENTO_S = numero("D_ORCAMENTO_S", 360)
 MODELOS_GROUNDING = 2
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 TAVILY_URL = "https://api.tavily.com/search"
+FONTES_DE_NOTA = {"tavily", "groq_compound", "google_gemini", "google_maps", "reclame_aqui"}
 COMPOUND_PREFERIDOS = ["groq/compound-mini", "groq/compound"]
 # Plano grátis Tavily ~1000/mês; para em 900. A variável só pode baixar esse teto.
 TAVILY_BUDGET_MES = cota_busca.teto_mes()
@@ -493,8 +494,14 @@ def _parse_nota_json(texto: str, fonte: str) -> dict | None:
     return out
 
 
+# groq/compound e groq/compound-mini foram desligados pela Groq em 21/09/2026. O substituto com busca na web é
+# openai/gpt-oss-20b (ou 120b) com a ferramenta embutida browser_search. A escolha sai da lista atual de modelos.
+BUSCA_GPT_OSS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+COMPOUND_PREFERIDOS = ["groq/compound-mini", "groq/compound", *BUSCA_GPT_OSS]
+
+
 def modelo_compound(chave: str = "") -> str | None:
-    """Detecta groq/compound-mini ou groq/compound via /openai/v1/models."""
+    """Modelo Groq com busca na web disponível agora: compound, se ainda listado, senão gpt-oss com browser_search."""
     global _CACHE_COMPOUND
     if _CACHE_COMPOUND is not False:
         return _CACHE_COMPOUND if isinstance(_CACHE_COMPOUND, str) else None
@@ -504,6 +511,7 @@ def modelo_compound(chave: str = "") -> str | None:
         return None
     fixo = os.environ.get("D_COMPOUND_MODEL", "").strip()
     ids: list[str] = []
+    listou = False
     try:
         r = requests.get(
             "https://api.groq.com/openai/v1/models",
@@ -519,6 +527,7 @@ def modelo_compound(chave: str = "") -> str | None:
         )
         if r.ok:
             ids = [str(m.get("id", "")) for m in r.json().get("data", [])]
+            listou = True
     except (requests.RequestException, ValueError) as e:
         print(
             json.dumps(
@@ -527,23 +536,32 @@ def modelo_compound(chave: str = "") -> str | None:
             ),
             flush=True,
         )
-        _CACHE_COMPOUND = None
-        return None
     escolhido = None
-    if fixo and fixo in ids:
-        escolhido = fixo
-    else:
-        for pref in COMPOUND_PREFERIDOS:
-            if pref in ids:
-                escolhido = pref
-                break
-        if not escolhido:
-            for i in ids:
-                if "compound" in i.lower():
-                    escolhido = i
+    if listou:
+        if fixo and fixo in ids:
+            escolhido = fixo
+        else:
+            for pref in COMPOUND_PREFERIDOS:
+                if pref in ids:
+                    escolhido = pref
                     break
+            if not escolhido:
+                escolhido = next((i for i in ids if "compound" in i.lower()), None)
+        # Só os ids, sem nada da conta: ajuda a conferir a escolha no log público.
+        print(json.dumps({"ia": "groq", "modelos_busca": [i for i in ids if "compound" in i or "gpt-oss" in i],
+                          "escolhido": escolhido}, ensure_ascii=False), flush=True)
+    else:
+        # Lista indisponível: tenta o modelo de busca atual; se ele falhar, a fonte para nesta execução.
+        escolhido = fixo or BUSCA_GPT_OSS[0]
     _CACHE_COMPOUND = escolhido
     return escolhido
+
+
+def _corpo_groq_busca(modelo: str, prompt: str) -> dict[str, Any]:
+    corpo: dict[str, Any] = {"model": modelo, "messages": [{"role": "user", "content": prompt}], "temperature": 0}
+    if modelo in BUSCA_GPT_OSS or "gpt-oss" in modelo:
+        corpo.update({"tools": [{"type": "browser_search"}], "tool_choice": "required", "reasoning_effort": "low"})
+    return corpo
 
 
 def buscar_nota_groq_compound(
@@ -573,13 +591,22 @@ def buscar_nota_groq_compound(
         r = s.post(
             GROQ_URL,
             headers={"Authorization": f"Bearer {chave}", "Content-Type": "application/json"},
-            json={
-                "model": modelo,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0,
-            },
+            json=_corpo_groq_busca(modelo, prompt),
             timeout=TIMEOUT,
         )
+        # Modelo sumiu da Groq entre a lista e a chamada: passa uma vez para o próximo da preferência.
+        if r.status_code in (400, 404) and modelo in COMPOUND_PREFERIDOS:
+            seguintes = [m for m in COMPOUND_PREFERIDOS[COMPOUND_PREFERIDOS.index(modelo) + 1:] if m in BUSCA_GPT_OSS]
+            if seguintes:
+                global _CACHE_COMPOUND
+                modelo = seguintes[0]
+                _CACHE_COMPOUND = modelo
+                r = s.post(
+                    GROQ_URL,
+                    headers={"Authorization": f"Bearer {chave}", "Content-Type": "application/json"},
+                    json=_corpo_groq_busca(modelo, prompt),
+                    timeout=TIMEOUT,
+                )
         http_status = r.status_code
         if r.status_code >= 400:
             erro = _redagir(r.text, chave)
@@ -1131,6 +1158,12 @@ def enriquecer(
         )
     stats["bloqueios"] = sorted(guarda.paradas)
     stats["consultas"] = consultas
+    respondeu = any(e.get("status") == 200 and e.get("fonte") in FONTES_DE_NOTA for e in guarda.log)
+    stats["fonte_respondeu"] = respondeu
+    # Nenhuma fonte de nota respondeu (cota, bloqueio ou modelo fora do ar): não é "ok".
+    if consultas and not linhas and not respondeu:
+        stats["estado"] = "erro"
+        stats["detalhe"] = ("sem fonte de nota disponível: bloqueios=" + ",".join(sorted(guarda.paradas)))[:180]
     stats["tavily_usadas_mes"] = tavily_usadas_mes() if ligadas.get("tavily") else stats.get("tavily_usadas_mes")
     stats["log_resumo"] = [
         {k: e.get(k) for k in ("fonte", "status", "bloqueio", "achou")} for e in guarda.log[-30:]

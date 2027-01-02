@@ -269,6 +269,9 @@ def _frente_d(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
         f.estado, f.detalhe = "desligada", (str(st.get("detalhe") or "fontes off") + tav)[:180]
     elif st.get("estado") == "quebrada":
         f.estado, f.erros, f.detalhe = "quebrada", 1, f"autoteste sem nota; bloqueios={st.get('bloqueios')}{tav}"[:180]
+    elif st.get("estado") == "erro":
+        f.estado, f.erros = "erro", 1
+        f.detalhe = (str(st.get("detalhe") or "sem fonte de nota disponível") + tav)[:180]
     else:
         f.feitos, f.achados = len(fila), len(df)
         f.detalhe = (

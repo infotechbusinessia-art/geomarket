@@ -67,9 +67,14 @@ jobs:
     needs: escolher
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    concurrency:
+      # Trava por UF: a mesma UF nunca roda em dois jobs ao mesmo tempo.
+      group: enriquecimento-uf-${{ matrix.uf }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Uma UF por vez: cada parte é juntada pelo único gravador, sem duas UFs disputando.
+      max-parallel: 1
       matrix:
         include: ${{ fromJson(needs.escolher.outputs.matriz) }}
     env:
