@@ -20,7 +20,7 @@ from geomarket import subtipo
 from . import a_lote, b_sites, c_ia, d_leitura, d_reputacao, envio, estado, fontes_externas
 from .ia import IA
 from .deposito import execucao_atual, limpar_sancoes
-from .esquema import mesclar_linhas, normalizar, vazio
+from .esquema import _como_dict_extra, mesclar_linhas, normalizar, vazio
 from .estado import prioridade  # noqa: F401  (usada por quem importa daqui)
 from .rede import Rede
 
@@ -295,11 +295,13 @@ def _frente_d(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
         f.estado, f.erros = "erro", 1
         f.detalhe = (str(st.get("detalhe") or "sem fonte de nota disponível") + tav)[:180]
     else:
-        f.feitos, f.achados = len(fila), len(df)
+        # "com nota" conta só empresas com nota de fato: df também traz links e sinais de atividade sem nota.
+        com_nota = int(sum(1 for x in df.get("extra", []) if _como_dict_extra(x).get("nota") not in (None, ""))) if len(df) else 0
+        f.feitos, f.achados = len(fila), com_nota
         if st.get("estado") == "parcial":
             f.estado = "parcial"
         f.detalhe = (
-            f"{len(df)} com nota; buscas={st.get('buscas')} achados={st.get('achados_por_fonte')} bloqueios={st.get('bloqueios')}"
+            f"{com_nota} com nota; buscas={st.get('buscas')} achados={st.get('achados_por_fonte')} bloqueios={st.get('bloqueios')}"
             f" compound={st.get('compound_modelo')}{tav}"
         )[:180]
     guardar = ("buscas", "achados_por_fonte", "bloqueios", "autoteste_ok", "autoteste", "compound_modelo")
@@ -394,6 +396,10 @@ def rodar(
     final.to_parquet(atual, index=False)
     estado.juntar(c.estado, parte.marcas).to_parquet(arq_estado, index=False)
     ruim = any(resumo[n]["estado"] in ("erro", "quebrada", "parcial") for n in pedidas)
+    # O passo que junta as UFs lê isto para não marcar a execução mesclada como ok se alguma UF ficou parcial.
+    parte.uso = {**parte.uso, "estado_execucao": "parcial" if ruim else "ok",
+                 "estados_frentes": {n: resumo[n]["estado"] for n in pedidas}}
+    parte.gravar()
     if {"B", "C", "D"} & set(pedidas):
         cc = fontes_externas.contadores()
         parte.uso = {**parte.uso, "cc": cc["cc_tentativas"]}

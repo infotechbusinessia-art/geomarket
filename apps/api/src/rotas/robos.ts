@@ -22,6 +22,9 @@ async function segredoIgual(a: string, b: string): Promise<boolean> {
   return diff === 0;
 }
 
+/** Teto diário de escritas no D1 somando geocodificador e coletor (condição do revisor). */
+export const TETO_ESCRITAS_DIA = 2000;
+
 const inteiro = (v: unknown) => Math.max(0, Math.floor(Number(v)) || 0);
 const texto = (v: unknown, tamanho: number) => String(v ?? "").replace(/[\u0000-\u001f<>]/g, " ").trim().slice(0, tamanho);
 
@@ -53,7 +56,7 @@ export function criarRobos(usage: AccountUsageClient) {
       const frente = texto(p.frente, 40);
       const estado = texto(p.estado, 20);
       // quebrada = autoteste/fonte morta; ultimo_sucesso pode vir null do robô.
-      if (!frente || !["rodando", "ok", "erro", "bloqueada", "desligada", "quebrada"].includes(estado)) {
+      if (!frente || !["rodando", "ok", "parcial", "erro", "bloqueada", "desligada", "quebrada"].includes(estado)) {
         throw new ErroDeUso(400, "Progresso inválido.");
       }
       const ts = agora();
@@ -132,8 +135,25 @@ export function criarRobos(usage: AccountUsageClient) {
       if (!Array.isArray(itens) || itens.length > 200) throw new ErroDeUso(400, "Lote de geocodificação inválido (máx 200).");
       const db = c.get("db");
       const ts = agora();
+      // Teto de 2.000 escritas por dia (dia da cota: vira às 00:00 UTC = 21h BRT), somando geocodificador e coletor.
+      // Cada linha gravada conta 1; ao atingir o teto, para e registra em admin_auditoria.
+      const inicioDia = ts - (ts % 86400);
+      const usadasHoje = await db
+        .prepare("SELECT COALESCE(SUM(CAST(json_extract(para, '$.linhas') AS INTEGER)), 0) AS n FROM admin_auditoria WHERE acao = 'd1.escrita' AND em >= ?")
+        .bind(inicioDia)
+        .first<{ n: number }>();
+      const jaUsadas = Number(usadasHoje?.n ?? 0);
+      const restante = Math.max(0, TETO_ESCRITAS_DIA - jaUsadas);
+      if (restante <= 0) {
+        await db
+          .prepare("INSERT INTO admin_auditoria (em, por, acao, de, para) VALUES (?, 'robo', 'd1.teto', NULL, ?)")
+          .bind(ts, JSON.stringify({ teto: TETO_ESCRITAS_DIA, usadas: jaUsadas, pedidas: itens.length, parou: true }))
+          .all();
+        return c.json({ ok: false, gravados: 0, parou: "teto_2000_dia", usadas_hoje: jaUsadas }, 429);
+      }
+      const permitidos = itens.slice(0, restante);
       let gravados = 0;
-      for (const raw of itens) {
+      for (const raw of permitidos) {
         if (!raw || typeof raw !== "object") continue;
         const r = raw as Record<string, unknown>;
         const cnpj = String(r.cnpj ?? "").replace(/\D/g, "");
@@ -177,7 +197,18 @@ export function criarRobos(usage: AccountUsageClient) {
           .all();
         gravados++;
       }
-      return c.json({ ok: true, gravados });
+      await db
+        .prepare("INSERT INTO admin_auditoria (em, por, acao, de, para) VALUES (?, 'robo', 'd1.escrita', NULL, ?)")
+        .bind(ts, JSON.stringify({ origem: "geo", linhas: gravados, pedidas: itens.length }))
+        .all();
+      const cortado = permitidos.length < itens.length;
+      if (cortado) {
+        await db
+          .prepare("INSERT INTO admin_auditoria (em, por, acao, de, para) VALUES (?, 'robo', 'd1.teto', NULL, ?)")
+          .bind(ts, JSON.stringify({ teto: TETO_ESCRITAS_DIA, usadas: jaUsadas + gravados, pedidas: itens.length, gravadas: permitidos.length, parou: true }))
+          .all();
+      }
+      return c.json({ ok: true, gravados, ...(cortado ? { parou: "teto_2000_dia" } : {}) });
     })
     /** Correções de subtipo e pedidos de reprocessamento feitos no admin. */
     .get("/api/robos/pendencias", async (c) => c.json(await pendencias(c.get("db"))))

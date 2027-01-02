@@ -1,0 +1,19 @@
+{
+  "formato": "por_uf",
+  "caminho": "cnefe+osm",
+  "regra_ativacao": "amostra >= 50 com <= 2% de erro claro na propria UF; so melhorias osm_endereco (nivel 1) entram",
+  "ufs": {
+    "AC": {
+      "data": "2027-01-01",
+      "uf": "AC",
+      "aprovada": true,
+      "amostra": 60,
+      "erros_claros": 0,
+      "duvidosos": 8,
+      "fontes_aceitas": ["osm_endereco"],
+      "metodo": "amostra aleatoria (semente 20270101) das melhorias osm_endereco de PJ; conferencia contra ruas, CEP e bairro do CNEFE a ate 250 m e contra o cache do Nominatim",
+      "nominatim": {"comparaveis": 2, "acima_de_1km": 0},
+      "observacao": "Com osm_rua, osm_interpolacao e osm_cep incluidos, a amostra de 60 teve erros claros acima de 2%; essas fontes ficam desligadas."
+    }
+  }
+}

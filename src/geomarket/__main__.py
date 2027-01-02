@@ -166,7 +166,7 @@ def robo(passo: str, mes: str, ufs: list[str], acesso: tuple[str, str]) -> None:
         inicio = int(time.time())
         r = d.juntar(execucao)
         print(json.dumps(r, ensure_ascii=False))
-        envio.execucao(execucao, "", "parcial" if r["partes_ruins"] or r["admin"].get("parou") else "ok", inicio, r)
+        envio.execucao(execucao, "", "parcial" if r["partes_ruins"] or r["admin"].get("parou") or r.get("alguma_parcial") else "ok", inicio, r)
 
 
 def main() -> None:

@@ -107,6 +107,7 @@ def busca_publica(nome: str, cidade: str, rede: Any, stats: dict[str, Any]) -> t
     if not corpo or any(x in baixo for x in ("captcha", "anomaly", "challenge", "unusual traffic")):
         _BUSCA_PARADA[0] = True
         stats["busca_publica"] = "bloqueada"
+        stats["duckduckgo_motivo"] = "resposta vazia" if not corpo else "captcha ou bloqueio na página"
         stats["duckduckgo_bloqueadas"] = stats.get("duckduckgo_bloqueadas", 0) + 1
         return None
     stats["paginas_busca"] = stats.get("paginas_busca", 0) + 1
@@ -301,6 +302,7 @@ def resumo_leitura(stats: dict[str, Any]) -> dict[str, Any]:
         "duckduckgo_tentativas": n("duckduckgo_tentativas"),
         "duckduckgo_ok": n("paginas_busca"),
         "duckduckgo_bloqueadas": n("duckduckgo_bloqueadas"),
+        "duckduckgo_motivo": str(stats.get("duckduckgo_motivo") or "")[:80],
         "gemini_chamadas": n("gemini_chamadas"),
         "gemini_timeouts": n("gemini_timeouts"),
         "gemini_429": n("gemini_429"),

@@ -1,0 +1,39 @@
+name: Geocodificador offline (CNEFE + OSM)
+
+# Uma vez por dia, 22:17 BRT (01:17 UTC). Só roda UFs com amostra aprovada em validacao_osm.json (hoje: AC).
+# Resultado cifrado na release privada. Não grava no D1 por padrão.
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+    inputs:
+      uf:
+        description: "UF"
+        default: "AC"
+
+concurrency:
+  group: geomarket-geo-offline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  geocodificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -e . osmium
+      - name: Geocodificar UF aprovada
+        env:
+          GEOMARKET_REPO_DADOS: ${{ vars.GEOMARKET_REPO_DADOS }}
+          DADOS_TOKEN: ${{ secrets.DADOS_TOKEN }}
+          GEOMARKET_DATA_KEY: ${{ secrets.GEOMARKET_DATA_KEY }}
+          GEOMARKET_MES: ${{ vars.GEOMARKET_MES || '2026-11' }}
+          PYTHONPATH: src
+          UF: ${{ github.event.inputs.uf || 'AC' }}
+        run: python -u -m geomarket.enriquecimento.geo_offline_executar --uf "$UF" --trabalho "$RUNNER_TEMP/geo"

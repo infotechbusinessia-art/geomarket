@@ -193,9 +193,12 @@ class Deposito:
         for nome in lidas:
             self.r.apagar(nome)
         painel = self._mandar_ao_admin(empresas, base, est)
+        situacoes = {k: str(u.get("estado_execucao") or "") for k, u in usos.items() if isinstance(u, dict)}
         return {"partes": len(lidas), "corrigidas": corrigidas, "admin": painel, "partes_ruins": ruins, "linhas": len(base), "estado": len(est), "novas": sum(map(len, novos)),
                 "tavily_usadas_mes": cota["usadas"], "tavily_perdidas": perdidas, "usos": usos,
-                "cc_usadas_mes": cc["usadas"] if cc is not None else None}  # fmt: skip
+                "cc_usadas_mes": cc["usadas"] if cc is not None else None,
+                "situacoes_ufs": situacoes,
+                "alguma_parcial": any(v in ("parcial", "erro") for v in situacoes.values())}  # fmt: skip
 
 
     def _mandar_ao_admin(self, novas: list[pd.DataFrame], base: pd.DataFrame, est: pd.DataFrame) -> dict:
