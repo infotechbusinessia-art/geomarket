@@ -167,7 +167,9 @@ class IA:
         partes: int = 1,
         relogio: Callable[[], float] = time.monotonic,
         dormir: Callable[[float], None] = time.sleep,
+        gemini_leitura_s: float = LEITURA_S,
     ):
+        self.gemini_leitura_s = gemini_leitura_s
         self.modelos, self.sessao = modelos, sessao or requests.Session()
         self.relogio, self.dormir = relogio, dormir
         self.resta_s = numero("IA_ORCAMENTO_S", ORCAMENTO_S) / max(1, partes)
@@ -277,6 +279,7 @@ class IA:
     def _post(self, p: _Provedor, modelo: str, prompt: str, st: dict[str, Any]) -> Any:
         p.restantes -= 1
         st["chamadas_ia"] = st.get("chamadas_ia", 0) + 1
+        st[f"{p.nome}_chamadas"] = st.get(f"{p.nome}_chamadas", 0) + 1
         st[f"{p.nome}_modelo"] = modelo
         json_puro = modelo not in p.sem_formato
         if p.nome == "gemini":
@@ -295,13 +298,18 @@ class IA:
                 ],
                 "temperature": 0,
             } | ({"response_format": {"type": "json_object"}} if json_puro else {})
+        espera_leitura = self.gemini_leitura_s if p.nome == "gemini" else LEITURA_S
         try:
             r = self.sessao.post(url, headers={"Content-Type": "application/json", **cab}, json=corpo,
-                                 timeout=(CONEXAO_S, max(1.0, min(LEITURA_S, self.resta_s))))  # fmt: skip
+                                 timeout=(CONEXAO_S, max(1.0, min(espera_leitura, self.resta_s))))  # fmt: skip
         except requests.RequestException as e:
+            if isinstance(e, requests.Timeout):
+                st[f"{p.nome}_timeouts"] = st.get(f"{p.nome}_timeouts", 0) + 1
             registrar(p.nome, modelo, None, f"{type(e).__name__}: {redigir(str(e), p.chave)}")
             raise _Falha(type(e).__name__, conta=True) from e
         st[f"{p.nome}_http"] = r.status_code
+        if r.status_code == 429:
+            st[f"{p.nome}_429"] = st.get(f"{p.nome}_429", 0) + 1
         return r
 
     def _erro_http(self, p: _Provedor, modelo: str, r: Any) -> _Falha:

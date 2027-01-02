@@ -12,12 +12,13 @@ import json
 import re
 import time
 from typing import Any
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import parse_qs, quote_plus, urlparse
 
 from . import b_sites, privacidade_cc
 from .rede import Recusa
 
-MAX_TEXTO = 6000
+MAX_TEXTO = 7000
+RESERVA_LINKS = 1000
 PAUSA_BUSCA_S = 3.0
 BUSCA_URL = "https://html.duckduckgo.com/html/?q="
 _ULTIMA_BUSCA = [0.0]
@@ -90,33 +91,156 @@ def busca_publica(nome: str, cidade: str, rede: Any, stats: dict[str, Any]) -> t
     _ULTIMA_BUSCA[0] = time.monotonic()
     url = BUSCA_URL + quote_plus(f'"{nome}" {cidade} avaliação')
     try:
+        stats["duckduckgo_tentativas"] = stats.get("duckduckgo_tentativas", 0) + 1
         p = rede.abrir(url, "html.duckduckgo.com")
         corpo = p.texto if p is not None else ""
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
         _BUSCA_PARADA[0] = True
-        stats["busca_publica"] = "indisponível"
+        motivo = str(e).lower() if isinstance(e, Recusa) else ""
+        bloqueio = any(x in motivo for x in ("403", "429", "401", "202", "robots", "captcha"))
+        stats["busca_publica"] = "bloqueada" if bloqueio else "indisponível"
+        stats["duckduckgo_motivo"] = str(e)[:80] if isinstance(e, Recusa) else type(e).__name__
+        if bloqueio:
+            stats["duckduckgo_bloqueadas"] = stats.get("duckduckgo_bloqueadas", 0) + 1
         return None
     baixo = corpo[:20000].lower()
     if not corpo or any(x in baixo for x in ("captcha", "anomaly", "challenge", "unusual traffic")):
         _BUSCA_PARADA[0] = True
         stats["busca_publica"] = "bloqueada"
+        stats["duckduckgo_bloqueadas"] = stats.get("duckduckgo_bloqueadas", 0) + 1
         return None
     stats["paginas_busca"] = stats.get("paginas_busca", 0) + 1
+    stats["busca_publica"] = "ok"
     return ("busca", corpo)
 
 
-def prompt_leitura(nome: str, cidade: str, paginas: list[tuple[str, str]]) -> str:
-    partes = []
-    usado = 0
-    for origem, bruto in paginas:
-        t = texto_limpo(bruto)[: max(0, MAX_TEXTO - usado)]
-        if not t:
+_RELEVANTE = re.compile(
+    r"avalia|nota\b|notas\b|estrel|rating|review|coment|opini|★|☆|⭐|"
+    r"\b[1-5](?:[.,]\d)?\s*(?:/|de|out of)\s*5\b|permanentemente|permanently closed|fechad|closed|encerr|"
+    r"instagram|ifood|rappi|delivery|card[aá]pio|datepublished",
+    re.I,
+)
+_AVALIACAO = re.compile(r"avalia|nota\b|estrel|rating|review|★|☆|⭐|permanentemente|permanently closed|\b[1-5](?:[.,]\d)?\s*(?:/|de|out of)\s*5\b", re.I)
+
+
+def _limpar_pessoal(t: str) -> str:
+    t = _CPF.sub(" ", t)
+    t = _EMAIL.sub(" ", t)
+    t = _FONE.sub(" ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _dados_estruturados(bruto: str) -> list[str]:
+    """Só a nota agregada do JSON-LD. Nunca o texto da avaliação ou o nome de quem avaliou."""
+    out: list[str] = []
+
+    def andar(x: Any, fundo: int = 0) -> None:
+        if fundo > 6 or len(out) >= 6:
+            return
+        if isinstance(x, list):
+            for i in x[:30]:
+                andar(i, fundo + 1)
+        elif isinstance(x, dict):
+            ag = x.get("aggregateRating")
+            if isinstance(ag, dict):
+                campos = {k: ag[k] for k in ("ratingValue", "ratingCount", "reviewCount", "bestRating") if isinstance(ag.get(k), (str, int, float))}
+                if campos:
+                    out.append("Nota agregada: " + json.dumps(campos, ensure_ascii=False))
+            for k, v in x.items():
+                if k not in ("author", "review", "reviews") and isinstance(v, (dict, list)):
+                    andar(v, fundo + 1)
+
+    for m in re.finditer(r"(?is)<script[^>]*application/ld\+json[^>]*>(.*?)<\/script>", bruto or ""):
+        try:
+            andar(json.loads(m.group(1)))
+        except (ValueError, TypeError):
             continue
-        partes.append(f"[Fonte: {origem}]\n{t}")
-        usado += len(t)
-        if usado >= MAX_TEXTO:
+    return [_limpar_pessoal(x) for x in out]
+
+
+def _links(bruto: str) -> list[str]:
+    out: list[str] = []
+    padrao = re.compile(r"instagram\.com|ifood\.com|rappi\.|aiqfome|anota\.ai|cardapioweb|goomer|menudino|delivery", re.I)
+    for m in re.finditer(r"""(?i)href\s*=\s*["']([^"']+)["']""", bruto or ""):
+        u = _html.unescape(m.group(1))
+        try:
+            q = urlparse(u)
+            if "duckduckgo.com" in (q.hostname or "") or u.startswith("//duckduckgo"):
+                u = parse_qs(q.query).get("uddg", [u])[0]
+            if u.startswith(("http://", "https://")) and padrao.search(u):
+                u = u.split("#")[0][:240]
+                if u not in out and "@" not in (urlparse(u).netloc or ""):
+                    out.append(u)
+        except ValueError:
+            continue
+        if len(out) >= 8:
             break
-    corpo = "\n\n".join(partes)
+    return out
+
+
+def _trechos(t: str) -> list[tuple[int, int, int]]:
+    """Janelas do texto em volta de notas e avaliações: (prioridade, início, fim), sem sobreposição."""
+    janelas: list[list[int]] = []
+    for m in _RELEVANTE.finditer(t):
+        ini, fim = max(0, m.start() - 160), min(len(t), m.end() + 220)
+        pri = 0 if _AVALIACAO.search(m.group(0)) else 1
+        if janelas and ini <= janelas[-1][1] and fim - janelas[-1][0] <= 900:
+            janelas[-1][1] = max(janelas[-1][1], fim)
+            janelas[-1][2] = min(janelas[-1][2], pri)
+        else:
+            if janelas and ini < janelas[-1][1]:
+                ini = janelas[-1][1]
+            janelas.append([ini, fim, pri])
+    return [(p, i, f) for i, f, p in janelas]
+
+
+def prompt_leitura(nome: str, cidade: str, paginas: list[tuple[str, str]]) -> str:
+    """Até MAX_TEXTO caracteres, dando prioridade aos trechos de nota e avaliação de todas as páginas."""
+    textos = [texto_limpo(bruto) for _, bruto in paginas]
+    prefixos = [f"[Fonte: {origem}]\n" for origem, _ in paginas]
+    links: list[str] = []
+    for _, bruto in paginas:
+        for u in _links(bruto):
+            if u not in links:
+                links.append(u)
+    linha_links = ""
+    for u in links:
+        prox = (linha_links + " " if linha_links else "[Links da página] ") + u
+        if len(prox) > RESERVA_LINKS:
+            break
+        linha_links = prox
+    limite = MAX_TEXTO - sum(len(x) + 2 for x in prefixos) - (len(linha_links) + 2 if linha_links else 0)
+    limite = max(0, limite)
+
+    escolhidos: dict[int, list[tuple[int, str]]] = {i: [] for i in range(len(paginas))}
+    candidatos: list[tuple[int, int, int, str]] = []
+    for i, (_, bruto) in enumerate(paginas):
+        for e in _dados_estruturados(bruto):
+            candidatos.append((-1, i, -1, e))
+        t = textos[i]
+        for pri, ini, fim in _trechos(t):
+            candidatos.append((pri, i, ini, t[ini:fim]))
+        if t:
+            candidatos.append((2, i, 0, t[:500]))
+    candidatos.sort(key=lambda c: (c[0], c[2], c[1]))
+    usado = 0
+    for pri, i, ini, trecho in candidatos:
+        # O começo da página só entra no que sobrou e sem repetir trechos já escolhidos.
+        if pri == 2 and any(j < 500 for j, _ in escolhidos[i] if j >= 0):
+            continue
+        resta = limite - usado
+        if resta <= 20:
+            break
+        trecho = trecho[: resta - 5]
+        escolhidos[i].append((ini, trecho))
+        usado += len(trecho) + 5
+    partes = []
+    for i in range(len(paginas)):
+        if escolhidos[i]:
+            partes.append(prefixos[i] + " … ".join(t for _, t in sorted(escolhidos[i], key=lambda x: x[0])))
+    if linha_links:
+        partes.append(linha_links)
+    corpo = "\n\n".join(partes)[:MAX_TEXTO]
     return (
         f"Leia o texto abaixo, de páginas públicas sobre a empresa '{nome}' em '{cidade}', e extraia só o que o texto diz.\n"
         "Responda só um JSON com estas chaves: "
@@ -158,3 +282,33 @@ def links_validos(d: dict[str, Any]) -> dict[str, Any]:
 
 def resumo_json(d: dict[str, Any]) -> str:
     return json.dumps({k: d.get(k) for k in ("nota", "avaliacoes")}, ensure_ascii=False)
+
+
+def resumo_leitura(stats: dict[str, Any]) -> dict[str, Any]:
+    """Só contadores e situação das fontes; nenhum nome, texto de página ou dado pessoal."""
+    n = lambda k: int(stats.get(k) or 0)  # noqa: E731
+    ddg = stats.get("busca_publica") or "nao_tentada"
+    if ddg == "bloqueada" and n("paginas_busca"):
+        ddg = "bloqueada_apos_ok"
+    elif ddg == "indisponível" and n("paginas_busca"):
+        ddg = "indisponivel_apos_ok"
+    return {
+        "paginas_buscadas": n("paginas_site") + n("paginas_cc") + n("paginas_busca"),
+        "paginas_site": n("paginas_site"),
+        "paginas_cc": n("paginas_cc"),
+        "paginas_busca": n("paginas_busca"),
+        "duckduckgo": ddg,
+        "duckduckgo_tentativas": n("duckduckgo_tentativas"),
+        "duckduckgo_ok": n("paginas_busca"),
+        "duckduckgo_bloqueadas": n("duckduckgo_bloqueadas"),
+        "gemini_chamadas": n("gemini_chamadas"),
+        "gemini_timeouts": n("gemini_timeouts"),
+        "gemini_429": n("gemini_429"),
+        "gemini_modelo": str(stats.get("gemini_modelo") or ""),
+        "groq_chamadas": n("groq_chamadas"),
+        "groq_timeouts": n("groq_timeouts"),
+        "groq_429": n("groq_429"),
+        "leituras_ia": n("leituras_ia"),
+        "notas_leitura_gemini": n("notas_leitura_gemini"),
+        "notas_leitura_groq": n("notas_leitura_groq"),
+    }

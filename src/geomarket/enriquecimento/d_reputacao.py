@@ -1081,6 +1081,7 @@ def enriquecer(
     ):
         at = autoteste(s)
         stats["autoteste_ok"] = at["ok"]
+        stats["autoteste_429"] = sorted({str(e.get("fonte")) for e in (at.get("log") or []) if e.get("status") == 429})
         stats["tavily_usadas_mes"] = at.get("tavily_usadas_mes")
         stats["autoteste"] = {
             "tavily": bool(at.get("tavily")),
@@ -1184,6 +1185,8 @@ def enriquecer(
                             extra["nota_url"] = lido["url"][:240]
                         faixa = nota_faixa(ag2["nota"])
                         stats["achados_por_fonte"]["leitura_ia"] = stats["achados_por_fonte"].get("leitura_ia", 0) + 1
+                        k_nota = f"notas_leitura_{fonte_lida}"
+                        stats[k_nota] = stats.get(k_nota, 0) + 1
         if not extra and ligadas["google_maps"] and nome and guarda.ok("google_maps"):
             stats["buscas"]["google_maps"] = stats["buscas"].get("google_maps", 0) + 1
             consultas += 1
@@ -1230,6 +1233,17 @@ def enriquecer(
     stats["consultas"] = consultas
     respondeu = any(e.get("status") == 200 and e.get("fonte") in FONTES_DE_NOTA for e in guarda.log)
     stats["fonte_respondeu"] = respondeu
+    cota = sorted(
+        {str(e.get("fonte")) for e in guarda.log if e.get("status") == 429 or str(e.get("bloqueio") or "") == "http_429"}
+        | {f"leitura_{p}" for p in ("gemini", "groq") if stats.get(f"{p}_429")}
+        | set(stats.get("autoteste_429") or [])
+        | ({"duckduckgo"} if stats.get("duckduckgo_motivo") == "HTTP 429" else set())
+    )
+    stats["fontes_429"] = cota
+    tem_resultado = bool(linhas) or any(stats.get("achados_por_fonte", {}).values())
+    if cota and tem_resultado:
+        stats["estado"] = "parcial"
+        stats["detalhe"] = "parcial: cota HTTP 429 em " + ",".join(cota)
     # Nenhuma fonte de nota respondeu (cota, bloqueio ou modelo fora do ar): não é "ok".
     if consultas and not linhas and not respondeu:
         stats["estado"] = "erro"

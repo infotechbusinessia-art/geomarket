@@ -17,7 +17,8 @@ import requests
 from geomarket import cnpj as _cnpj
 from geomarket import subtipo
 
-from . import a_lote, b_sites, c_ia, d_reputacao, envio, estado, fontes_externas
+from . import a_lote, b_sites, c_ia, d_leitura, d_reputacao, envio, estado, fontes_externas
+from .ia import IA
 from .deposito import execucao_atual, limpar_sancoes
 from .esquema import mesclar_linhas, normalizar, vazio
 from .estado import prioridade  # noqa: F401  (usada por quem importa daqui)
@@ -59,7 +60,13 @@ def avisar(frente: Frente, base: str | None = None, token: str | None = None) ->
     if not url or not tok:
         return
     try:
-        requests.post(f"{url}/api/robos/progresso", json=payload, headers={"Authorization": f"Bearer {tok}"}, timeout=20).raise_for_status()
+        cab = {"Authorization": f"Bearer {tok}"}
+        r = requests.post(f"{url}/api/robos/progresso", json=payload, headers=cab, timeout=20)
+        if frente.estado == "parcial" and r.status_code == 400:
+            # O Worker publicado ainda não aceita "parcial" no progresso; o resumo da execução guarda "parcial".
+            reserva = {**payload, "estado": "bloqueada", "detalhe": ("parcial: " + frente.detalhe)[:200]}
+            r = requests.post(f"{url}/api/robos/progresso", json=reserva, headers=cab, timeout=20)
+        r.raise_for_status()
     except requests.RequestException as e:
         print(f"aviso progresso falhou: {e}")
 
@@ -254,6 +261,18 @@ def _frente_c(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
     return df, {k: st[k] for k in guardar if k in st}
 
 
+def d_leitura_ia(partes: int = 1):
+    """IA só da leitura de páginas: Gemini Flash Lite com 60 s por chamada. Mesmos tetos de chamadas e de tempo."""
+    return IA(
+        {
+            "gemini": lambda chave: c_ia.modelos_gemini_leitura(chave),
+            "groq": lambda chave: list(dict.fromkeys([c_ia.modelo_groq(chave), *c_ia.GROQ_PREFERIDOS])),
+        },
+        partes=partes,
+        gemini_leitura_s=60.0,
+    )
+
+
 def _frente_d(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
     lig = d_reputacao.fontes_ligadas()
     if not any(lig.get(k) for k in ("tavily", "groq_compound", "google_gemini", "google_maps", "reclame_aqui", "instagram")):
@@ -264,7 +283,7 @@ def _frente_d(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
     pular = os.environ.get("D_AUTOTESTE", "").strip().lower() == "false"
     df, st = d_reputacao.enriquecer(
         fila, limite=len(fila), pular_autoteste=pular, marcas=c.marcas,
-        rede=c.rede, plano_b=fontes_externas.sessao(), ia=c_ia.nova_ia(partes=c.partes),
+        rede=c.rede, plano_b=fontes_externas.sessao(), ia=d_leitura_ia(c.partes),
     )
     usadas = st.get("tavily_usadas_mes")
     tav = f" tavily_usadas_mes={usadas}" if usadas is not None else ""
@@ -277,12 +296,18 @@ def _frente_d(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
         f.detalhe = (str(st.get("detalhe") or "sem fonte de nota disponível") + tav)[:180]
     else:
         f.feitos, f.achados = len(fila), len(df)
+        if st.get("estado") == "parcial":
+            f.estado = "parcial"
         f.detalhe = (
             f"{len(df)} com nota; buscas={st.get('buscas')} achados={st.get('achados_por_fonte')} bloqueios={st.get('bloqueios')}"
             f" compound={st.get('compound_modelo')}{tav}"
         )[:180]
     guardar = ("buscas", "achados_por_fonte", "bloqueios", "autoteste_ok", "autoteste", "compound_modelo")
-    return df, {**{k: st.get(k) for k in guardar}, "tavily_usadas_mes": usadas}
+    leitura = d_leitura.resumo_leitura(st)
+    leitura["notas_total"] = sum(int(v or 0) for v in (st.get("achados_por_fonte") or {}).values())
+    print(json.dumps({"leitura_d": leitura, "notas_por_fonte": st.get("achados_por_fonte") or {}}, ensure_ascii=False), flush=True)
+    return df, {**{k: st.get(k) for k in guardar}, "tavily_usadas_mes": usadas, "leitura": leitura,
+                "fontes_429": st.get("fontes_429") or []}
 
 
 FRENTES: dict[str, Callable[[Contexto, Frente], tuple[pd.DataFrame, dict]]] = {
@@ -368,8 +393,8 @@ def rodar(
     atual.parent.mkdir(parents=True, exist_ok=True)
     final.to_parquet(atual, index=False)
     estado.juntar(c.estado, parte.marcas).to_parquet(arq_estado, index=False)
-    ruim = any(resumo[n]["estado"] in ("erro", "quebrada") for n in pedidas)
-    if {"B", "C"} & set(pedidas):
+    ruim = any(resumo[n]["estado"] in ("erro", "quebrada", "parcial") for n in pedidas)
+    if {"B", "C", "D"} & set(pedidas):
         cc = fontes_externas.contadores()
         parte.uso = {**parte.uso, "cc": cc["cc_tentativas"]}
         parte.gravar()

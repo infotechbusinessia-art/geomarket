@@ -75,7 +75,17 @@ def modelos_gemini(chave: str = "") -> list[str]:
     achados.sort(key=lambda n: ("preview" in n, "lite" in n, -_versao(n), "latest" not in n))
     out = list(dict.fromkeys(([fixo] if fixo else []) + achados[:4] + GEMINI_MODELOS))
     _CACHE_MODELOS["gemini"] = out
+    _CACHE_MODELOS["gemini_todos"] = list(dict.fromkeys(([fixo] if fixo else []) + achados + GEMINI_MODELOS))
     return out
+
+
+def modelos_gemini_leitura(chave: str = "") -> list[str]:
+    """Leitura de páginas da frente D: prefere Flash Lite, mais rápido, descoberto na execução."""
+    modelos_gemini(chave)
+    todos = _CACHE_MODELOS.get("gemini_todos") or _CACHE_MODELOS.get("gemini", [])
+    fixo = os.environ.get("GEMINI_MODEL", "").strip()
+    ordem = sorted(todos, key=lambda n: ("lite" not in n, "preview" in n, -_versao(n)))
+    return list(dict.fromkeys(([fixo] if fixo else []) + [m for m in ordem if "lite" in m][:2] + [m for m in ordem if "lite" not in m][:2]))
 
 
 GROQ_PREFERIDOS = [
