@@ -10,7 +10,7 @@ import json
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
@@ -21,7 +21,7 @@ import requests
 from geomarket import cnpj as _limpo
 from geomarket import subtipo
 
-from . import cota_busca, estado
+from . import cota_busca, d_leitura, estado, privacidade_cc
 from .cardapio import chave_texto
 from .esquema import normalizar
 from .ia import numero, primeiro_objeto_json
@@ -461,6 +461,33 @@ def extrair_nota_ra(html: str) -> dict | None:
     }
 
 
+def _data_iso(v: Any) -> str | None:
+    """Data AAAA-MM-DD válida, não futura. Só a data: nada de texto de avaliação nem nome de quem avaliou."""
+    if not isinstance(v, str):
+        return None
+    m = re.fullmatch(r"\s*(\d{4})-(\d{2})-(\d{2})\s*", v)
+    if not m:
+        return None
+    try:
+        d = date(int(m[1]), int(m[2]), int(m[3]))
+    except ValueError:
+        return None
+    return d.isoformat() if d <= date.today() else None
+
+
+def _situacao(obj: dict) -> dict[str, Any]:
+    """Data da avaliação mais recente e fechamento definitivo, quando a fonte diz."""
+    out: dict[str, Any] = {}
+    for k in ("ultima_avaliacao", "nota_data", "data_ultima_avaliacao"):
+        if d := _data_iso(obj.get(k)):
+            out["nota_data"] = d
+            break
+    f = obj.get("fechado_permanente", obj.get("permanentemente_fechado"))
+    if f is True or (isinstance(f, str) and f.strip().lower() in ("true", "sim", "permanentemente fechado")):
+        out["fechado_permanente"] = True
+    return out
+
+
 def _parse_nota_json(texto: str, fonte: str) -> dict | None:
     """Aceita só JSON com nota 1.0–5.0 e URL http(s)."""
     obj = primeiro_objeto_json(texto or "")
@@ -483,6 +510,7 @@ def _parse_nota_json(texto: str, fonte: str) -> dict | None:
     if not (isinstance(url, str) and url.startswith("http")):
         return None
     out: dict[str, Any] = {"nota": nota, "fonte": fonte, "url": url[:240]}
+    out.update(_situacao(obj))
     av = obj.get("avaliacoes")
     if av is not None:
         try:
@@ -583,7 +611,10 @@ def buscar_nota_groq_compound(
         "Busque na web a nota agregada no Google (Maps/avaliações) da empresa brasileira "
         f"'{nome}' em '{cidade}'. "
         "Responda APENAS um JSON: "
-        '{"nota": <1.0 a 5.0>, "avaliacoes": <inteiro ou null>, "url": "<URL http da fonte>"}. '
+        '{"nota": <1.0 a 5.0 ou null>, "avaliacoes": <inteiro ou null>, "url": "<URL http da fonte>", '
+        '"ultima_avaliacao": "<data AAAA-MM-DD da avaliação ou comentário mais recente, ou null>", '
+        '"fechado_permanente": <true só se a fonte disser "permanentemente fechado", senão false>}. '
+        "Não inclua texto de avaliações nem nomes de pessoas. "
         "Sem nomes de pessoa, sem markdown."
     )
     http_status: int | None = None
@@ -683,6 +714,8 @@ def _grounding_modelo(
         f"'{nome}' em '{cidade}'. "
         "Responda APENAS um JSON com as chaves: nota (número de 1.0 a 5.0), "
         "avaliacoes (inteiro ou null), url (URL da fonte citada). "
+        "ultima_avaliacao (data AAAA-MM-DD da avaliação ou comentário mais recente, ou null), "
+        "fechado_permanente (true só se a fonte disser 'permanentemente fechado'). "
         "Sem nomes de pessoa, sem comentários, sem markdown."
     )
     http_status: int | None = None
@@ -983,6 +1016,10 @@ def autoteste(s: requests.Session | None = None) -> dict[str, Any]:
     return out
 
 
+def privacidade_cc_pn(row: Any) -> bool:
+    return privacidade_cc.pessoa_natural(row)
+
+
 def enriquecer(
     empresas: pd.DataFrame,
     *,
@@ -991,6 +1028,9 @@ def enriquecer(
     busca_maps: Callable[..., dict | None] | None = None,
     pular_autoteste: bool = False,
     marcas: list[dict] | None = None,
+    rede: Any = None,
+    plano_b: Any = None,
+    ia: Any = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     ligadas = fontes_ligadas()
     limite = min(int(limite), LIMITE_CONSULTAS_UF)
@@ -1108,12 +1148,42 @@ def enriquecer(
                 if ag.get("url"):
                     extra["nota_url"] = ag["url"]
                 extra["nota_fonte"] = ag.get("fonte") or fonte_key
+                for k in ("nota_data", "fechado_permanente"):
+                    if ag.get(k) is not None:
+                        extra[k] = ag[k]
                 faixa = nota_faixa(ag["nota"])
                 fk = ag.get("fonte") or fonte_key
                 stats["achados_por_fonte"][fk] = stats["achados_por_fonte"].get(fk, 0) + 1
             if links:
                 achados_link = links
             time.sleep(pausa_g)
+        # Leitura de páginas: o robô busca páginas públicas e a IA de texto (Gemini, depois Groq) extrai o JSON.
+        if ia is not None and rede is not None and nome and not privacidade_cc_pn(row) and (not extra or "nota_data" not in extra):
+            paginas = d_leitura.paginas_da_empresa(row, rede, plano_b, stats)
+            if not paginas or not extra:
+                if b := d_leitura.busca_publica(str(nome), str(cidade), rede, stats):
+                    paginas.append(b)
+            lido = d_leitura.ler_com_ia(ia, str(nome), str(cidade), paginas, stats)
+            if lido:
+                stats["leituras_ia"] = stats.get("leituras_ia", 0) + 1
+                for k, v in d_leitura.links_validos(lido).items():
+                    extra.setdefault(k, v)
+                sit = _situacao({"ultima_avaliacao": lido.get("ultima_avaliacao"), "fechado_permanente": lido.get("fechado_permanente")})
+                for k, v in sit.items():
+                    extra.setdefault(k, v)
+                if "nota" not in extra:
+                    ag2 = _parse_nota_json(json.dumps({"nota": lido.get("nota"), "avaliacoes": lido.get("avaliacoes"),
+                                                      "url": lido.get("site") or "https://leitura.local/"}), "leitura_ia")
+                    if ag2:
+                        extra["nota"] = ag2["nota"]
+                        if ag2.get("avaliacoes") is not None:
+                            extra["avaliacoes"] = ag2["avaliacoes"]
+                        fonte_lida = str(lido.get("_provedor") or "ia")
+                        extra["nota_fonte"] = f"leitura:{fonte_lida}"
+                        if isinstance(lido.get("url"), str) and lido["url"].startswith("http"):
+                            extra["nota_url"] = lido["url"][:240]
+                        faixa = nota_faixa(ag2["nota"])
+                        stats["achados_por_fonte"]["leitura_ia"] = stats["achados_por_fonte"].get("leitura_ia", 0) + 1
         if not extra and ligadas["google_maps"] and nome and guarda.ok("google_maps"):
             stats["buscas"]["google_maps"] = stats["buscas"].get("google_maps", 0) + 1
             consultas += 1

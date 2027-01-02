@@ -102,6 +102,29 @@ const UFS = new Set("AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN
  * "Com nota de clientes" somam estas linhas. Só números de linha: nenhum nome, CNPJ ou contato.
  * A tabela só recebe pessoa jurídica (MEI e empresário individual são recusados na gravação).
  */
+export type Atividade = { situacao: "ativa" | "incerta" | "possivelmente_fechada" | "fechada"; ultima_avaliacao: string | null };
+
+/**
+ * "Em atividade" a partir da data da avaliação mais recente (só a data) ou de "permanentemente fechado".
+ * Até 12 meses: ativa; de 12 a 24: incerta; mais de 24: possivelmente fechada; fechada quando a fonte diz.
+ */
+export function atividadeDe(dadosJson: string | null | undefined, hoje = new Date()): Atividade | null {
+  if (!dadosJson) return null;
+  let d: Record<string, unknown>;
+  try {
+    d = JSON.parse(dadosJson) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!d || typeof d !== "object") return null;
+  const data = typeof d.nota_data === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.nota_data) ? d.nota_data : null;
+  if (d.fechado_permanente === true) return { situacao: "fechada", ultima_avaliacao: data };
+  if (!data) return null;
+  const meses = (hoje.getTime() - Date.parse(data + "T00:00:00Z")) / (30.4375 * 86_400_000);
+  if (!Number.isFinite(meses) || meses < 0) return null;
+  return { situacao: meses <= 12 ? "ativa" : meses <= 24 ? "incerta" : "possivelmente_fechada", ultima_avaliacao: data };
+}
+
 export const sinaisRobos = new Hono<Ctx>().get("/api/enriquecimento/sinais", async (c) => {
   const uf = (c.req.query("uf") ?? "").toUpperCase();
   if (!UFS.has(uf)) throw new ErroDeUso(400, "UF inválida.");
@@ -162,15 +185,17 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
   const geoMap = new Map<string, { nivel: number; precisao: string; fonte: string }>();
   // Site e cardápio achados pelos robôs ficam no D1; o pacote publicado só recebe isso na carga mensal.
   const siteMap = new Map<string, { site: boolean; cardapio: boolean }>();
+  let atividadeD = new Map<string, Atividade | null>();
   if (cnpjs.length > 0) {
     const ph = cnpjs.map(() => "?").join(",");
     try {
       const [enr, fD, geo] = await Promise.all([
         db.prepare(`SELECT cnpj, nota, avaliacoes, site, cardapio_url, cardapio_itens FROM enriquecimento WHERE cnpj IN (${ph})`).bind(...cnpjs).all<{ cnpj: string; nota: number | null; avaliacoes: number | null; site: string | null; cardapio_url: string | null; cardapio_itens: number }>(),
-        db.prepare(`SELECT cnpj, fonte, fonte_url FROM enriquecimento_frente WHERE cnpj IN (${ph}) AND frente = 'D'`).bind(...cnpjs).all<{ cnpj: string; fonte: string; fonte_url: string | null }>(),
+        db.prepare(`SELECT cnpj, fonte, fonte_url, dados_json FROM enriquecimento_frente WHERE cnpj IN (${ph}) AND frente = 'D'`).bind(...cnpjs).all<{ cnpj: string; fonte: string; fonte_url: string | null; dados_json: string | null }>(),
         db.prepare(`SELECT cnpj, nivel, precisao, fonte FROM geo_enriquecimento WHERE cnpj IN (${ph})`).bind(...cnpjs).all<{ cnpj: string; nivel: number; precisao: string; fonte: string }>(),
       ]);
       const fonteD = new Map(fD.results.map((x) => [x.cnpj, { fonte: x.fonte, url: x.fonte_url }]));
+      atividadeD = new Map(fD.results.map((x) => [x.cnpj, atividadeDe(x.dados_json)]));
       for (const r of enr.results) {
         siteMap.set(r.cnpj, {
           site: typeof r.site === "string" && /^https?:\/\//i.test(r.site),
@@ -237,6 +262,8 @@ export const previa = new Hono<Ctx>().get("/api/previa", async (c) => {
         tipo: tipoDe(ex),
         rua: r.pn || !r.logradouro ? null : mascarar(r.logradouro),
         reputacao: repMap.get(r.cnpj) ?? reputacaoDeExtra(ex),
+        // Sinal de funcionamento: só para pessoa jurídica e só quando há data ou fechamento informado.
+        atividade: r.pn ? null : (atividadeD.get(r.cnpj) ?? atividadeDe(JSON.stringify(ex))),
         geo: { nivel: nivelBase, precisao: precisaoBase, fonte: fonteGeo },
         capital: capitalNum !== null && Number.isFinite(capitalNum) && capitalNum > 0 ? capitalNum : null,
         unidades: r.unidades || 1,

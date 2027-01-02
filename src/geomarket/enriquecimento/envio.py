@@ -129,7 +129,7 @@ def montar(empresas: pd.DataFrame, base: pd.DataFrame, est: pd.DataFrame) -> lis
             "A": (_LISTAS, {k: v for k, v in (("sancao", sancao), ("divida", divida), ("listas", lidas)) if v not in (None, "")}),
             "B": (site, _so(x, "instagram", "facebook", "link_bio", "cardapio_link", "horario", "tecnologia")),
             "C": (cardapio.get("url") or site, {**_so(ficha, "resumo", "diferenciais", "cardapio", "preco", "origem"), **_so(x, "cozinha", "horario")}),
-            "D": (x.get("nota_url"), _so(x, "nota", "avaliacoes", "nota_ra", "nota_fonte", "cardapio_link")),
+            "D": (x.get("nota_url"), _so(x, "nota", "avaliacoes", "nota_ra", "nota_fonte", "nota_data", "fechado_permanente", "cardapio_link")),
         }
         saida.append({
             "cnpj": e.cnpj, "linha": int(e.linha), "uf": e.uf, "municipio": int(e.municipio or 0), "cnae": e.cnae,

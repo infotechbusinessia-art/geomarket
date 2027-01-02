@@ -388,3 +388,36 @@ def test_d_sem_fonte_que_responda_nao_fica_ok(monkeypatch):
         pd.DataFrame([{"cnpj": "1", "razao": "X", "municipio_nome": "Y"}]), limite=1, pular_autoteste=True
     )
     assert stats["estado"] == "ok"
+
+
+def test_d_guarda_data_da_ultima_avaliacao_e_fechamento():
+    ag = d_reputacao._parse_nota_json(
+        '{"nota": 4.3, "avaliacoes": 12, "url": "https://maps.example/x", "ultima_avaliacao": "2026-11-20",'
+        ' "fechado_permanente": false, "review": "texto", "autor": "Fulano"}',
+        "groq_compound",
+    )
+    assert ag and ag["nota_data"] == "2026-11-20" and "fechado_permanente" not in ag
+    assert "review" not in ag and "autor" not in ag
+    assert d_reputacao._data_iso("20/11/2026") is None and d_reputacao._data_iso("2099-01-01") is None
+    fechada = d_reputacao._parse_nota_json(
+        '{"nota": 3.9, "url": "https://maps.example/y", "fechado_permanente": true}', "groq_compound"
+    )
+    assert fechada and fechada["fechado_permanente"] is True
+
+
+def test_d_leitura_tira_dado_pessoal_e_pula_2135():
+    from geomarket.enriquecimento import d_leitura
+
+    t = d_leitura.texto_limpo("<html><script>x()</script><p>Nota 4,5. CPF 123.456.789-09 fone (11) 91234-5678 a@b.com</p></html>")
+    assert "4,5" in t and "123.456" not in t and "91234" not in t and "a@b.com" not in t and "x()" not in t
+
+    class Row:
+        pn = True
+        site = "https://exemplo.com.br"
+        email = None
+
+    class Rede:
+        def abrir(self, *a, **k):
+            raise AssertionError("não deve buscar página de empresário individual")
+
+    assert d_leitura.paginas_da_empresa(Row(), Rede(), None, {}) == []

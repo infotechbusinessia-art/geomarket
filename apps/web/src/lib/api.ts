@@ -44,6 +44,8 @@ export type Previa = {
   tipo?: string | null;
   rua: string | null;
   reputacao?: ReputacaoPrevia | null;
+  /** Sinal de funcionamento pela data da avaliação mais recente ou por "permanentemente fechado". */
+  atividade?: { situacao: "ativa" | "incerta" | "possivelmente_fechada" | "fechada"; ultima_avaliacao: string | null } | null;
   geo?: GeoPrevia | null;
   capital?: number | null;
   unidades?: number;

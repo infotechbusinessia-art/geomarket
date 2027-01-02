@@ -262,7 +262,10 @@ def _frente_d(c: Contexto, f: Frente) -> tuple[pd.DataFrame, dict]:
     f.fila = len(fila)
     avisar(f)
     pular = os.environ.get("D_AUTOTESTE", "").strip().lower() == "false"
-    df, st = d_reputacao.enriquecer(fila, limite=len(fila), pular_autoteste=pular, marcas=c.marcas)
+    df, st = d_reputacao.enriquecer(
+        fila, limite=len(fila), pular_autoteste=pular, marcas=c.marcas,
+        rede=c.rede, plano_b=fontes_externas.sessao(), ia=c_ia.nova_ia(partes=c.partes),
+    )
     usadas = st.get("tavily_usadas_mes")
     tav = f" tavily_usadas_mes={usadas}" if usadas is not None else ""
     if st.get("estado") == "desligada":

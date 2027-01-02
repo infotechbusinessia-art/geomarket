@@ -187,6 +187,21 @@ function Fechada({ quem: { uf, linha }, titulo, atividade, lugar, nota, ab, port
           ) : notaFaixa > 0 ? (
             <Etiqueta tom="certo">Avaliação pública: {["", "≤ 2,5", "2,5–3,4", "3,5–3,9", "4,0–4,4", "4,5+"][notaFaixa]} ★</Etiqueta>
           ) : null}
+          {previa?.atividade && (
+            <Etiqueta tom={previa.atividade.situacao === "ativa" ? "certo" : previa.atividade.situacao === "incerta" ? "neutro" : "atencao"}>
+              {
+                {
+                  ativa: "Em atividade",
+                  incerta: "Em atividade: incerto",
+                  possivelmente_fechada: "Possivelmente fechado",
+                  fechada: "Permanentemente fechado",
+                }[previa.atividade.situacao]
+              }
+              {previa.atividade.ultima_avaliacao
+                ? ` · última avaliação em ${previa.atividade.ultima_avaliacao.split("-").reverse().join("/")}`
+                : ""}
+            </Etiqueta>
+          )}
           {previa?.simples && <Etiqueta tom="neutro">Simples Nacional</Etiqueta>}
           {previa?.unidades && previa.unidades > 1 && <Etiqueta tom="azul">{previa.unidades} unidades</Etiqueta>}
           {faixaCapital(previa?.capital) && <Etiqueta tom="neutro">Capital: {faixaCapital(previa?.capital)}</Etiqueta>}

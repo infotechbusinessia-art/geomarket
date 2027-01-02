@@ -20,7 +20,7 @@ const CAMPOS: Record<Frente, readonly string[]> = {
   A: ["sancao", "divida", "listas"],
   B: ["instagram", "facebook", "link_bio", "cardapio_link", "horario", "tecnologia"],
   C: ["resumo", "cozinha", "horario", "diferenciais", "cardapio", "preco", "origem", "instagram", "facebook", "link_bio", "cardapio_link"],
-  D: ["nota", "avaliacoes", "nota_ra", "nota_fonte", "cardapio_link", "instagram"],
+  D: ["nota", "avaliacoes", "nota_ra", "nota_fonte", "nota_data", "fechado_permanente", "cardapio_link", "instagram"],
 };
 
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
