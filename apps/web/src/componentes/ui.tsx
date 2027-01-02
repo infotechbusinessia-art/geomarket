@@ -299,14 +299,21 @@ export function CreditoCnefe() {
   );
 }
 
-export function PrecisaoGeo({ nivel, pn = false, fonte }: { nivel: number; pn?: boolean; fonte?: string | null }) {
+/** `semCredito`: numa lista, o crédito das fontes aparece uma vez, por inteiro, no alto dela. */
+export function PrecisaoGeo({ nivel, pn = false, fonte, semCredito = false }: { nivel: number; pn?: boolean; fonte?: string | null; semCredito?: boolean }) {
+  const credito = !semCredito && (
+    <>
+      {" "}
+      <CreditoOsm /> <CreditoCnefe />
+    </>
+  );
   if (pn) {
     return (
       <span className="precisao-geo-bloco">
         <span className="etiqueta etiqueta-neutro precisao-geo" title="Empresário individual (natureza 2135): localização limitada ao bairro ou setor censitário">
           <Icone nome="mapa" tamanho={13} /> Bairro / setor censitário (EI)
-        </span>{" "}
-        <CreditoOsm /> <CreditoCnefe />
+        </span>
+        {credito}
       </span>
     );
   }
@@ -316,8 +323,8 @@ export function PrecisaoGeo({ nivel, pn = false, fonte }: { nivel: number; pn?: 
     <span className="precisao-geo-bloco">
       <span className={`etiqueta etiqueta-${tom} precisao-geo`}>
         <Icone nome="mapa" tamanho={13} /> {texto}{sufixo}
-      </span>{" "}
-      <CreditoOsm /> <CreditoCnefe />
+      </span>
+      {credito}
     </span>
   );
 }

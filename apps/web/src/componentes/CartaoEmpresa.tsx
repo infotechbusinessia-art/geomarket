@@ -92,7 +92,7 @@ export const CartaoEmpresa = memo(function CartaoEmpresa({
             </button>
           </h3>
           <p>{detalhe}</p>
-          <p className="apagado">{lugar} · <PrecisaoGeo nivel={seg.a[i]! >> 5} pn={pn} /></p>
+          <p className="apagado empresa-lugar">{lugar} · <PrecisaoGeo nivel={seg.a[i]! >> 5} pn={pn} semCredito /></p>
         </div>
         <Pontuacao n={seg.score[i]!} />
         <ul className={sinais.length + (marca ? 1 : 0) > 4 ? "sinais sinais-muitos" : "sinais"}>
